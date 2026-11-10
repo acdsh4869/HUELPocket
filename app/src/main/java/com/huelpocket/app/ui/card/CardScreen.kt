@@ -6,17 +6,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -35,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -42,10 +42,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.ecard.SynjonesClient
-import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
@@ -281,145 +279,134 @@ private fun isExpiredDate(expdate: String): Boolean = runCatching {
 }.getOrDefault(false)
 
 /**
- * 一卡通数据表（生活 tab 内嵌）。
+ * 一卡通分组的展开区（生活页手风琴的内容）。
  *
- * 三态齐全：加载中进度；未登录卡内登录表单；错误重试；有缓存标注「数据可能延迟」。
- * 金额只读展示 —— 充值/缴费/挂失一律走下方官方入口卡。
+ * 只画「行」，不画卡片：分组外壳、标题行与分隔线由生活页负责，
+ * 组内不再堆叠多张同权重的 GlassCard。
+ *
+ * 三态齐全：加载中进度；无 token / 会话失效 → 引导去官方页登录一次（App 内无登录表单）；
+ * 有数据（含缓存）→ 余额 / 卡状态（同行右侧一个 Logout 图标 = 清除登录）
+ * + 缓存与失败标注 + 重试。有效期不再占一行（expiredDate 仍参与卡状态计算）。
+ * 金额只读展示 —— 充值/缴费/挂失一律走「进入官方页面」整行。
  * 下拉刷新由宿主（生活页）的 PullToRefreshBox 承担，这里只渲染内容。
  */
 @Composable
-fun CardDataTable(
-    vm: CardViewModel = viewModel(),
+fun LifeCardSection(
+    vm: CardViewModel,
     onOpenWeb: () -> Unit,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (state.balanceYuan == null) {
-            // 无 token / 会话失效：引导卡（App 内无任何登录表单——登录只在官方页完成）
-            if (state.loading) {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Box(
-                        Modifier.fillMaxWidth().padding(24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator() }
+    Column(Modifier.fillMaxWidth()) {
+        when {
+            state.loading && state.balanceYuan == null -> Box(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 24.dp),
+                contentAlignment = Alignment.Center,
+            ) { CircularProgressIndicator() }
+
+            state.balanceYuan == null -> Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
+                    else "首次使用请去官方页登录一次，之后自动同步余额。",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = GlassTheme.colors.textSecondary,
+                )
+                GlassButton(
+                    onClick = onOpenWeb,
+                    style = GlassButtonStyle.Prominent,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("去官方页登录") }
+            }
+
+            else -> {
+                // 表头：项目 | 更新于 HH:mm + 刷新图标
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "项目",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = GlassTheme.colors.textTertiary,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val updated = state.updatedAt?.let {
+                        "更新于 " + DateTimeFormatter.ofPattern("HH:mm")
+                            .withZone(ZoneId.systemDefault())
+                            .format(Instant.ofEpochMilli(it))
+                    } ?: ""
+                    Text(
+                        updated,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GlassTheme.colors.textTertiary,
+                    )
+                    IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
+                        if (state.loading) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                        } else {
+                            Icon(
+                                Icons.Filled.Refresh,
+                                contentDescription = "刷新",
+                                tint = GlassTheme.colors.textSecondary,
+                            )
+                        }
+                    }
                 }
-            } else {
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(
-                        Modifier.padding(16.dp).fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Icon(
-                            Icons.Filled.CreditCard,
-                            contentDescription = null,
-                            tint = GlassTheme.colors.accent,
-                            modifier = Modifier.size(28.dp),
-                        )
-                        Text("一卡通", style = MaterialTheme.typography.titleMedium)
+                TableDivider()
+                TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
+                TableDivider()
+                // 卡状态与清除登录合并成一行；有效期不再占行，expiredDate 仍参与 cardStatusText
+                StatusRowWithLogout(
+                    label = "卡状态",
+                    value = cardStatusText(state.expiredDate, state.lost),
+                    onClick = { vm.clearSession() },
+                )
+
+                // 表脚：缓存标注 / 会话失效 / 失败重试（清除登录已上移到卡状态行）
+                Column(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (state.fromCache) {
                         Text(
-                            if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
-                            else "首次使用请去官方页登录一次，之后自动同步余额。",
+                            "数据可能延迟（展示的是上次查询结果）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GlassTheme.colors.textTertiary,
+                        )
+                    }
+                    if (state.needsRelogin) {
+                        // 有缓存但 token 失效：提示去官方页重新登录一次
+                        Text(
+                            "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassTheme.colors.textSecondary,
                         )
-                        GlassButton(
-                            onClick = onOpenWeb,
-                            style = GlassButtonStyle.Prominent,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { Text("去官方页登录") }
-                    }
-                }
-            }
-        } else {
-            // 已登录（或有缓存）：数据表格（唯一直连接口 = 一卡通余额）
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.fillMaxWidth()) {
-                    // 表头：项目 | 更新于 HH:mm + 刷新图标
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            "项目",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = GlassTheme.colors.textTertiary,
-                            modifier = Modifier.weight(1f),
-                        )
-                        val updated = state.updatedAt?.let {
-                            "更新于 " + DateTimeFormatter.ofPattern("HH:mm")
-                                .withZone(ZoneId.systemDefault())
-                                .format(Instant.ofEpochMilli(it))
-                        } ?: ""
-                        Text(
-                            updated,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = GlassTheme.colors.textTertiary,
-                        )
-                        IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
-                            if (state.loading) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                            } else {
-                                Icon(
-                                    Icons.Filled.Refresh,
-                                    contentDescription = "刷新",
-                                    tint = GlassTheme.colors.textSecondary,
-                                )
-                            }
-                        }
-                    }
-                    TableDivider()
-                    TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
-                    TableDivider()
-                    TableRow("卡状态", cardStatusText(state.expiredDate, state.lost))
-                    TableDivider()
-
-                    // 表脚：缓存标注 / 失败重试 / 有效期与重新登录
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (state.fromCache) {
-                            Text(
-                                "数据可能延迟（展示的是上次查询结果）",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textTertiary,
-                            )
-                        }
-                        if (state.needsRelogin) {
-                            // 有缓存但 token 失效：提示去官方页重新登录一次
-                            Text(
-                                "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
-                            )
-                            TextButton(onClick = onOpenWeb) { Text("去官方页登录") }
-                        } else if (state.lastQueryFailed) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    state.message ?: "查询失败",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = GlassTheme.colors.textSecondary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                TextButton(onClick = { vm.refresh() }) { Text("重试") }
-                            }
-                        }
+                    } else if (state.lastQueryFailed) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                state.expiredDate?.takeIf { it.isNotBlank() }?.let { "有效期至 $it" } ?: " ",
+                                state.message ?: "查询失败",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textTertiary,
+                                color = GlassTheme.colors.textSecondary,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = { vm.clearSession() }) { Text("清除登录") }
+                            TextButton(
+                                onClick = { vm.refresh() },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                            ) { Text("重试") }
                         }
                     }
                 }
@@ -427,49 +414,38 @@ fun CardDataTable(
         }
 
         state.message?.takeIf { !state.lastQueryFailed || state.balanceYuan == null }?.let {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Text(
-                    it,
-                    Modifier.padding(16.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GlassTheme.colors.textPrimary,
-                )
-            }
+            Text(
+                it,
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = GlassTheme.colors.textSecondary,
+            )
         }
 
-        // 官方入口卡：数据表下方唯一入口（充值/缴费/挂失全走这里）
-        GlassCard(Modifier.fillMaxWidth(), onClick = onOpenWeb) {
-            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("官方网页版", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "充值、缴费、挂失等完整功能",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textSecondary,
-                    )
-                }
-            }
+        // 官方入口：展开区里唯一的一整行跳转；
+        // 无数据的引导态已由上方 Prominent 按钮承担，这里不重复出现两个入口
+        if (state.balanceYuan != null) {
+            TableDivider()
+            NavRow(Icons.Filled.Language, "进入官方页面", onOpenWeb)
         }
-
-        Text(
-            "数据来自学校一卡通平台，金额以平台为准。",
-            style = MaterialTheme.typography.bodySmall,
-            color = GlassTheme.colors.textTertiary,
-            modifier = Modifier.padding(horizontal = 4.dp),
-        )
     }
 }
 
-/** 数据表行；onClick 非空时整行可点并带箭头（跳转类条目） */
+/** 跳转行：小图标 + 整行可点，右侧「›」= 进入新页面（与「▶/▾」的展开语义严格分开）。 */
 @Composable
-private fun TableRow(label: String, value: String, onClick: (() -> Unit)? = null) {
+private fun NavRow(icon: ImageVector, label: String, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .heightIn(min = 48.dp)
+            .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        EntryIcon(icon)
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
@@ -477,24 +453,82 @@ private fun TableRow(label: String, value: String, onClick: (() -> Unit)? = null
             modifier = Modifier.weight(1f),
         )
         Text(
+            "›",
+            style = MaterialTheme.typography.titleMedium,
+            color = GlassTheme.colors.textTertiary,
+        )
+    }
+}
+
+/**
+ * 卡状态行：左侧「卡状态 + 取值」，右侧一个 Logout 图标按钮承担原来的「清除登录」文字行。
+ * IconButton 自带 48dp 触控区，图标本身只有 22dp，不抢主操作的视觉权重。
+ */
+@Composable
+private fun StatusRowWithLogout(label: String, value: String, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = GlassTheme.colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
             value,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
-            color = if (onClick != null) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                GlassTheme.colors.textPrimary
-            },
+            color = GlassTheme.colors.textPrimary,
         )
-        if (onClick != null) {
-            Spacer(Modifier.width(4.dp))
+        IconButton(onClick = onClick) {
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
+                Icons.AutoMirrored.Filled.Logout,
+                contentDescription = "清除登录",
                 tint = GlassTheme.colors.textTertiary,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
+    }
+}
+
+/** 学习页 EntryRow 同款小图标：22dp、accent 着色、纯装饰（不给 contentDescription）。 */
+@Composable
+internal fun EntryIcon(icon: ImageVector) {
+    Icon(
+        icon,
+        contentDescription = null,
+        tint = GlassTheme.colors.accent,
+        modifier = Modifier.size(22.dp),
+    )
+}
+
+/** 数据表行：左标签、右取值，纯展示（跳转类条目一律走 [NavRow]，箭头语义不混用）。 */
+@Composable
+private fun TableRow(label: String, value: String) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = GlassTheme.colors.textSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = FontWeight.Medium,
+            color = GlassTheme.colors.textPrimary,
+        )
     }
 }
 

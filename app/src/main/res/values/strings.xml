@@ -9,23 +9,13 @@
     <string name="widget_next_class_desc">下一节课：课名、完整时间段、地点，右上角还有几节要上</string>
     <string name="widget_today_classes">今明课表</string>
     <string name="widget_today_classes_desc">左边今天、右边明天，各列出两节课：课名、地点、时间段</string>
-    <string name="widget_energy_card">电量与校园卡</string>
-    <string name="widget_energy_card_desc">左边宿舍照明/空调余额与可用天数，右边校园卡余额与本周消费</string>
 
     <!-- 固定文案（运行期会在 Kotlin 里替换成真实内容） -->
     <string name="widget_loading">正在读取…</string>
-    <string name="widget_balance_light">照明</string>
-    <string name="widget_balance_ac">空调</string>
-    <string name="widget_balance_card">校园卡</string>
-    <string name="widget_balance_balance">余额</string>
-    <string name="widget_balance_week">本周</string>
-    <string name="widget_unit_kwh">度</string>
-    <string name="widget_unit_yuan">元</string>
 
     <!-- 布局里的样例数据：一律用**虚构**的课名、教室、房间号 ——
          「添加小组件」那个界面是所有人都能看到的公共画面 -->
     <string name="widget_preview_week">第 5 周</string>
-    <string name="widget_preview_weekday">周二</string>
     <string name="widget_preview_today_header">今天 9.29 周二</string>
     <string name="widget_preview_tomorrow_header">明天 9.30 周三</string>
     <string name="widget_preview_footer_today">剩余 2 节</string>
@@ -52,14 +42,4 @@
     <string name="widget_preview_next_name">大学物理</string>
     <string name="widget_preview_next_range">10:00-11:35</string>
     <string name="widget_preview_next_place">南3 101</string>
-    <string name="widget_preview_balance_header">宿舍电量 · 柳园20号楼101</string>
-    <string name="widget_preview_balance_update">22:30 更新</string>
-    <string name="widget_preview_balance_light">152.82</string>
-    <string name="widget_preview_balance_ac">80.21</string>
-    <string name="widget_preview_balance_card">36.50</string>
-    <string name="widget_preview_balance_week">87.60</string>
-    <string name="widget_preview_days_left">可用约 29 天</string>
-    <string name="widget_preview_days_left_ac">可用约 21 天</string>
-    <string name="widget_preview_balance_today">今日 3.20</string>
-    <string name="widget_preview_balance_week_count">5 笔</string>
 </resources>

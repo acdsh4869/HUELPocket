@@ -13,6 +13,12 @@ import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.FocusSummary
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.focus.PomodoroEngine
+import com.huelpocket.app.focus.PromptEngine
+import com.huelpocket.app.focus.PromptGuard
+import com.huelpocket.app.focus.PromptRuntime
+import com.huelpocket.app.focus.RandomPromptConfig
+import com.huelpocket.app.focus.StartResult
+import com.huelpocket.app.focus.StandaloneSnapshot
 import com.huelpocket.app.focus.TimerUi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -156,6 +162,48 @@ class FocusViewModel : ViewModel() {
     fun setAutoStart(breakAfterFocus: Boolean, focusAfterBreak: Boolean) = viewModelScope.launch {
         prefsStore.setAutoStart(breakAfterFocus, focusAfterBreak)
     }
+
+    // ── 随机提示音 ──────────────────────────────────────────────────────
+
+    private val promptEngine: PromptEngine = AppGraph.promptEngine
+
+    /** 音频保障状态：界面如实显示（准备中 / 运行中 / 暂停 / 已降级 / 出错 / 已停止），不粉饰 */
+    val promptGuard: StateFlow<PromptGuard> = promptEngine.state
+
+    /** 独立随机提示音会话的快照（不写专注统计） */
+    val standalonePrompt: StateFlow<StandaloneSnapshot?> = MutableStateFlow(null).asStateFlow()
+
+    /** 试听：直接播同一份 raw 素材，和正式提示同一条路径；[soundId] 空则用当前选的 */
+    fun previewPromptTone(soundId: String? = null) = promptEngine.preview(soundId)
+
+    fun saveRandomPrompts(config: RandomPromptConfig) = viewModelScope.launch {
+        prefsStore.setRandomPrompts(config)
+    }
+
+    fun setPromptFollowPomodoro(follow: Boolean) = viewModelScope.launch {
+        prefsStore.setPromptFollowPomodoro(follow)
+    }
+
+    /** 首次开启时主动展示一次注意事项，之后可以手动再看 */
+    fun markRandomPromptsNoticeSeen() = viewModelScope.launch {
+        prefsStore.setRandomPromptsNoticeSeen(true)
+    }
+
+    /** 独立开始一段随机提示音；冲突时把现有会话信息回调给 UI 让用户选择 */
+    fun startStandalone(
+        durationMinutes: Int,
+        config: RandomPromptConfig,
+        onConflict: (StartResult.Conflict) -> Unit,
+    ) = viewModelScope.launch {
+        when (val r = promptEngine.startStandalone(durationMinutes * 60, config)) {
+            is StartResult.Conflict -> onConflict(r)
+            StartResult.Started -> Unit
+        }
+    }
+
+    fun pauseStandalonePrompt() = promptEngine.pauseStandalone()
+    fun resumeStandalonePrompt() = promptEngine.resumeStandalone()
+    fun stopStandalonePrompt() = promptEngine.stopStandalone()
 
     // ── 记录 ────────────────────────────────────────────────────────────
 

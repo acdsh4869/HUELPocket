@@ -40,7 +40,7 @@ HUEL 校园助手（Android，非官方）
 
 **系统**
 
-- **应用内更新**：自动检查 GitHub Releases，发现新版本给红点与更新弹窗，可"不再提醒"
+- **应用内更新**：自动检查 GitHub Releases，发现新版本给红点与更新弹窗（蓝奏云镜像 + GitHub 双下载入口），可"不再提醒"
 - **主题与深色模式**：灰玻璃质感默认，深浅色自适应，另有可选配色（支持 Material You 动态取色）
 - **节次时间与开学日期**：13 节作息可改，教学周起点可确认
 - **手势与导航**：底部 dock 选中胶囊 + 页面横滑切 tab；非总览页按返回键先回总览
@@ -52,6 +52,21 @@ HUEL 校园助手（Android，非官方）
 
 - 装在手机上会走系统的"未知来源应用"授权。
 - 后续升级可以直接在 App 内「设置 → 检测更新」，或覆盖安装新包，**数据不丢**。
+- 发现新版本时弹窗给两个下载入口：**蓝奏云（国内镜像，推荐）** 和 GitHub。
+  镜像地址是蓝奏云**固定文件夹**的分享链接，只写在
+  `app/src/main/java/com/huelpocket/app/data/update/AppUpdate.kt` 的 `LANZOU_MIRROR_URL` 一处；
+  留空或写成非法地址时不显示蓝奏云按钮，GitHub 下载照常。
+
+### 发版约定
+
+| 步骤 | 做什么 | 决定什么 |
+| --- | --- | --- |
+| 1 | `versionCode` +1、更新 `versionName`，发 GitHub Release 并附上 APK | **是否提醒** —— App 只查 GitHub Releases，不查蓝奏云 |
+| 2 | 把同一个 APK（文件名带版本号）上传到蓝奏云固定文件夹，旧包及时移除或明确区分 | **镜像下载到哪里** |
+
+- APK 始终传到同一个文件夹：只要文件夹分享链接不变，换包不用改 App；换文件夹才需要改 `LANZOU_MIRROR_URL`。
+- 单独替换蓝奏云里的 APK 不会让 App 提醒；只有 GitHub 发布更高版本才亮红点、才弹更新窗。
+- 与其他功能（如生活页改造）同批发布时共用下一个版本号，不要重复递增。
 
 ## 首次使用
 
@@ -74,7 +89,7 @@ app/src/main/java/com/huelpocket/app/
 │   ├── db/          Room 实体与 DAO
 │   ├── prefs/       DataStore（界面偏好）+ 加密令牌
 │   ├── repo/        Repository：把接口与本地库缝在一起
-│   └── update/      应用内更新（GitHub Releases）
+│   └── update/      应用内更新（GitHub Releases 检测 + 蓝奏云下载镜像）
 ├── domain/          纯数据模型（课表、周次对齐、专注统计）
 ├── focus/           番茄钟引擎、通知、前台服务
 └── ui/              Compose 界面：today / schedule / focus / study / life / card /

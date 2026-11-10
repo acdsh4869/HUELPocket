@@ -55,10 +55,19 @@ class PomodoroEngine(
     private val prefs: FocusPrefsStore,
     private val repo: FocusRepository,
     private val notifier: PomodoroNotifications,
+    private val prompt: PromptEngine? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /**
+     * 已结算过的段（按 sessionId 记）。
+     *
+     * ticker、音轨播完、AlarmReceiver 三条路都可能触发结算，只有第一次为真 ——
+     * 否则一次专注会被记两笔、弹两次通知、进两次下一阶段。
+     */
+    private val settled = HashSet<String>()
 
     private val _state = MutableStateFlow(TimerUi())
     val state: StateFlow<TimerUi> = _state.asStateFlow()
@@ -118,6 +127,8 @@ class PomodoroEngine(
         applySnapshot(snapshot)
         startTicker()
         ensureService()
+        // 进程被杀后重启：计划、音轨、闹钟都按持久化状态接回去，不重新随机
+        prompt?.restore()
     }
 
     // ── 外部操作 ────────────────────────────────────────────────────────
@@ -153,6 +164,7 @@ class PomodoroEngine(
         val nowMs = now()
         val updated = s.copy(running = false, pausedAt = nowMs)
         applySnapshot(updated)
+        prompt?.onPomodoroPaused()
         scope.launch { prefs.saveSnapshot(updated) }
     }
 
@@ -167,6 +179,7 @@ class PomodoroEngine(
             pausedAt = 0L,
         )
         applySnapshot(updated)
+        prompt?.onPomodoroResumed(updated)
         scope.launch {
             prefs.saveSnapshot(updated)
             ensureService()
@@ -211,6 +224,8 @@ class PomodoroEngine(
         if (s.idle || minutes <= 0) return
         val updated = s.copy(plannedSeconds = s.plannedSeconds + minutes * 60)
         applySnapshot(updated)
+        // 加时让旧随机计划整条作废并重建：游标直接推到当前位置，所以不重播旧提示
+        scope.launch { prompt?.onPomodoroPlannedChanged(updated) }
         scope.launch { prefs.saveSnapshot(updated) }
     }
 
@@ -250,6 +265,7 @@ class PomodoroEngine(
         )
         applySnapshot(snapshot)
         prefs.saveSnapshot(snapshot)
+        prompt?.onPomodoroPhase(snapshot)
         if (phase == Phase.FOCUS && tagName.isNotBlank()) {
             prefs.rememberTag(resolvedTagId, tagName)
         }
@@ -302,6 +318,7 @@ class PomodoroEngine(
     ) {
         _state.value = idleUi(next, round, tagId, tagName, contextRef)
         prefs.clearSnapshot()
+        prompt?.onPomodoroEnded()
         ticker?.cancel()
         ticker = null
         stopService()
@@ -315,6 +332,8 @@ class PomodoroEngine(
                 if (ui.idle) break
                 applySnapshot(ui.snapshot)
                 val fresh = _state.value
+                // 随机提示只在这里记账与校正，定时由媒体时间轴和闹钟负责
+                prompt?.onTick(PomodoroClock.elapsedSeconds(ui.snapshot, now()))
                 if (fresh.running && fresh.reachedZero) {
                     onPhaseComplete()
                 }
@@ -333,6 +352,12 @@ class PomodoroEngine(
     private suspend fun onPhaseComplete() {
         val s = _state.value.snapshot
         if (s.idle) return
+        // 幂等：ticker、音轨播完、AlarmReceiver 都调进来，只有第一次真的结算
+        val key = RandomPrompts.settlementKey(s.sessionId, SETTLE_DONE)
+        if (!RandomPrompts.shouldSettle(settled, key)) return
+        if (settled.size > SETTLE_MEMORY) settled.clear()
+        settled += key
+
         val nowMs = now()
         repo.finishSession(s.sessionId, nowMs, s.plannedSeconds, completed = true)
 
@@ -349,6 +374,18 @@ class PomodoroEngine(
         }
     }
 
+    /**
+     * 兜底闹钟叫醒时用：到点了就结算，没到点什么都不做。
+     *
+     * 结算走的是同一个幂等入口，所以不会出现"闹钟和 ticker 各结算一次"。
+     */
+    suspend fun settleIfDueFromAlarm() {
+        if (!restored) restore()
+        val ui = _state.value
+        if (ui.idle || !ui.running || !ui.reachedZero) return
+        onPhaseComplete()
+    }
+
     private fun ensureService() {
         if (_state.value.idle) return
         val intent = Intent(context, PomodoroService::class.java).setAction(PomodoroService.ACTION_SYNC)
@@ -361,5 +398,9 @@ class PomodoroEngine(
 
     private companion object {
         const val TICK_MS = 500L
+
+        /** 结算去重用的固定"代"：一段 = 一条 session 记录，sessionId 本身就够唯一 */
+        const val SETTLE_DONE = 0
+        const val SETTLE_MEMORY = 64
     }
 }

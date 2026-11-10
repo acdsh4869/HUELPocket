@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
+import com.huelpocket.app.focus.PromptPlan
+import com.huelpocket.app.focus.RandomPromptConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -56,6 +58,12 @@ data class FocusPrefs(
     /** 上一次用的标签，下次默认选中 —— 减少每次都要点一下的摩擦 */
     val lastTagId: Long? = null,
     val lastTagName: String = "",
+    /** 随机提示音。默认关：这是"故意打断"，只对主动开启它的人存在 */
+    val randomPrompts: RandomPromptConfig = RandomPromptConfig(),
+    /** 用户是否已经看过随机提示的注意事项（首次开启时主动展示一次） */
+    val randomPromptsNoticeSeen: Boolean = false,
+    /** 跟随番茄钟：开着 = 提示引擎只在 FOCUS 段运行，跟随暂停/恢复/阶段切换 */
+    val promptFollowPomodoro: Boolean = false,
 ) {
     val focusSeconds: Int get() = focusMinutes * 60
     val shortBreakSeconds: Int get() = shortBreakMinutes * 60
@@ -90,6 +98,14 @@ class FocusPrefsStore(context: Context, private val json: Json) {
             autoStartFocus = p[KEY_AUTO_FOCUS] ?: false,
             lastTagId = p[KEY_LAST_TAG_ID],
             lastTagName = p[KEY_LAST_TAG_NAME].orEmpty(),
+            randomPrompts = RandomPromptConfig(
+                enabled = p[KEY_RP_ENABLED] ?: false,
+                minMinutes = p[KEY_RP_MIN] ?: 3,
+                maxMinutes = p[KEY_RP_MAX] ?: 8,
+                soundId = p[KEY_RP_SOUND] ?: "ding_dong",
+            ),
+            randomPromptsNoticeSeen = p[KEY_RP_SEEN] ?: false,
+            promptFollowPomodoro = p[KEY_RP_FOLLOW] ?: false,
         )
     }
 
@@ -143,6 +159,21 @@ class FocusPrefsStore(context: Context, private val json: Json) {
 
     suspend fun snapshot(): TimerSnapshot = snapshotFlow.first()
 
+    /** 随机提示配置：非法区间在写入口就夹好，界面拿到的永远是可用值 */
+    suspend fun setRandomPrompts(config: RandomPromptConfig) = store.edit { p ->
+        val clean = config.sanitized()
+        p[KEY_RP_ENABLED] = clean.enabled
+        p[KEY_RP_MIN] = clean.minMinutes
+        p[KEY_RP_MAX] = clean.maxMinutes
+        p[KEY_RP_SOUND] = clean.soundId
+    }
+
+    suspend fun setPromptFollowPomodoro(follow: Boolean) = store.edit { it[KEY_RP_FOLLOW] = follow }
+
+    suspend fun setRandomPromptsNoticeSeen(seen: Boolean) = store.edit { p ->
+        if (seen) p[KEY_RP_SEEN] = true else p.remove(KEY_RP_SEEN)
+    }
+
     /** 老的（或格式坏掉的）快照：focusMinutes 落在预设值上就认为是那个预设 */
     private fun presetOfMinutes(focus: Int?): TimerPreset =
         TimerPreset.entries.firstOrNull { it != TimerPreset.CUSTOM && it.focusMinutes == focus }
@@ -159,5 +190,42 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         val KEY_LAST_TAG_ID = longPreferencesKey("last_tag_id")
         val KEY_LAST_TAG_NAME = stringPreferencesKey("last_tag_name")
         val KEY_SNAPSHOT = stringPreferencesKey("timer_snapshot")
+        val KEY_RP_ENABLED = booleanPreferencesKey("rp_enabled")
+        val KEY_RP_MIN = intPreferencesKey("rp_min_minutes")
+        val KEY_RP_MAX = intPreferencesKey("rp_max_minutes")
+        val KEY_RP_SEEN = booleanPreferencesKey("rp_notice_seen")
+        val KEY_RP_SOUND = stringPreferencesKey("rp_sound_id")
+        val KEY_RP_FOLLOW = booleanPreferencesKey("rp_follow_pomodoro")
+        val KEY_RP_PLAN = stringPreferencesKey("rp_plan")
+    }
+}
+
+/**
+ * 当前这段专注的随机提示计划。
+ *
+ * 刻意和 [TimerSnapshot] 存在同一个 DataStore：两者必须一起恢复 ——
+ * 只恢复了计时、没恢复计划，就会出现"计时在走但提示整段消失"这种最难查的问题。
+ *
+ * 计划里真正当真相用的是 seed + 配置 + 游标；[PromptPlan.offsetsSeconds] 虽然也落盘，
+ * 但它是 seed 的纯函数，恢复后重算必然逐个相等，所以不会因为"又随机一次"而错位。
+ */
+class PromptPlanStore(context: Context, private val json: Json) {
+
+    private val store = context.applicationContext.focusPrefsStore
+
+    suspend fun load(): PromptPlan = raw() ?: PromptPlan()
+
+    suspend fun save(plan: PromptPlan) = store.edit { it[KEY_PLAN] = json.encodeToString(plan) }
+
+    suspend fun clear() = store.edit { it.remove(KEY_PLAN) }
+
+    private suspend fun raw(): PromptPlan? = store.data.map { p ->
+        p[KEY_PLAN]?.let { runCatching { json.decodeFromString<PromptPlan>(it) }.getOrNull() }
+    }.first()
+
+    private companion object {
+        // 与 FocusPrefsStore 共用同一个 DataStore 文件，但键各自声明：
+        // 那边的 companion 是 private，跨类看不见
+        val KEY_PLAN = stringPreferencesKey("rp_plan")
     }
 }

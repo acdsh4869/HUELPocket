@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.BuildConfig
+import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
+import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
 import com.huelpocket.app.ui.components.GlassCard
 
 /** ⚠️ 发布前把这里改成你自己的仓库地址 */
@@ -89,6 +91,14 @@ fun AboutScreen(onBack: () -> Unit) {
             AboutCard("开源与致谢") {
                 Bullet("本项目的部分实现参考了 ZZUPocket（MIT License）的开源代码，感谢原作者。")
                 Bullet("感谢 baihejiangnan 在 UI 设计上提供的帮助。")
+                Bullet(PROMPT_SOURCE_TEXT)
+                PROMPT_SOURCE_LINKS.forEachIndexed { i, url ->
+                    LinkRow("择恩《随机提示音》来源 ${i + 1}", url, uriHandler)
+                }
+                Bullet(
+                    "「长专注随机提示音」的播放与前台媒体服务基于 AndroidX Media3 / ExoPlayer" +
+                        "（Apache License 2.0）；提示音由本机合成，未使用任何第三方音频素材。",
+                )
                 LinkRow("本项目开源仓库（acdsh4869/HUELPocket）", REPO_URL, uriHandler)
             }
 

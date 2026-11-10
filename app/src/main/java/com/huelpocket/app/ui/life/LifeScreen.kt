@@ -1,11 +1,19 @@
 package com.huelpocket.app.ui.life
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Alignment
 import java.time.Instant
 import java.time.ZoneId
@@ -24,8 +32,15 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Shower
+import androidx.compose.material.icons.automirrored.filled.HelpOutline
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LocalLaundryService
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,18 +50,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.huelpocket.app.ui.card.CardDataTable
+import com.huelpocket.app.ui.card.CardUiState
 import com.huelpocket.app.ui.card.CardViewModel
+import com.huelpocket.app.ui.card.EntryIcon
+import com.huelpocket.app.ui.card.LifeCardSection
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.app.ui.study.EntryRow
-import com.huelpocket.app.ui.study.SectionTitle
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import kotlinx.coroutines.launch
 import com.huelpocket.app.ui.web.WebSessionBridge
@@ -62,6 +81,9 @@ import com.huelpocket.glassui.GlassTheme
 private const val CARD_OFFICIAL_URL = "https://yktwx2.huel.edu.cn/plat/login?loginFrom=h5"
 
 private enum class LifeView { Menu, CardWeb, PangguaiScan, PangguaiDevice, PangguaiLogin }
+
+/** 生活页的两个主分组：手风琴单一展开，用 name 存进 rememberSaveable（切 tab 不丢）。 */
+private enum class LifeGroup { Card, Pangguai }
 
 /**
  * 官方页会话桥（WebSessionBridge）：
@@ -96,14 +118,15 @@ private fun cardSessionBridge(vm: CardViewModel, targetUrl: String? = null) = We
 )
 
 /**
- * 生活 tab：一卡通数据表 + 官方入口卡 + 胖乖生活（校园洗浴/洗衣缴费）。
+ * 生活 tab：「一卡通」「胖乖生活」两个手风琴分组（单一展开，rememberSaveable 跨 tab 保持）。
+ * 收起态标题行右侧就是关键摘要（余额 / 运行中设备与剩余时间），展开态才铺开功能行。
  *
- * 一卡通形态 = 「数据表 + 官方入口」（2026-10-29 简化）：
+ * 一卡通形态 = 「数据行 + 官方入口」（2026-10-29 简化，2026-11-03 改成分组展开区）：
  * - App 无登录表单：登录在官方页完成，token 回收后数据表自动同步并返回；
  * - 数据表唯一直连接口 = 余额（queryCard，只读），金额只读展示；
  *   （电费侦察链 getAllApps 已删——侦察地址是 JSON API 非页面无法直达，
  *    且为刷新耗时主成分；电费查询统一走官方页内点选）
- * - 充值/缴费/挂失一律走「官方网页版」入口卡，App 内不做任何写接口；
+ * - 充值/缴费/挂失一律走展开区的「进入官方页面 ›」整行，App 内不做任何写接口；
  * - 下拉刷新整页生效，30 秒频控在 CardViewModel 内。
  * - 官方页用 [EmbeddedWebViewScreen]（池化实例 + Cookie 持久化 + 进度条 +
  *   白屏探测兜底），页面内登录一次后免登。
@@ -144,6 +167,19 @@ fun LifeScreen() {
             }
         }
     }
+
+    // 手风琴：单一展开（展开一组自动收起另一组），首次进入默认展开一卡通；
+    // rememberSaveable → 切 tab（saveState/restoreState）回来仍停在同一组
+    var expandedGroup by rememberSaveable { mutableStateOf(LifeGroup.Card.name) }
+    val cardExpanded = expandedGroup == LifeGroup.Card.name
+    val pangguaiExpanded = expandedGroup == LifeGroup.Pangguai.name
+    val toggle: (LifeGroup) -> Unit = { group ->
+        expandedGroup = if (expandedGroup == group.name) "" else group.name
+    }
+    // 收起态摘要：胖乖运行中的设备（本机计时优先，其次官方订单）
+    val washSummary = washSummaryOf(mineState.localWashes, mineState.machines, mineState.fetchedAt)
+    // 最近设备的真实名字（扫码解析成功后由设备页写入）；无名只显示「最近扫码设备」
+    val lastDeviceName = remember(lastDeviceCode) { PangguaiStore.readName(context) }
 
     when (view) {
         LifeView.CardWeb -> {
@@ -232,223 +268,310 @@ fun LifeScreen() {
             Column(
                 Modifier
                     .padding(horizontal = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Spacer(Modifier.height(8.dp))
-                SectionTitle("一卡通", "余额只读展示，充值缴费走官方入口")
 
-                // 数据表卡（余额/电费/卡状态）+ 官方入口卡都在这里
-                CardDataTable(
-                    vm = cardVm,
-                    onOpenWeb = { view = LifeView.CardWeb },
-
-                )
-
-                SectionTitle("胖乖生活", "登录后可用：扫码使用洗衣机 · 我的洗衣机")
-
-                // 登录状态卡（已登录 / 未登录 / Token 过期）
+                // ── 分组一：一卡通（收起时右侧就是余额，展开才铺开数据行）──
+                // GlassCard 的 content 放在 Box 里：标题行和展开区必须自己套 Column，否则叠在同一位置
                 GlassCard(Modifier.fillMaxWidth()) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
+                    Column(Modifier.fillMaxWidth()) {
+                        GroupHeader(
+                            icon = Icons.Filled.CreditCard,
+                            title = "一卡通",
+                            expanded = cardExpanded,
+                            onToggle = { toggle(LifeGroup.Card) },
+                        ) {
                             Text(
-                                when (mineState.status) {
-                                    WashLoginStatus.LoggedIn -> "已登录"
-                                    WashLoginStatus.Expired -> "Token 已过期"
-                                    WashLoginStatus.NotLoggedIn -> "未登录"
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                            Text(
-                                when (mineState.status) {
-                                    WashLoginStatus.LoggedIn ->
-                                        "胖乖账号 " + mineState.phone.let { ph ->
-                                            if (ph.length >= 7) ph.replaceRange(3, 7, "****") else ph
-                                        }
-                                    WashLoginStatus.Expired -> "请重新登录后查看剩余时间"
-                                    WashLoginStatus.NotLoggedIn -> "登录后可看剩余时间（只读，不代下单）"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = GlassTheme.colors.textTertiary,
+                                cardSummaryText(cardState),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = GlassTheme.colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                        when (mineState.status) {
-                            WashLoginStatus.LoggedIn -> {
-                                GlassButton(onClick = { mineVm.logout(context) }) { Text("退出登录") }
-                            }
-                            else -> {
-                                GlassButton(
-                                    onClick = { view = LifeView.PangguaiLogin },
-                                    style = GlassButtonStyle.Prominent,
-                                ) { Text("登录胖乖") }
+                        AnimatedVisibility(
+                            visible = cardExpanded,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut(),
+                        ) {
+                            Column(Modifier.fillMaxWidth()) {
+                                GroupDivider()
+                                LifeCardSection(
+                                    vm = cardVm,
+                                    onOpenWeb = { view = LifeView.CardWeb },
+                                )
                             }
                         }
                     }
                 }
 
-                // 模块 2：我的洗衣机（仅登录后可见）
-                if (mineState.status != WashLoginStatus.NotLoggedIn) {
-                    GlassCard(Modifier.fillMaxWidth()) {
+                // ── 分组二：胖乖生活（收起时右侧是运行设备 + 剩余时间）──
+                // 同分组一：content 在 Box 里，必须自己套 Column
+                GlassCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                    GroupHeader(
+                        icon = Icons.Filled.LocalLaundryService,
+                        title = "胖乖生活",
+                        expanded = pangguaiExpanded,
+                        onToggle = { toggle(LifeGroup.Pangguai) },
+                    ) {
+                        WashSummaryText(washSummary)
+                    }
+                    AnimatedVisibility(
+                        visible = pangguaiExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
                         Column(Modifier.fillMaxWidth()) {
+                            GroupDivider()
+
+                            // 账号信息压成一行：脱敏手机号 + 弱化的退出/登录操作
                             Row(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .padding(horizontal = 16.dp, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    "我的洗衣机",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = GlassTheme.colors.textTertiary,
-                                    modifier = Modifier.weight(1f),
-                                )
-                                if (mineState.stale) {
+                                Column(Modifier.weight(1f)) {
                                     Text(
-                                        "数据可能延迟",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = GlassTheme.colors.textTertiary,
+                                        when (mineState.status) {
+                                            WashLoginStatus.LoggedIn -> maskedPhone(mineState.phone)
+                                            WashLoginStatus.Expired -> "Token 已过期"
+                                            WashLoginStatus.NotLoggedIn -> "未登录"
+                                        },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = GlassTheme.colors.textPrimary,
                                     )
+                                    if (mineState.status != WashLoginStatus.LoggedIn) {
+                                        Text(
+                                            if (mineState.status == WashLoginStatus.Expired) {
+                                                "请重新登录后查看剩余时间"
+                                            } else {
+                                                "登录后可看剩余时间（只读，不代下单）"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GlassTheme.colors.textTertiary,
+                                        )
+                                    }
+                                }
+                                when (mineState.status) {
+                                    // 与一卡通同款：小号 Logout 图标按钮，无障碍标签仍是「退出登录」
+                                    WashLoginStatus.LoggedIn -> IconButton(
+                                        onClick = { mineVm.logout(context) },
+                                    ) {
+                                        Icon(
+                                            Icons.AutoMirrored.Filled.Logout,
+                                            contentDescription = "退出登录",
+                                            tint = GlassTheme.colors.textTertiary,
+                                            modifier = Modifier.size(22.dp),
+                                        )
+                                    }
+                                    // 非主按钮：展开区里唯一的主按钮是「扫码使用洗衣机」
+                                    else -> GlassButton(
+                                        onClick = { view = LifeView.PangguaiLogin },
+                                    ) {
+                                        Text(
+                                            if (mineState.status == WashLoginStatus.Expired) {
+                                                "重新登录"
+                                            } else {
+                                                "登录胖乖"
+                                            },
+                                        )
+                                    }
                                 }
                             }
 
-                            // 付款成功后的一次性关门提示（每单一次）
-                            mineState.doorNotice?.let { notice ->
+                            // 主按钮：展开区唯一的主操作，全宽 Prominent（扫码流程原样不变）
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                            ) {
+                                GlassButton(
+                                    onClick = { view = LifeView.PangguaiScan },
+                                    style = GlassButtonStyle.Prominent,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    // 主按钮里的图标不显式着色：跟随按钮自身的 onAccent 内容色
+                                    Icon(
+                                        Icons.Filled.QrCodeScanner,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                    Text("扫码使用洗衣机")
+                                }
+                            }
+
+                            // 我的洗衣机（仅登录后可见；运行中/倒计时/异常/结束/延迟/关门提示全部保留）
+                            if (mineState.status != WashLoginStatus.NotLoggedIn) {
+                                GroupDivider()
                                 Row(
                                     Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        .padding(horizontal = 16.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        notice,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GlassTheme.colors.accent,
+                                        "我的洗衣机",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = GlassTheme.colors.textTertiary,
                                         modifier = Modifier.weight(1f),
                                     )
-                                    TextButton(onClick = { mineVm.dismissDoorNotice() }) {
-                                        Text("知道了")
+                                    if (mineState.stale) {
+                                        Text(
+                                            "数据可能延迟",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = GlassTheme.colors.textTertiary,
+                                        )
                                     }
                                 }
-                            }
 
-                            when {
-                                mineState.loading && mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
-                                    Box(
-                                        Modifier.fillMaxWidth().padding(20.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) { CircularProgressIndicator() }
-                                }
-                                mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
-                                    Column(
-                                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                // 付款成功后的一次性关门提示（每单一次）
+                                mineState.doorNotice?.let { notice ->
+                                    Row(
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
                                         Text(
-                                            "暂无使用洗衣机",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                        )
-                                        Text(
-                                            "扫码选好模式、付款回来后，这里会按该模式的时长自动倒计时；" +
-                                                "也可以点下方「扫码使用洗衣机」。",
+                                            notice,
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = GlassTheme.colors.textSecondary,
+                                            color = GlassTheme.colors.accent,
+                                            modifier = Modifier.weight(1f),
                                         )
+                                        TextButton(onClick = { mineVm.dismissDoorNotice() }) {
+                                            Text("知道了")
+                                        }
                                     }
                                 }
-                                else -> {
-                                    // 本机计时优先：模式时长是我们自己定的，比官方字段靠谱
-                                    mineState.localWashes.forEach { w ->
-                                        Row(
+
+                                when {
+                                    mineState.loading && mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
+                                        Box(
+                                            Modifier.fillMaxWidth().padding(20.dp),
+                                            contentAlignment = Alignment.Center,
+                                        ) { CircularProgressIndicator() }
+                                    }
+                                    mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
+                                        // 空态只留简短文字，长说明收进下方「使用说明」
+                                        Column(
                                             Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
+                                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    w.machineName + " · " + w.mode,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                )
-                                                Text(
-                                                    if (w.abnormal) "设备状态异常 · 疑似订单未关闭"
-                                                    else "本地计时 " + w.minutes + " 分钟",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (w.abnormal) GlassTheme.colors.danger
-                                                    else GlassTheme.colors.textTertiary,
-                                                )
-                                            }
-                                            if (w.abnormal) {
-                                                Text(
-                                                    "待官方处理",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = GlassTheme.colors.danger,
-                                                )
-                                            } else {
-                                                TickingRemain(w.endAt()) { remain ->
+                                            Text(
+                                                "暂无使用洗衣机",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = GlassTheme.colors.textPrimary,
+                                            )
+                                            Text(
+                                                "扫码付款后这里会自动倒计时",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = GlassTheme.colors.textTertiary,
+                                            )
+                                        }
+                                    }
+                                    else -> {
+                                        // 本机计时优先：模式时长是我们自己定的，比官方字段靠谱
+                                        mineState.localWashes.forEach { w ->
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
                                                     Text(
-                                                        if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
-                                                        else "已结束",
+                                                        w.machineName + " · " + w.mode,
                                                         style = MaterialTheme.typography.titleMedium,
-                                                        color = if (remain > 0) GlassTheme.colors.accent
+                                                    )
+                                                    Text(
+                                                        if (w.abnormal) "设备状态异常 · 疑似订单未关闭"
+                                                        else "本地计时 " + w.minutes + " 分钟",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (w.abnormal) GlassTheme.colors.danger
                                                         else GlassTheme.colors.textTertiary,
                                                     )
                                                 }
-                                            }
-                                            TextButton(onClick = { mineVm.removeLocalTimer(context, w.id) }) {
-                                                Text("结束")
+                                                if (w.abnormal) {
+                                                    Text(
+                                                        "待官方处理",
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                        color = GlassTheme.colors.danger,
+                                                    )
+                                                } else {
+                                                    TickingRemain(w.endAt()) { remain ->
+                                                        Text(
+                                                            if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
+                                                            else "已结束",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = if (remain > 0) GlassTheme.colors.accent
+                                                            else GlassTheme.colors.textTertiary,
+                                                        )
+                                                    }
+                                                }
+                                                TextButton(onClick = { mineVm.removeLocalTimer(context, w.id) }) {
+                                                    Text("结束")
+                                                }
                                             }
                                         }
-                                    }
-                                    // 官方订单里还有、且不是同一台机器的，继续显示
-                                    mineState.machines
-                                        .filterNot { m -> mineState.localWashes.any { it.machineName == m.machineName } }
-                                        .forEach { m ->
-                                        // remainSeconds < 0 = 官方没给结束时间，别硬编倒计时
-                                        val unknown = m.remainSeconds < 0
-                                        // 结束时刻 = 拉取时刻 + 官方剩余秒数；每秒由叶子组件自走
-                                        val endAt = mineState.fetchedAt + m.remainSeconds * 1000L
-                                        Row(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                        ) {
-                                            Column(Modifier.weight(1f)) {
-                                                Text(
-                                                    m.machineName,
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                )
+                                        // 官方订单里还有、且不是同一台机器的，继续显示
+                                        mineState.machines
+                                            .filterNot { m -> mineState.localWashes.any { it.machineName == m.machineName } }
+                                            .forEach { m ->
+                                            // remainSeconds < 0 = 官方没给结束时间，别硬编倒计时
+                                            val unknown = m.remainSeconds < 0
+                                            // 结束时刻 = 拉取时刻 + 官方剩余秒数；每秒由叶子组件自走
+                                            val endAt = mineState.fetchedAt + m.remainSeconds * 1000L
+                                            Row(
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Column(Modifier.weight(1f)) {
+                                                    Text(
+                                                        m.machineName,
+                                                        style = MaterialTheme.typography.titleMedium,
+                                                    )
+                                                    if (unknown) {
+                                                        Text(
+                                                            "官方未给结束时间",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = GlassTheme.colors.textTertiary,
+                                                        )
+                                                    } else {
+                                                        TickingRemain(endAt) { remain ->
+                                                            Text(
+                                                                if (remain > 0) "正在使用" else "即将结束",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = GlassTheme.colors.textTertiary,
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                                 if (unknown) {
                                                     Text(
-                                                        "官方未给结束时间",
-                                                        style = MaterialTheme.typography.labelSmall,
+                                                        "使用中",
+                                                        style = MaterialTheme.typography.titleMedium,
                                                         color = GlassTheme.colors.textTertiary,
                                                     )
                                                 } else {
                                                     TickingRemain(endAt) { remain ->
                                                         Text(
-                                                            if (remain > 0) "正在使用" else "即将结束",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = GlassTheme.colors.textTertiary,
+                                                            if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
+                                                            else "已结束",
+                                                            style = MaterialTheme.typography.titleMedium,
+                                                            color = if (remain > 0) GlassTheme.colors.accent
+                                                            else GlassTheme.colors.textTertiary,
                                                         )
                                                     }
-                                                }
-                                            }
-                                            if (unknown) {
-                                                Text(
-                                                    "使用中",
-                                                    style = MaterialTheme.typography.titleMedium,
-                                                    color = GlassTheme.colors.textTertiary,
-                                                )
-                                            } else {
-                                                TickingRemain(endAt) { remain ->
-                                                    Text(
-                                                        if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
-                                                        else "已结束",
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        color = if (remain > 0) GlassTheme.colors.accent
-                                                        else GlassTheme.colors.textTertiary,
-                                                    )
                                                 }
                                             }
                                         }
@@ -456,88 +579,264 @@ fun LifeScreen() {
                                 }
                             }
 
-                            if (mineState.status == WashLoginStatus.Expired) {
+                            // 最近设备：整行进原设备详情页。
+                            // 只显示 PangguaiStore 里的真实设备名（无名则「最近扫码设备」），
+                            // 绝不把扫到的原始 URL / NQT 串摆到界面上。
+                            if (lastDeviceCode != null) {
+                                GroupDivider()
                                 Row(
-                                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clickable {
+                                            scannedRaw = null
+                                            view = LifeView.PangguaiDevice
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 ) {
-                                    GlassButton(onClick = { view = LifeView.PangguaiLogin }) {
-                                        Text("重新登录")
-                                    }
+                                    EntryIcon(Icons.Filled.History)
+                                    Text(
+                                        if (lastDeviceName.isBlank()) "最近扫码设备"
+                                        else "最近设备 · $lastDeviceName",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = GlassTheme.colors.textPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        lastDeviceAt?.let {
+                                            DateTimeFormatter.ofPattern("HH:mm")
+                                                .withZone(ZoneId.systemDefault())
+                                                .format(Instant.ofEpochMilli(it))
+                                        } ?: "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = GlassTheme.colors.textTertiary,
+                                    )
+                                    // 「›」= 跳转新页面（与展开箭头「▶/▾」语义分开）
+                                    Text(
+                                        "›",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = GlassTheme.colors.textTertiary,
+                                    )
                                 }
                             }
-                        }
-                    }
-                }
 
-                GlassCard(Modifier.fillMaxWidth()) {
-                    Column(Modifier.fillMaxWidth()) {
-                        // 最近扫码设备行（纯本地记录；剩余时长需胖乖登录态，App 不越权查询）
-                        if (lastDeviceCode != null) {
+                            // 使用说明：展开区内的次级折叠行，默认收起；
+                            // 独立 state，点开/收回都不影响主分组的展开状态
+                            var helpExpanded by rememberSaveable { mutableStateOf(false) }
+                            GroupDivider()
                             Row(
                                 Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
-                                    .clickable {
-                                        scannedRaw = null
-                                        view = LifeView.PangguaiDevice
-                                    },
+                                    .heightIn(min = 48.dp)
+                                    .clickable(role = Role.Button) { helpExpanded = !helpExpanded }
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        "最近扫码设备（点开看剩余时长）",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = GlassTheme.colors.textTertiary,
-                                    )
-                                    Text(
-                                        lastDeviceCode.orEmpty().take(48),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = GlassTheme.colors.textSecondary,
-                                    )
-                                }
+                                EntryIcon(Icons.AutoMirrored.Filled.HelpOutline)
                                 Text(
-                                    lastDeviceAt?.let {
-                                        DateTimeFormatter.ofPattern("HH:mm")
-                                            .withZone(ZoneId.systemDefault())
-                                            .format(Instant.ofEpochMilli(it))
-                                    } ?: "",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    "使用说明",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = GlassTheme.colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Text(
+                                    if (helpExpanded) "▾" else "▶",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = GlassTheme.colors.textTertiary,
                                 )
                             }
-                            Box(
-                                Modifier
-                                    .fillMaxWidth()
-                                    .height(1.dp)
-                                    .background(GlassTheme.colors.textTertiary.copy(alpha = 0.25f)),
-                            )
+                            AnimatedVisibility(
+                                visible = helpExpanded,
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut(),
+                            ) {
+                                Column(
+                                    Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        "扫码 → 选模式 → 付款，回来后这里按该模式的时长自动倒计时。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GlassTheme.colors.textSecondary,
+                                    )
+                                    Text(
+                                        "剩余时间以官方订单为准，本机计时只做插值；" +
+                                            "官方未给结束时间时显示「使用中」。",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GlassTheme.colors.textTertiary,
+                                    )
+                                }
+                            }
                         }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            // 模块 1：扫码使用洗衣机（只识别设备 + 选时长后跳转支付）
-                            GlassButton(
-                                onClick = { view = LifeView.PangguaiScan },
-                                style = GlassButtonStyle.Prominent,
-                            ) { Text("扫码使用洗衣机") }
-                        }
+                    }
                     }
                 }
 
+                // 原先一卡通与胖乖各挂一段平台声明，合并成一条
                 Text(
-                    "设备订单与余额请以官方平台为准。",
+                    "余额与设备订单均来自学校官方平台，以平台数据为准。",
                     style = MaterialTheme.typography.bodySmall,
                     color = GlassTheme.colors.textTertiary,
+                    modifier = Modifier.padding(horizontal = 4.dp),
                 )
 
                 Spacer(Modifier.height(DOCK_CLEARANCE))
             }
         }
     }
+}
+
+/** 一卡通标题行摘要：余额是主要视觉信息，取不到余额时才退回状态文字。 */
+private fun cardSummaryText(state: CardUiState): String = when {
+    state.balanceYuan != null -> "¥ %.2f".format(state.balanceYuan)
+    state.loading -> "同步中…"
+    state.needsRelogin -> "登录已过期"
+    else -> "未登录"
+}
+
+/** 手机号脱敏：138****8000；不足 7 位原样显示，空号回退到「胖乖账号」。 */
+private fun maskedPhone(phone: String): String {
+    val masked = if (phone.length >= 7) phone.replaceRange(3, 7, "****") else phone
+    return masked.ifBlank { "胖乖账号" }
+}
+
+/**
+ * 胖乖标题行摘要的数据：设备名 + 结束时刻。
+ * [endAt] = null 表示没有可倒计时的结束时刻（异常单 / 官方未给结束时间），改显示 [note]。
+ */
+private class WashSummary(
+    val label: String,
+    val endAt: Long?,
+    val note: String,
+    val danger: Boolean = false,
+)
+
+/** 本机计时优先（模式时长是我们自己定的），其次官方订单；都没有 = 无运行中设备。 */
+private fun washSummaryOf(
+    localWashes: List<LocalWash>,
+    machines: List<MyMachineRow>,
+    fetchedAt: Long,
+): WashSummary? {
+    val now = System.currentTimeMillis()
+    localWashes.firstOrNull { !it.abnormal && it.endAt() > now }?.let {
+        return WashSummary(it.machineName + " · " + it.mode, it.endAt(), "")
+    }
+    localWashes.firstOrNull { it.abnormal }?.let {
+        return WashSummary(it.machineName + " · " + it.mode, null, "待官方处理", danger = true)
+    }
+    machines.firstOrNull()?.let { m ->
+        return if (m.remainSeconds >= 0) {
+            WashSummary(m.machineName, fetchedAt + m.remainSeconds * 1_000L, "")
+        } else {
+            WashSummary(m.machineName, null, "使用中")
+        }
+    }
+    return null
+}
+
+/**
+ * 分组标题行：小图标 + 整行可点（≥48dp），左组名、右关键摘要、末尾展开箭头。
+ *
+ * 箭头语义固定 ——「▶ / ▾」只表示展开或收起；跳转一律用「›」
+ * （见最近设备行与一卡通的「进入官方页面」），两者不混用。
+ */
+@Composable
+private fun GroupHeader(
+    icon: ImageVector,
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    summary: @Composable () -> Unit,
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable(role = Role.Button, onClick = onToggle)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        EntryIcon(icon)
+        Text(
+            title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = GlassTheme.colors.textPrimary,
+            maxLines = 1,
+        )
+        // 摘要吃掉剩余宽度并右对齐：组名短时摘要有足够空间，长设备名则自己省略号
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { summary() }
+        Text(
+            if (expanded) "▾" else "▶",
+            style = MaterialTheme.typography.labelLarge,
+            color = GlassTheme.colors.textTertiary,
+        )
+    }
+}
+
+/** 胖乖标题行右侧摘要；倒计时只活在 [TickingRemain] 叶子里，整页不跟着每秒重组。 */
+@Composable
+private fun WashSummaryText(summary: WashSummary?) {
+    if (summary == null) {
+        Text(
+            "暂无使用设备",
+            style = MaterialTheme.typography.bodyMedium,
+            color = GlassTheme.colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        return
+    }
+    Column(horizontalAlignment = Alignment.End) {
+        Text(
+            summary.label,
+            style = MaterialTheme.typography.labelSmall,
+            color = GlassTheme.colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        val endAt = summary.endAt
+        if (endAt == null) {
+            Text(
+                summary.note,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (summary.danger) {
+                    GlassTheme.colors.danger
+                } else {
+                    GlassTheme.colors.textSecondary
+                },
+            )
+        } else {
+            TickingRemain(endAt) { remain ->
+                Text(
+                    if (remain > 0) "还剩 " + formatRemainShort(remain) else "已结束",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (remain > 0) GlassTheme.colors.accent else GlassTheme.colors.textTertiary,
+                )
+            }
+        }
+    }
+}
+
+/** 组内分隔线：与一卡通数据行的 TableDivider 同一配方，一张卡里线条保持一致。 */
+@Composable
+private fun GroupDivider() {
+    Box(
+        Modifier
+            .padding(horizontal = 16.dp)
+            .fillMaxWidth()
+            .height(0.5.dp)
+            .background(GlassTheme.colors.textTertiary.copy(alpha = 0.25f)),
+    )
 }
 
 /** 安全 toast：Activity 销毁中/已销毁不弹（杜绝 BadTokenException），失败静默 */

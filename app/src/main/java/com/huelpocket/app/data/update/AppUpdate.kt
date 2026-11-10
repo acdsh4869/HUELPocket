@@ -19,7 +19,26 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.net.URI
 import java.util.concurrent.TimeUnit
+
+/**
+ * 蓝奏云「固定文件夹」分享地址 —— 只做国内下载镜像。
+ *
+ * 发布约定（每次真正发版都要走完这两步）：
+ *  1. `versionCode` +1、更新 `versionName`，发 GitHub Release 并附上 APK —— **提醒与否只由它决定**；
+ *  2. 把**同一个 APK**（文件名带版本号）上传到上面这个蓝奏云固定文件夹，旧包及时移除或明确区分
+ *     —— 它只决定**镜像下载到哪里**。
+ *
+ * 因为上传目标是同一个文件夹而不是某个文件，只要分享链接不变，App 一行都不用改；
+ * 换文件夹才会换链接（换链接才需要改这里）。
+ *
+ * 该文件夹带访问密码：口令只写进 GitHub Release 的更新说明（弹窗会显示 notes），不进代码也不进文档。
+ *
+ * 刻意留空或写成非法地址 = 不显示蓝奏云按钮，GitHub 下载照常。
+ * 检测版本永远只问 GitHub Releases：单独替换蓝奏云里的 APK 不会让 App 提醒。
+ */
+const val LANZOU_MIRROR_URL = "https://huelpocket.lanzoue.com/b01i5ze71i"
 
 /**
  * 一次可用的「新版本」信息。字段全部来自 GitHub Releases 的 latest 接口：
@@ -98,6 +117,18 @@ object AppUpdate {
         runCatching {
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull() ?: ""
+
+    /**
+     * 镜像地址是否可用：非空、http/https、有 host 才算配置好了，否则一律当「没配置」。
+     * 非法地址不抛异常、不进弹窗 —— 顶多少一个按钮，GitHub 下载不受影响。
+     */
+    fun mirrorUrl(raw: String = LANZOU_MIRROR_URL): String? =
+        raw.trim().takeIf { url ->
+            runCatching {
+                val u = URI(url)
+                (u.scheme == "http" || u.scheme == "https") && !u.host.isNullOrEmpty()
+            }.getOrDefault(false)
+        }
 }
 
 /** GitHub Releases 的只读拉取。公开仓不需要 token；访问 `api.github.com` 即可，`github.com` 被校园网拦也不影响检测。 */

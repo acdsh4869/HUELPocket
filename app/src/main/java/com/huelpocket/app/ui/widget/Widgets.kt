@@ -174,9 +174,6 @@ object Widgets {
     /** 课程行不撑时的自然高度：内容 33.5dp + 布局里的上下内边距 8+8dp（见 widget_course_row.xml） */
     const val NATURAL_COURSE_ROW_HEIGHT_DP = 46
 
-    /** 数据块不撑时的自然高度：块名行 16 + 间距 2 + 数字行 33 ≈ 51dp（见 widget_energy_card.xml） */
-    const val NATURAL_BLOCK_HEIGHT_DP = 51
-
     /**
      * 组件现在的实际尺寸（dp）。
      *

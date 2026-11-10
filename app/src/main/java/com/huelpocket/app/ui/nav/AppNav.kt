@@ -79,6 +79,7 @@ import com.huelpocket.app.ui.campus.CampusScreen
 import com.huelpocket.app.ui.diag.DiagnosticsScreen
 import com.huelpocket.app.ui.focus.FocusScreen
 import com.huelpocket.app.ui.focus.FocusStatsScreen
+import com.huelpocket.app.ui.focus.PromptStandaloneScreen
 import com.huelpocket.app.ui.login.LoginScreen
 import com.huelpocket.app.ui.schedule.BackgroundCropScreen
 import com.huelpocket.app.ui.schedule.CourseOverviewScreen
@@ -242,6 +243,7 @@ private const val ROUTE_BG_CROP = "background_crop"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
 private const val ROUTE_FOCUS = "focus"
+private const val ROUTE_PROMPT = "prompt_standalone"
 
 /** "重新裁剪"时用这个占位值代替相册 URI */
 private const val CROP_SOURCE_SAVED = "saved"
@@ -353,6 +355,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             },
                             onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
                             onOpenFocus = { navController.navigate(ROUTE_FOCUS) },
+                            onOpenPrompt = { navController.navigate(ROUTE_PROMPT) },
                             onOpenDiagnostics = { navController.navigate(ROUTE_DIAGNOSTICS) },
                         )
                     }
@@ -394,6 +397,9 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     }
                     composable(ROUTE_FOCUS) {
                         FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
+                    }
+                    composable(route = ROUTE_PROMPT) {
+                        PromptStandaloneScreen(onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_APPEARANCE) {
                         AppearanceScreen(onBack = { navController.popBackStack() })

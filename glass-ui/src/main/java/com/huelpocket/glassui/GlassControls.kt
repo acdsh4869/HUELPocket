@@ -1,6 +1,5 @@
 package com.huelpocket.glassui
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -34,49 +32,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-/**
- * iOS 风格开关（51×31dp）。「开」为系统绿，「关」为玻璃凹槽。
- */
-@Composable
-public fun GlassSwitch(
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-) {
-    val colors = GlassTheme.colors
-    val progress by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMediumLow),
-        label = "switch",
-    )
-    val track by animateColorAsState(if (checked) colors.positive else colors.well, label = "switchTrack")
-    val thumbShadow = if (GlassTheme.isDark) Color.Black.copy(alpha = 0.35f) else Color(0xFF0B1220).copy(alpha = 0.18f)
-    Box(
-        modifier
-            .size(width = 51.dp, height = 31.dp)
-            .alpha(if (enabled) 1f else 0.4f)
-            .toggleable(
-                value = checked,
-                enabled = enabled,
-                role = Role.Switch,
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onValueChange = onCheckedChange,
-            )
-            .drawBehind {
-                val r = CornerRadius(size.height / 2f)
-                drawRoundRect(track, cornerRadius = r)
-                val inset = 2.dp.toPx()
-                val d = size.height - inset * 2
-                val x = inset + (size.width - inset * 2 - d) * progress
-                val center = Offset(x + d / 2f, size.height / 2f)
-                drawCircle(thumbShadow, radius = d / 2f + 0.5.dp.toPx(), center = center + Offset(0f, 1.dp.toPx()))
-                drawCircle(Color.White, radius = d / 2f, center = center)
-            },
-    )
-}
 
 /**
  * 玻璃分段控件（胶囊形，高 36dp）。滑块在选项间移动时有与导航栏一致的液滴拉伸。

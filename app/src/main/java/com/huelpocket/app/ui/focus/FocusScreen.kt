@@ -50,6 +50,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -68,6 +69,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -77,6 +80,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.data.prefs.TimerPreset
+import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
+import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
+import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
+import com.huelpocket.app.focus.PROMPT_WHY_TEXT
+import com.huelpocket.app.focus.FocusPromptSound
+import com.huelpocket.app.focus.PromptGuard
+import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.domain.FocusStats
@@ -93,6 +103,7 @@ fun FocusScreen(
     vm: FocusViewModel = viewModel(),
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
+    val promptGuard by vm.promptGuard.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
     var showSettings by remember { mutableStateOf(false) }
@@ -163,8 +174,11 @@ fun FocusScreen(
     if (showSettings) {
         TimerSettingsDialog(
             ui = ui,
+            guard = promptGuard,
             onDismiss = { showSettings = false },
             onPreset = vm::applyPreset,
+            onRandomPrompts = vm::saveRandomPrompts,
+            onNoticeSeen = vm::markRandomPromptsNoticeSeen,
             onSave = { f, s, l, e, ab, af ->
                 vm.saveDurations(f, s, l, e)
                 vm.setAutoStart(ab, af)
@@ -630,8 +644,11 @@ private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
 @Composable
 private fun TimerSettingsDialog(
     ui: FocusUiState,
+    guard: PromptGuard,
     onDismiss: () -> Unit,
     onPreset: (TimerPreset) -> Unit,
+    onRandomPrompts: (RandomPromptConfig) -> Unit,
+    onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
 ) {
     var focus by remember(ui.prefs.focusMinutes) { mutableStateOf(ui.prefs.focusMinutes.toString()) }
@@ -640,6 +657,20 @@ private fun TimerSettingsDialog(
     var every by remember(ui.prefs.longBreakEvery) { mutableStateOf(ui.prefs.longBreakEvery.toString()) }
     var autoBreak by remember(ui.prefs.autoStartBreak) { mutableStateOf(ui.prefs.autoStartBreak) }
     var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
+
+    val rp = ui.prefs.randomPrompts
+    // 跟随番茄钟 = randomPrompts.enabled：同一个开关，间隔与音源沿用独立页的配置
+    var rpEnabled by remember(rp.enabled) { mutableStateOf(rp.enabled) }
+    var helpOpen by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+
+    // 首次开启时主动展开一次注意事项，之后可以手动再看
+    LaunchedEffect(rpEnabled) {
+        if (rpEnabled && !ui.prefs.randomPromptsNoticeSeen) {
+            helpOpen = true
+            onNoticeSeen()
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -676,10 +707,72 @@ private fun TimerSettingsDialog(
 
                 SwitchRow("专注结束自动开始休息", autoBreak) { autoBreak = it }
                 SwitchRow("休息结束自动开始专注", autoFocus) { autoFocus = it }
+
+                // ── 随机提示音：跟随模式（音源、间隔、试听都在独立页配）──
+                Text(
+                    "随机提示音 · 跟随番茄钟",
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+                SwitchRow("跟随番茄钟响（仅专注段）", rpEnabled) { rpEnabled = it }
+                Text(
+                    "开着 = 专注段里按随机间隔响提示，暂停/休息不响；间隔和提示音在总览的「随机提示音」里设置。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+
+                // 保障状态只说真话：出错了就写原因
+                Text(
+                    text = when (guard) {
+                        PromptGuard.PREPARING -> "状态：${guard.label}"
+                        PromptGuard.RUNNING -> "状态：${guard.label}"
+                        PromptGuard.PAUSED -> "状态：${guard.label}"
+                        PromptGuard.DEGRADED -> "状态：${guard.label}，可能延迟几分钟"
+                        PromptGuard.ERROR -> "状态：${guard.label}"
+                        else -> "状态：${guard.label}"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = when (guard) {
+                        PromptGuard.DEGRADED, PromptGuard.ERROR -> MaterialTheme.colorScheme.error
+                        PromptGuard.RUNNING -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+
+                TextButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
+                }
+                AnimatedVisibility(visible = helpOpen) {
+                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        PROMPT_USAGE_TEXT.forEach { line ->
+                            Text(line, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            PROMPT_WHY_TEXT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            PROMPT_SOURCE_TEXT,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
+                                Text("来源一", style = MaterialTheme.typography.labelSmall)
+                            }
+                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
+                                Text("来源二", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             TextButton(onClick = {
+                // 跟随开关 + 已有随机提示配置一起保存（间隔/音源沿用独立页的设置）
+                onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = rpEnabled))
                 onSave(
                     focus.toIntOrNull() ?: ui.prefs.focusMinutes,
                     short.toIntOrNull() ?: ui.prefs.shortBreakMinutes,
@@ -694,8 +787,10 @@ private fun TimerSettingsDialog(
     )
 }
 
+// 随机提示的文案与来源链接集中在 focus/PromptCopy.kt，设置弹窗和「关于」页共用一份
+
 @Composable
-private fun NumberField(
+internal fun NumberField(
     label: String,
     value: String,
     modifier: Modifier = Modifier,

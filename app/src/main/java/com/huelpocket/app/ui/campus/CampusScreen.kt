@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,6 +41,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -309,7 +312,10 @@ private fun Entry(
  *
  * 权衡过不做的事：
  *  · 不在 App 内下 APK 再装包 —— 那要 REQUEST_INSTALL_PACKAGES 权限和安装确认流，先做到"跳浏览器"；
- *  · 下载直链优先用 release assets 的 .apk（GitHub CDN），没有或打不开就退 release 页。
+ *  · 不访问蓝奏云查版本 —— 版本只认 GitHub Releases，蓝奏云只是下载镜像。
+ *
+ * 发现新版时给两个整宽入口：蓝奏云（地址配置了才出现，见 AppUpdate.kt 的 LANZOU_MIRROR_URL）+ GitHub
+ * （直链优先，没有就退 release 页）。
  */
 @Composable
 private fun UpdateCheckDialog(
@@ -323,12 +329,14 @@ private fun UpdateCheckDialog(
 
     // 弹窗判断不受「不再提醒」影响：进来了就把当前最新版说完，红点是否还亮由入口条自己管。
     val hasNew = AppUpdate.shouldShowDot(current, release?.version, muted = null)
+    // 地址没配 / 配得不合法 → null → 蓝奏云按钮整个不出现
+    val mirror = AppUpdate.mirrorUrl()
 
     fun open(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }.onFailure {
-            Toast.makeText(context, "没有找到可用的浏览器", Toast.LENGTH_SHORT).show()
+            Toast.makeText(context, "无法打开下载地址", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -363,13 +371,33 @@ private fun UpdateCheckDialog(
                                 ?: "（这次 release 没写更新说明）",
                             style = MaterialTheme.typography.bodyMedium,
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         Text(
-                            text = "下载需要能连上 GitHub（校园网偶尔拦，用移动数据更稳）。",
+                            text = if (mirror != null) {
+                                "蓝奏云为国内下载镜像；如无法打开，可改用 GitHub。"
+                            } else {
+                                "下载会交给浏览器打开，覆盖安装数据不丢。"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Spacer(Modifier.height(120.dp))
+                        Spacer(Modifier.height(14.dp))
+                        // 两个入口在内容区上下排列、铺满宽度，不与底部「不再提醒 / 关闭」挤一行
+                        mirror?.let { url ->
+                            Button(
+                                onClick = { open(url) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp),
+                            ) { Text("蓝奏云下载（推荐）") }
+                            Spacer(Modifier.height(8.dp))
+                        }
+                        OutlinedButton(
+                            onClick = { open(r.downloadUrl ?: r.pageUrl) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                        ) { Text("GitHub 下载") }
                     }
 
                     phase == UpdateCenter.Phase.Checking -> {
@@ -407,11 +435,8 @@ private fun UpdateCheckDialog(
             }
         },
         confirmButton = {
-            if (hasNew && release != null) {
-                TextButton(onClick = { open(release!!.downloadUrl ?: release!!.pageUrl) }) {
-                    Text("去下载")
-                }
-            } else {
+            // 有新版时两个下载入口都在内容区，底部只留「不再提醒 / 关闭」
+            if (!hasNew || release == null) {
                 TextButton(
                     onClick = { UpdateCenter.checkExplicit() },
                     enabled = phase != UpdateCenter.Phase.Checking,

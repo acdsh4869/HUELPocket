@@ -15,22 +15,6 @@ import kotlinx.coroutines.flow.Flow
 
 // ── 实体 ────────────────────────────────────────────────────────────────
 
-/**
- * 电量读数。主键用天然复合键 (accountType, roomId, ts) —— 天然唯一、天然幂等，
- * 所以**不需要** UUID，导入备份时也不会重复。
- *
- * accountType 取值：`"light"` = 照明/寝室，`"ac"` = 空调。
- * 两者是**两套独立的电表**，房间号也不同（同一栋楼里照明在 unit 73、空调在 unit 74）。
- */
-@Entity(tableName = "energy_readings", primaryKeys = ["accountType", "roomId", "ts"])
-data class EnergyReadingEntity(
-    val accountType: String,
-    val roomId: String,
-    val ts: Long,              // epoch millis (UTC)
-    val kwh: Double,           // 允许负值：欠费时学校就返回负数，是正常业务数据
-    val updatedAt: Long,
-)
-
 /** 单行设置表（id 恒为 0）。设置类数据在合并备份时**整体覆盖**，不参与逐条合并。 */
 @Entity(tableName = "app_settings")
 data class AppSettingsEntity(
@@ -54,36 +38,6 @@ data class KvCacheEntity(
 )
 
 // ── DAO ────────────────────────────────────────────────────────────────
-
-@Dao
-interface EnergyReadingDao {
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insert(reading: EnergyReadingEntity)
-
-    @Query("SELECT * FROM energy_readings WHERE accountType = :type AND roomId = :roomId ORDER BY ts DESC LIMIT 1")
-    suspend fun latest(type: String, roomId: String): EnergyReadingEntity?
-
-    @Query("SELECT * FROM energy_readings WHERE accountType = :type AND roomId = :roomId ORDER BY ts DESC LIMIT 1")
-    fun observeLatest(type: String, roomId: String): Flow<EnergyReadingEntity?>
-
-    @Query("SELECT * FROM energy_readings WHERE accountType = :type AND roomId = :roomId AND ts >= :since ORDER BY ts ASC")
-    suspend fun since(type: String, roomId: String, since: Long): List<EnergyReadingEntity>
-
-    @Query("SELECT COUNT(*) FROM energy_readings")
-    suspend fun count(): Int
-
-    @Query("SELECT * FROM energy_readings ORDER BY ts ASC")
-    suspend fun all(): List<EnergyReadingEntity>
-
-    /**
-     * 最近一次读数用的房间号。
-     * 用来在"用户还没设置房间"时，从**本机已有的读数**里反推他自己住的房间
-     * ——这样从老版本升级上来的人不用重填，而全新安装时依然是空的。
-     */
-    @Query("SELECT roomId FROM energy_readings WHERE accountType = :type ORDER BY ts DESC LIMIT 1")
-    suspend fun latestRoomId(type: String): String?
-}
 
 @Dao
 interface AppSettingsDao {
@@ -115,7 +69,6 @@ interface KvCacheDao {
 
 @Database(
     entities = [
-        EnergyReadingEntity::class,
         AppSettingsEntity::class,
         KvCacheEntity::class,
         SemesterEntity::class,
@@ -124,16 +77,14 @@ interface KvCacheDao {
         PeriodEntity::class,
         FocusTagEntity::class,
         FocusSessionEntity::class,
-        CardTransactionEntity::class,
         TimetableSyncEntity::class,
         RoomOccupancyEntity::class,
         DisplayOverrideEntity::class,
     ],
-    version = 10,
+    version = 11,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
-    abstract fun energyDao(): EnergyReadingDao
     abstract fun settingsDao(): AppSettingsDao
     abstract fun kvCacheDao(): KvCacheDao
     abstract fun semesterDao(): SemesterDao
@@ -142,7 +93,6 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun periodDao(): PeriodDao
     abstract fun focusTagDao(): FocusTagDao
     abstract fun focusSessionDao(): FocusSessionDao
-    abstract fun cardTransactionDao(): CardTransactionDao
     abstract fun timetableSyncDao(): TimetableSyncDao
     abstract fun roomOccupancyDao(): RoomOccupancyDao
     abstract fun displayOverrideDao(): DisplayOverrideDao
@@ -299,6 +249,24 @@ abstract class AppDatabase : RoomDatabase() {
         }
 
         /**
+         * v11：删掉两个已无任何读写方的表（2026-11-02 清理）。
+         *
+         * · `energy_readings` —— 宿舍电量功能已下线，`EnergyReadingDao` 全项目零调用；
+         * · `card_transactions` —— 校园卡流水功能已下线，`CardTransactionDao` 全项目零调用。
+         *
+         * 用 `IF EXISTS` 兜底：这两张表在个别历史库上可能本就不存在（v1 之前的老库），
+         * 缺表不该让整次升级失败。
+         * 注意 MIGRATION_1_2 里对 `energy_readings` 的 UPDATE 保留不动 —— 迁移是**顺序执行**的，
+         * 从 v1 升上来的机器走到那一步时表还在，到 10→11 才被删掉。
+         */
+        private val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS `energy_readings`")
+                db.execSQL("DROP TABLE IF EXISTS `card_transactions`")
+            }
+        }
+
+        /**
          * v8：course_sessions 加 `experiment` 列（issue #7）——print-data 补全的实验/见习排课
          * 要和 micro-server 主数据区分开。全是新列默认 0，不动旧数据。
          */
@@ -337,6 +305,7 @@ abstract class AppDatabase : RoomDatabase() {
                 MIGRATION_7_8,
                 MIGRATION_8_9,
                 MIGRATION_9_10,
+                MIGRATION_10_11,
             )
                 .build()
                 .also { instance = it }

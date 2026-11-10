@@ -2,11 +2,12 @@ package com.huelpocket.app.data.update
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 检测更新的纯逻辑回归：版本比较 + 红点判定。
+ * 检测更新的纯逻辑回归：版本比较 + 红点判定 + 蓝奏云镜像地址校验。
  * 定义都在 AppUpdate（纯 Kotlin），这里钉的是对外承诺的行为。
  */
 class AppUpdateTest {
@@ -71,5 +72,36 @@ class AppUpdateTest {
         // 屏蔽的版本比远端旧（用户从老版本直接来的）：照样亮
         val latest = "0.34.0"
         assertTrue(AppUpdate.shouldShowDot("0.32.5", latest, muted = "0.32.9"))
+    }
+
+    // ── mirrorUrl：蓝奏云只是下载入口，地址不合法就当没配置，绝不影响 GitHub ──
+
+    @Test
+    fun `镜像_合法http地址才返回`() {
+        assertEquals(
+            "https://a.lanzoue.com/b123456",
+            AppUpdate.mirrorUrl("https://a.lanzoue.com/b123456"),
+        )
+        // 首尾空白不算非法
+        assertEquals(
+            "http://a.lanzoue.com/b123456",
+            AppUpdate.mirrorUrl("  http://a.lanzoue.com/b123456  "),
+        )
+    }
+
+    @Test
+    fun `镜像_空或非法地址一律当未配置`() {
+        assertNull(AppUpdate.mirrorUrl(""))
+        assertNull(AppUpdate.mirrorUrl("   "))
+        assertNull(AppUpdate.mirrorUrl("lanzoue.com/b123456"))
+        assertNull(AppUpdate.mirrorUrl("ftp://a.lanzoue.com/b123456"))
+        assertNull(AppUpdate.mirrorUrl("https://"))
+        assertNull(AppUpdate.mirrorUrl("https://a b/c"))
+    }
+
+    @Test
+    fun `镜像_内置常量要么没配要么是完整地址`() {
+        // 半截地址比空着更糟：空着只是少一个按钮，写坏了会误导用户
+        assertTrue(LANZOU_MIRROR_URL.isBlank() || AppUpdate.mirrorUrl() != null)
     }
 }

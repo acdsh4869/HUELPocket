@@ -12,6 +12,7 @@ import com.huelpocket.app.data.prefs.CardBalanceStore
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.LoginPrefsStore
 import com.huelpocket.app.data.prefs.PeriodSettingsStore
+import com.huelpocket.app.data.prefs.PromptPlanStore
 import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.data.room.RoomCatalog
 import com.huelpocket.app.data.repo.FocusRepository
@@ -19,6 +20,7 @@ import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.core.net.HttpClients
 import com.huelpocket.app.focus.PomodoroEngine
 import com.huelpocket.app.focus.PomodoroNotifications
+import com.huelpocket.app.focus.PromptEngine
 import kotlinx.serialization.json.Json
 
 /**
@@ -129,7 +131,19 @@ object AppGraph {
 
     val focusPrefsStore: FocusPrefsStore by lazy { FocusPrefsStore(appContext, json) }
 
+    /** 随机提示计划：和快照同一个 DataStore，必须成对恢复 */
+    val promptPlanStore: PromptPlanStore by lazy { PromptPlanStore(appContext, json) }
+
     val pomodoroNotifications: PomodoroNotifications by lazy { PomodoroNotifications(appContext) }
+
+    val promptEngine: PromptEngine by lazy {
+        PromptEngine(
+            context = appContext,
+            prefs = focusPrefsStore,
+            plans = promptPlanStore,
+            notifier = pomodoroNotifications,
+        )
+    }
 
     val pomodoroEngine: PomodoroEngine by lazy {
         PomodoroEngine(
@@ -137,6 +151,7 @@ object AppGraph {
             prefs = focusPrefsStore,
             repo = focusRepository,
             notifier = pomodoroNotifications,
+            prompt = promptEngine,
         )
     }
 

@@ -21,6 +21,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -51,6 +52,7 @@ fun TodayScreen(
     onOpenDiagnostics: () -> Unit,
     onOpenSchedule: () -> Unit,
     onOpenFocus: (() -> Unit)? = null,
+    onOpenPrompt: () -> Unit = {},
     embedded: Boolean = false,
     vm: TodayViewModel = viewModel(),
     timelineVm: TodayTimelineViewModel = viewModel(),
@@ -85,6 +87,7 @@ fun TodayScreen(
                     focusSeconds = timeline.focusSeconds,
                     focusCount = timeline.focusCount,
                     onOpenFocus = openFocus,
+                    onOpenPrompt = onOpenPrompt,
                 )
             }
 
@@ -129,6 +132,7 @@ private fun FocusEntryCard(
     focusSeconds: Int,
     focusCount: Int,
     onOpenFocus: () -> Unit,
+    onOpenPrompt: () -> Unit,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -154,8 +158,14 @@ private fun FocusEntryCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Medium,
             )
-            Button(onClick = onOpenFocus) {
-                Text("开始专注")
+            // 两个并列入口：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
+                    Text("番茄钟")
+                }
+                OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
+                    Text("随机提示音")
+                }
             }
         }
     }
