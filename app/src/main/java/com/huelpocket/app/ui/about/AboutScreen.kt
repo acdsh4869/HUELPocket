@@ -99,6 +99,7 @@ fun AboutScreen(onBack: () -> Unit) {
                     "「长专注随机提示音」的播放与前台媒体服务基于 AndroidX Media3 / ExoPlayer" +
                         "（Apache License 2.0）；提示音由本机合成，未使用任何第三方音频素材。",
                 )
+                Bullet("标题衬线字体使用思源宋体 Noto Serif SC（SIL Open Font License 1.1），已按常用字裁剪。")
                 LinkRow("本项目开源仓库（acdsh4869/HUELPocket）", REPO_URL, uriHandler)
             }
 

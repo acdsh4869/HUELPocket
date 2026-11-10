@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
             HUELPocketTheme(
                 darkMode = prefs.darkMode,
                 preset = prefs.themePreset,
+                serifTitles = prefs.serifTitles,
             ) {
                 // 首次启动先看用户须知（勾选确认后写 flag，之后不再弹）；关于页可重看全文
                 var firstRunAck by remember {

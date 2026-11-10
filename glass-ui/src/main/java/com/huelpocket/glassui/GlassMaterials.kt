@@ -122,3 +122,71 @@ internal val DarkGlassMaterials = GlassMaterials(
         shadowOffsetY = 16.dp,
     ),
 )
+
+/** 暖米浅色：米白 tint + 暖棕阴影，模糊、饱和度、噪点与 [LightGlassMaterials] 一致 */
+internal val WarmLightGlassMaterials = GlassMaterials(
+    regular = GlassMaterial(
+        blurRadius = 24.dp,
+        tint = Color(0xFFFAF9F5).copy(alpha = 0.50f),
+        staticTint = Color(0xFFFAF9F5).copy(alpha = 0.62f),
+        saturation = 1.8f,
+        noise = 0.04f,
+        shadowColor = Color(0xFF3D2A1E).copy(alpha = 0.10f),
+        shadowRadius = 16.dp,
+        shadowOffsetY = 4.dp,
+    ),
+    chrome = GlassMaterial(
+        blurRadius = 32.dp,
+        tint = Color(0xFFFAF9F5).copy(alpha = 0.58f),
+        staticTint = Color(0xFFFAF9F5).copy(alpha = 0.72f),
+        saturation = 1.8f,
+        noise = 0.04f,
+        shadowColor = Color(0xFF3D2A1E).copy(alpha = 0.12f),
+        shadowRadius = 24.dp,
+        shadowOffsetY = 8.dp,
+    ),
+    overlay = GlassMaterial(
+        blurRadius = 40.dp,
+        tint = Color(0xFFF5F0E8).copy(alpha = 0.70f),
+        staticTint = Color(0xFFF5F0E8).copy(alpha = 0.86f),
+        saturation = 1.6f,
+        noise = 0.03f,
+        shadowColor = Color(0xFF3D2A1E).copy(alpha = 0.16f),
+        shadowRadius = 40.dp,
+        shadowOffsetY = 16.dp,
+    ),
+)
+
+/** 暖米深色：深棕 tint，阴影保持黑色；模糊、饱和度、噪点与 [DarkGlassMaterials] 一致 */
+internal val WarmDarkGlassMaterials = GlassMaterials(
+    regular = GlassMaterial(
+        blurRadius = 28.dp,
+        tint = Color(0xFF181715).copy(alpha = 0.50f),
+        staticTint = Color(0xFF181715).copy(alpha = 0.66f),
+        saturation = 1.5f,
+        noise = 0.05f,
+        shadowColor = Color(0xFF000000).copy(alpha = 0.30f),
+        shadowRadius = 16.dp,
+        shadowOffsetY = 4.dp,
+    ),
+    chrome = GlassMaterial(
+        blurRadius = 36.dp,
+        tint = Color(0xFF1F1E1B).copy(alpha = 0.60f),
+        staticTint = Color(0xFF1F1E1B).copy(alpha = 0.78f),
+        saturation = 1.5f,
+        noise = 0.05f,
+        shadowColor = Color(0xFF000000).copy(alpha = 0.36f),
+        shadowRadius = 24.dp,
+        shadowOffsetY = 8.dp,
+    ),
+    overlay = GlassMaterial(
+        blurRadius = 44.dp,
+        tint = Color(0xFF252320).copy(alpha = 0.72f),
+        staticTint = Color(0xFF252320).copy(alpha = 0.88f),
+        saturation = 1.4f,
+        noise = 0.04f,
+        shadowColor = Color(0xFF000000).copy(alpha = 0.45f),
+        shadowRadius = 40.dp,
+        shadowOffsetY = 16.dp,
+    ),
+)

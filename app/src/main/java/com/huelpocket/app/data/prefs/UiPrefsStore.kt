@@ -55,6 +55,9 @@ enum class ThemePreset(val seedArgb: Int?) {
     /** 默认：灰玻璃黑白配色（不参与 Material 动态取色） */
     GLASS(null),
 
+    /** 可选：暖米配色（米色底 + 陶土色强调），不参与 Material 动态取色 */
+    WARM(null),
+
     /** 可选：跟随系统壁纸的动态取色 */
     DYNAMIC(null),
     PURPLE(0xFF6750A4.toInt()),
@@ -104,6 +107,8 @@ data class UiPrefs(
     val themePreset: ThemePreset = ThemePreset.GLASS,
     /** 深浅色（默认跟随系统） */
     val darkMode: DarkMode = DarkMode.SYSTEM,
+    /** 标题是否改用思源宋体（默认关，任何配色下都可开） */
+    val serifTitles: Boolean = false,
     /**
      * 两个槽位**各自**的房间可读名（如"柳园20号楼 101"）。
      *
@@ -177,6 +182,7 @@ class UiPrefsStore(context: Context) {
                 ?: ThemePreset.GLASS,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
                 ?: DarkMode.SYSTEM,
+            serifTitles = p[KEY_SERIF_TITLES] ?: false,
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             acRoomLabel = p[KEY_AC_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             updateMutedVersion = p[KEY_UPDATE_MUTED]?.takeIf { it.isNotBlank() },
@@ -221,6 +227,8 @@ class UiPrefsStore(context: Context) {
     suspend fun setThemePreset(v: ThemePreset) = store.edit { p -> p[KEY_THEME_PRESET] = v.name }
 
     suspend fun setDarkMode(v: DarkMode) = store.edit { p -> p[KEY_DARK_MODE] = v.name }
+
+    suspend fun setSerifTitles(v: Boolean) = store.edit { p -> p[KEY_SERIF_TITLES] = v }
 
     /**
      * 写**其中一路**的房间可读名。
@@ -334,6 +342,7 @@ class UiPrefsStore(context: Context) {
         val KEY_BG_VERSION = intPreferencesKey("grid_bg_version")
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
+        val KEY_SERIF_TITLES = booleanPreferencesKey("serif_titles")
 
         /** 旧的单槽位房间名（历史遗留）：已不再读写，留着只是没去动老用户的存储 */
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")

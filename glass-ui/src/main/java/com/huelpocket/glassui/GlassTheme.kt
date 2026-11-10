@@ -45,6 +45,15 @@ public enum class GlassBlurMode {
     Static,
 }
 
+/** 玻璃色调。 */
+public enum class GlassTone {
+    /** 中性：冷灰白 / 蓝黑，默认观感。 */
+    Neutral,
+
+    /** 暖色：米白 / 深棕底，陶土色强调与暖色阴影。 */
+    Warm,
+}
+
 /**
  * 液态玻璃主题。为所有 Glass* 组件提供设计 token。
  *
@@ -52,12 +61,14 @@ public enum class GlassBlurMode {
  *
  * @param themeMode 跟随系统，或手动锁定浅色 / 深色。
  * @param blurMode 背景模糊策略，见 [GlassBlurMode]。
+ * @param tone 玻璃色调，见 [GlassTone]；默认 [GlassTone.Neutral]。
  * @param accentColor 覆盖强调色；默认使用 iOS 系统蓝（浅色 #007AFF / 深色 #0A84FF）。
  */
 @Composable
 public fun GlassTheme(
     themeMode: GlassThemeMode = GlassThemeMode.System,
     blurMode: GlassBlurMode = GlassBlurMode.Auto,
+    tone: GlassTone = GlassTone.Neutral,
     accentColor: Color = Color.Unspecified,
     content: @Composable () -> Unit,
 ) {
@@ -68,15 +79,24 @@ public fun GlassTheme(
     }
     val context = LocalContext.current
     val resolvedBlur = remember(blurMode, context) { resolveBlurMode(blurMode, context) }
-    val colors = remember(dark, accentColor) {
-        val base = if (dark) DarkGlassColors else LightGlassColors
+    val colors = remember(dark, tone, accentColor) {
+        val base = when (tone) {
+            GlassTone.Neutral -> if (dark) DarkGlassColors else LightGlassColors
+            GlassTone.Warm -> if (dark) WarmDarkGlassColors else WarmLightGlassColors
+        }
         if (accentColor.isSpecified) base.copy(accent = accentColor) else base
+    }
+    val materials = remember(dark, tone) {
+        when (tone) {
+            GlassTone.Neutral -> if (dark) DarkGlassMaterials else LightGlassMaterials
+            GlassTone.Warm -> if (dark) WarmDarkGlassMaterials else WarmLightGlassMaterials
+        }
     }
     val overlayHost = LocalGlassOverlayHost.current ?: remember { GlassOverlayHost() }
     CompositionLocalProvider(
         LocalGlassOverlayHost provides overlayHost,
         LocalGlassColors provides colors,
-        LocalGlassMaterials provides if (dark) DarkGlassMaterials else LightGlassMaterials,
+        LocalGlassMaterials provides materials,
         LocalGlassIsDark provides dark,
         LocalGlassBlurMode provides resolvedBlur,
         content = content,

@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.theme.MaterialYouScheme
+import com.huelpocket.app.ui.theme.warmColorScheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -58,6 +60,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 /** 预设的中文名（放 UI 层，偏好存储里只存枚举） */
 private fun ThemePreset.label(): String = when (this) {
     ThemePreset.GLASS -> "灰玻璃（默认）"
+    ThemePreset.WARM -> "暖米"
     ThemePreset.DYNAMIC -> "跟随壁纸（可选）"
     ThemePreset.PURPLE -> "紫"
     ThemePreset.BLUE -> "蓝"
@@ -91,6 +94,10 @@ class AppearanceViewModel : ViewModel() {
 
     fun setDarkMode(mode: DarkMode) {
         viewModelScope.launch { store.setDarkMode(mode) }
+    }
+
+    fun setSerifTitles(v: Boolean) {
+        viewModelScope.launch { store.setSerifTitles(v) }
     }
 }
 
@@ -158,11 +165,35 @@ fun AppearanceScreen(
                 }
             }
 
+            Text("字体", style = MaterialTheme.typography.titleSmall)
+
+            GlassCard(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { vm.setSerifTitles(!prefs.serifTitles) }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("衬线标题", style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            text = "页面与卡片标题改用思源宋体（字体已内置）",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = prefs.serifTitles, onCheckedChange = vm::setSerifTitles)
+                }
+            }
+
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text("说明", style = MaterialTheme.typography.titleSmall)
                     Text(
                         text = "· 「灰玻璃」是默认主题：亮色白底、暗色黑底，卡片统一灰色玻璃，强调色只用黑白灰。\n" +
+                            "· 「暖米」是米色底、陶土色强调的暖色配色，卡片玻璃也随之变暖。\n" +
                             "· 其余彩色配色是可选项，选中后才会启用。\n" +
                             "· 深浅色可以单独设，不影响配色选择。",
                         style = MaterialTheme.typography.bodySmall,
@@ -232,17 +263,22 @@ private fun Swatch(color: Color, offsetIndex: Int) {
 private fun rememberPresetSwatches(preset: ThemePreset, dark: Boolean): List<Color> {
     val context = LocalContext.current
     return remember(preset, dark) {
-        if (preset == ThemePreset.GLASS) {
-            listOf(
+        when (preset) {
+            ThemePreset.GLASS -> listOf(
                 if (dark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A),
                 if (dark) Color(0xFF1C1C21) else Color(0xFFF2F3F5),
                 if (dark) Color(0xFF8C909E) else Color(0xFF646875),
             )
-        } else {
-            val scheme = preset.seedArgb?.let { seed ->
-                MaterialYouScheme.fromSeed(seedArgb = seed, dark = dark)
-            } ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-            listOf(scheme.primary, scheme.primaryContainer, scheme.tertiary)
+            ThemePreset.WARM -> {
+                val scheme = warmColorScheme(dark)
+                listOf(scheme.primary, scheme.surfaceContainerHigh, scheme.background)
+            }
+            else -> {
+                val scheme = preset.seedArgb?.let { seed ->
+                    MaterialYouScheme.fromSeed(seedArgb = seed, dark = dark)
+                } ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+                listOf(scheme.primary, scheme.primaryContainer, scheme.tertiary)
+            }
         }
     }
 }

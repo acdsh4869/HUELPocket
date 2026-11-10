@@ -108,3 +108,45 @@ internal val DarkGlassColors = GlassColors(
     scrim = Color(0x73000000),
     backdropBase = Color(0xFF0A0A0F),
 )
+
+/** 暖米浅色：米白底、陶土色强调，描边与阴影用暖棕而不是蓝黑 */
+internal val WarmLightGlassColors = GlassColors(
+    textPrimary = Color(0xFF141413),
+    textSecondary = Color(0xFF3D3D3A),
+    textTertiary = Color(0xFF6C6A64),
+    accent = Color(0xFFA9583E),
+    onAccent = Color(0xFFFFFFFF),
+    danger = Color(0xFFC64545),
+    positive = Color(0xFF5DB872),
+    rimLight = Color(0xF2FFFDF8),
+    rimShadow = Color(0x2E2A1F14),
+    sheen = Color(0x59FFFDF8),
+    pressedOverlay = Color(0x40FFFDF8),
+    selection = Color(0x99FFFDF8),
+    selectionStroke = Color(0x472A1F14),
+    well = Color(0x142A1F14),
+    separator = Color(0x172A1F14),
+    scrim = Color(0x332A1F14),
+    backdropBase = Color(0xFFF5F0E8),
+)
+
+/** 暖米深色：深棕底、浅陶土强调，高光带一点米黄 */
+internal val WarmDarkGlassColors = GlassColors(
+    textPrimary = Color(0xFFFAF9F5),
+    textSecondary = Color(0xFFC9C5BC),
+    textTertiary = Color(0xFFA09D96),
+    accent = Color(0xFFCC785C),
+    onAccent = Color(0xFF181715),
+    danger = Color(0xFFE5675A),
+    positive = Color(0xFF5DB872),
+    rimLight = Color(0x73FFF8EE),
+    rimShadow = Color(0x99000000),
+    sheen = Color(0x1AFFF8EE),
+    pressedOverlay = Color(0x1FFFF8EE),
+    selection = Color(0xB3FFF8EE),
+    selectionStroke = Color(0x33FFF8EE),
+    well = Color(0x1FFFF8EE),
+    separator = Color(0x1AFFF8EE),
+    scrim = Color(0x73000000),
+    backdropBase = Color(0xFF141311),
+)
