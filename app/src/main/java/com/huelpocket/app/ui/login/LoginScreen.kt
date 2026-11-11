@@ -20,7 +20,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -31,8 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -49,6 +46,11 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,15 +66,14 @@ fun LoginScreen(
         if (state.phase == LoginPhase.Done) onDone()
     }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("登录") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "登录",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -148,7 +149,7 @@ fun LoginScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                Button(
+                PrimaryButton(
                     onClick = vm::submitCaptcha,
                     enabled = !state.busy && state.captcha.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth(),
@@ -156,7 +157,7 @@ fun LoginScreen(
                     Text("提交")
                 }
 
-                TextButton(
+                TertiaryButton(
                     onClick = { /* 返回重新输入账密 */ },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -212,11 +213,11 @@ fun LoginScreen(
                             modifier = Modifier.weight(1f),
                         )
                         if (issue.fixableByWidening) {
-                            TextButton(onClick = vm::fixFullWidth) { Text("转为半角") }
+                            TertiaryButton(onClick = vm::fixFullWidth) { Text("转为半角") }
                         }
                     }
                 }
-                Button(
+                PrimaryButton(
                     onClick = vm::submitCredentials,
                     enabled = !state.busy && state.inputIssue == null,
                     modifier = Modifier.fillMaxWidth(),

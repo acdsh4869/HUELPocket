@@ -16,7 +16,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,7 +23,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -44,8 +42,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import kotlinx.coroutines.delay
@@ -53,6 +49,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
+import com.huelpocket.app.ui.components.rememberShowMessage
 
 /**
  * 扫码后的「选洗衣时长」窗口（WASH-02 模块 1）。
@@ -250,6 +251,7 @@ fun PangguaiDeviceScreen(
     vm: PangguaiDeviceViewModel = viewModel(),
 ) {
     val context = LocalContext.current
+    val showMessage = rememberShowMessage()
     val state by vm.state.collectAsStateWithLifecycle()
     var selected by remember { mutableIntStateOf(0) }
     // 正在改时长的模式（null = 没开弹窗）
@@ -328,7 +330,7 @@ fun PangguaiDeviceScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = GlassTheme.colors.textSecondary,
                             )
-                            GlassButton(onClick = onScanAgain, style = GlassButtonStyle.Prominent) {
+                            PrimaryButton(onClick = onScanAgain) {
                                 Text("重新扫码")
                             }
                         }
@@ -347,7 +349,7 @@ fun PangguaiDeviceScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = GlassTheme.colors.textSecondary,
                             )
-                            GlassButton(onClick = onScanAgain, style = GlassButtonStyle.Prominent) {
+                            PrimaryButton(onClick = onScanAgain) {
                                 Text("扫码")
                             }
                         }
@@ -442,7 +444,7 @@ fun PangguaiDeviceScreen(
                                                 color = GlassTheme.colors.accent,
                                             )
                                             // 时长就是本地倒计时的依据，点这里改（独立按钮，不触发选中）
-                                            TextButton(onClick = { editingMode = sku.name }) {
+                                            TertiaryButton(onClick = { editingMode = sku.name }) {
                                                 Text("改", style = MaterialTheme.typography.labelMedium)
                                             }
                                         }
@@ -468,16 +470,15 @@ fun PangguaiDeviceScreen(
                     ) {
                         val chosen = state.skus.getOrNull(selected)
                         val machineBusy = vm.busy(state)
-                        GlassButton(
+                        PrimaryButton(
                             onClick = {
                                 if (!state.loggedIn) {
-                                    context.safeToast("请先登录胖乖账号再付款")
+                                    showMessage("请先登录胖乖账号再付款")
                                 } else {
                                     showDoorConfirm = true
                                 }
                             },
                             enabled = !machineBusy && !state.paying,
-                            style = GlassButtonStyle.Prominent,
                             modifier = Modifier.weight(2f),
                         ) {
                             Text(
@@ -490,7 +491,7 @@ fun PangguaiDeviceScreen(
                                 },
                             )
                         }
-                        GlassButton(
+                        SecondaryButton(
                             onClick = onScanAgain,
                             modifier = Modifier.weight(1f),
                         ) { Text("重扫") }
@@ -511,14 +512,14 @@ fun PangguaiDeviceScreen(
 
     // 付款前检查：机器付款即启动，忘了关门会白跑时间
     if (showDoorConfirm) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showDoorConfirm = false },
             title = { Text("付款前检查") },
             text = {
                 Text("衣物已放入？舱门已关好？\n付款后机器将立即启动计时。")
             },
             confirmButton = {
-                TextButton(onClick = {
+                TertiaryButton(onClick = {
                     showDoorConfirm = false
                     val chosen = state.skus.getOrNull(selected)
                     vm.pay(context, state.scannedCode, chosen) { opened ->
@@ -527,7 +528,7 @@ fun PangguaiDeviceScreen(
                 }) { Text("确认，去付款") }
             },
             dismissButton = {
-                TextButton(onClick = { showDoorConfirm = false }) { Text("返回检查") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { showDoorConfirm = false }) { Text("返回检查") }
             },
         )
     }
@@ -537,30 +538,41 @@ fun PangguaiDeviceScreen(
         var text by remember(mode) {
             mutableStateOf(WashPlanTimes.minutesOf(context, mode).toString())
         }
-        AlertDialog(
+        // 校验失败显示在输入框下方：提示条在弹窗遮罩之下，且可能被输入法挡住
+        var invalid by remember(mode) { mutableStateOf(false) }
+        AppAlertDialog(
             onDismissRequest = { editingMode = null },
             title = { Text("「$mode」洗多久") },
             text = {
                 OutlinedTextField(
                     value = text,
-                    onValueChange = { v -> text = v.filter { it.isDigit() }.take(3) },
+                    onValueChange = { v ->
+                        text = v.filter { it.isDigit() }.take(3)
+                        invalid = false
+                    },
                     singleLine = true,
                     label = { Text("分钟（1~180）") },
+                    isError = invalid,
+                    supportingText = if (invalid) {
+                        { Text("填 1~180 之间的分钟数") }
+                    } else {
+                        null
+                    },
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TertiaryButton(onClick = {
                     val m = text.toIntOrNull()
                     if (m != null && m in 1..180) {
                         WashPlanTimes.save(context, mode, m)
                         editingMode = null
                     } else {
-                        context.safeToast("填 1~180 之间的分钟数")
+                        invalid = true
                     }
                 }) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { editingMode = null }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { editingMode = null }) { Text("取消") }
             },
         )
     }

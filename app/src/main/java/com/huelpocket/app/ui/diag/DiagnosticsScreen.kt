@@ -1,4 +1,4 @@
-﻿package com.huelpocket.app.ui.diag
+package com.huelpocket.app.ui.diag
 
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -10,15 +10,12 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -36,6 +33,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 private val FULL_FMT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
 
@@ -95,15 +97,14 @@ fun DiagnosticsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("登录状态") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回")
-                    }
-                },
+            AppTopBar(
+                title = "登录状态",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -139,14 +140,14 @@ fun DiagnosticsScreen(
 
             // 操作按钮
             if (state.status?.loggedIn == true) {
-                Button(
+                PrimaryButton(
                     onClick = { viewModel.logout() },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("退出登录")
                 }
             } else {
-                OutlinedButton(
+                SecondaryButton(
                     onClick = onBack,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
@@ -157,7 +158,7 @@ fun DiagnosticsScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             // 教务菜单侦察（只读）：成绩/考试路径以真实 clickMenu 证据为准
-            OutlinedButton(
+            SecondaryButton(
                 onClick = { viewModel.probeMenu() },
                 enabled = !state.menuProbeRunning && state.status?.loggedIn == true,
                 modifier = Modifier.fillMaxWidth(),

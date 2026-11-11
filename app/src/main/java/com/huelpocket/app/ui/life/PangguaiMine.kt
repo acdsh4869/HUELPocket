@@ -16,7 +16,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -40,8 +39,6 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import kotlinx.coroutines.delay
@@ -49,6 +46,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
 
 /**
  * 胖乖账号令牌（本机加密存储，仅 token + 手机号，不存密码、不打日志）。
@@ -473,7 +472,7 @@ private fun SmsCodeButton(
             }
         }
     }
-    GlassButton(onClick = onClick, enabled = countdown == 0 && !sending) {
+    SecondaryButton(onClick = onClick, enabled = countdown == 0 && !sending) {
         Text(if (countdown > 0) "${countdown}s" else "发送验证码")
     }
 }
@@ -571,14 +570,12 @@ fun PangguaiLoginScreen(
                             color = GlassTheme.colors.textSecondary,
                         )
                     }
-                    GlassButton(
+                    PrimaryButton(
                         onClick = { vm.login(context, phone, code) },
-                        style = GlassButtonStyle.Prominent,
-                        enabled = !state.loading,
+                        loading = state.loading,
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        if (state.loading) CircularProgressIndicator(modifier = Modifier.height(16.dp))
-                        else Text("登录")
+                        Text("登录")
                     }
                 }
             }

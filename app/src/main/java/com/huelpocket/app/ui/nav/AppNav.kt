@@ -2,26 +2,32 @@ package com.huelpocket.app.ui.nav
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,34 +39,50 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.CreditCard
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlin.math.abs
+import kotlinx.coroutines.flow.MutableSharedFlow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -76,6 +98,10 @@ import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
 import com.huelpocket.app.ui.about.AboutScreen
 import com.huelpocket.app.ui.campus.CampusScreen
+import com.huelpocket.app.ui.components.AppMessenger
+import com.huelpocket.app.ui.components.LocalAppMessenger
+import com.huelpocket.app.ui.components.LocalTabReselect
+import com.huelpocket.app.ui.components.tick
 import com.huelpocket.app.ui.diag.DiagnosticsScreen
 import com.huelpocket.app.ui.focus.FocusScreen
 import com.huelpocket.app.ui.focus.FocusStatsScreen
@@ -86,10 +112,12 @@ import com.huelpocket.app.ui.schedule.CourseOverviewScreen
 import com.huelpocket.app.ui.schedule.DisplaySettingsScreen
 import com.huelpocket.app.ui.schedule.ScheduleTabScreen
 import com.huelpocket.app.ui.settings.AppearanceScreen
+import com.huelpocket.app.ui.theme.AppMotion
 import com.huelpocket.app.ui.schedule.WallpaperLayers
 import com.huelpocket.app.ui.schedule.rememberScheduleBackground
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import com.huelpocket.glassui.GlassLevel
+import com.huelpocket.glassui.GlassRoundedShape
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme
 
@@ -98,21 +126,14 @@ import com.huelpocket.glassui.GlassTheme
 enum class Destination(
     val route: String,
     val label: String,
-    val icon: ImageVector,
+    val selectedIcon: ImageVector,
+    val unselectedIcon: ImageVector,
 ) {
-    SCHEDULE(AppRoutes.SCHEDULE, "总览", Icons.Filled.CalendarMonth),
-    STUDY(AppRoutes.STUDY, "学习", Icons.Filled.MenuBook),
-    LIFE(AppRoutes.LIFE, "生活", Icons.Filled.CreditCard),
-    MINE(AppRoutes.MINE, "设置", Icons.Filled.Settings),
+    SCHEDULE(AppRoutes.SCHEDULE, "总览", Icons.Filled.CalendarMonth, Icons.Outlined.CalendarMonth),
+    STUDY(AppRoutes.STUDY, "学习", Icons.AutoMirrored.Filled.MenuBook, Icons.AutoMirrored.Outlined.MenuBook),
+    LIFE(AppRoutes.LIFE, "生活", Icons.Filled.CreditCard, Icons.Outlined.CreditCard),
+    MINE(AppRoutes.MINE, "设置", Icons.Filled.Settings, Icons.Outlined.Settings),
 }
-
-/**
- * tab 切换过渡的时长与曲线。
- *
- * 只在「两端都是 tab」时生效；任一端是二级页（登录/外观/专注/裁剪…）时返回 null，
- * 由 NavHost 用它自己的默认过渡（fadeIn/fadeOut 700ms），与改动前完全一致。
- */
-private const val TAB_ANIM_MS = 240
 
 /** 端点是 tab 时返回其在 dock 里的序号，否则 -1 */
 private fun tabIndexOf(entry: NavBackStackEntry): Int {
@@ -188,50 +209,43 @@ private suspend fun PointerInputScope.tabSwipeGesture(
     }
 }
 
-/** 目标在右侧 = +1，目标在左侧 = -1；任一端不是 tab 或同一 tab = null */
-private fun tabShift(initial: NavBackStackEntry, target: NavBackStackEntry): Int? {
-    val from = tabIndexOf(initial)
-    val to = tabIndexOf(target)
-    if (from < 0 || to < 0 || from == to) return null
-    return if (to > from) 1 else -1
+/** 两端都是 tab（tab ↔ tab）才用淡出淡入；任一端是二级页走左右推入推出 */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.isTabToTab(): Boolean =
+    tabIndexOf(initialState) >= 0 && tabIndexOf(targetState) >= 0
+
+/** tab ↔ tab 退场：快速淡出 */
+private fun tabFadeOut(): ExitTransition =
+    fadeOut(tween(AppMotion.TAB_FADE_OUT, easing = AppMotion.EmphasizedAccelerate))
+
+/** tab ↔ tab 进场：等旧页淡出后淡入并放大 */
+private fun tabFadeIn(): EnterTransition {
+    val spec = tween<Float>(
+        AppMotion.TAB_FADE_IN,
+        delayMillis = AppMotion.TAB_FADE_OUT,
+        easing = AppMotion.EmphasizedDecelerate,
+    )
+    return fadeIn(spec) + scaleIn(spec, initialScale = AppMotion.TAB_ENTER_SCALE)
 }
 
-/** 总览课表网格本身有横向滚动，只在它参与的 tab 切换中使用横滑。 */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.useHorizontalTabSlide(): Boolean =
-    initialState.destination.route == Destination.SCHEDULE.route ||
-        targetState.destination.route == Destination.SCHEDULE.route
+/** 进入二级页：新页从右推入 */
+private fun pushEnter(): EnterTransition =
+    slideInHorizontally(tween(AppMotion.LONG, easing = AppMotion.EmphasizedDecelerate)) { it }
 
-/** 新页入场：总览按 dock 方向横滑，其他 tab 从下方滑入，避免与课表网格手势冲突。 */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition? {
-    val shift = tabShift(initialState, targetState) ?: return null
-    return if (useHorizontalTabSlide()) {
-        slideInHorizontally(
-            animationSpec = tween(TAB_ANIM_MS, easing = FastOutSlowInEasing),
-            initialOffsetX = { width -> if (shift > 0) width / 4 else -width / 4 },
-        ) + fadeIn(tween(TAB_ANIM_MS, easing = FastOutSlowInEasing))
-    } else {
-        slideInVertically(
-            animationSpec = tween(TAB_ANIM_MS, easing = FastOutSlowInEasing),
-            initialOffsetY = { height -> height / 4 },
-        ) + fadeIn(tween(TAB_ANIM_MS, easing = FastOutSlowInEasing))
-    }
-}
+/** 进入二级页：旧页被盖住，向左退 1/4 并变淡 */
+private fun pushExit(): ExitTransition =
+    slideOutHorizontally(tween(AppMotion.LONG, easing = AppMotion.EmphasizedDecelerate)) {
+        -it / AppMotion.COVERED_PAGE_OFFSET_DIVISOR
+    } + fadeOut(tween(AppMotion.LONG), targetAlpha = AppMotion.COVERED_PAGE_ALPHA)
 
-/** 旧页退场：总览朝反方向横移，其他 tab 向上滑出。 */
-private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabExit(): ExitTransition? {
-    val shift = tabShift(initialState, targetState) ?: return null
-    return if (useHorizontalTabSlide()) {
-        slideOutHorizontally(
-            animationSpec = tween(TAB_ANIM_MS, easing = FastOutSlowInEasing),
-            targetOffsetX = { width -> if (shift > 0) -width / 10 else width / 10 },
-        ) + fadeOut(tween(TAB_ANIM_MS, easing = FastOutSlowInEasing))
-    } else {
-        slideOutVertically(
-            animationSpec = tween(TAB_ANIM_MS, easing = FastOutSlowInEasing),
-            targetOffsetY = { height -> -height / 10 },
-        ) + fadeOut(tween(TAB_ANIM_MS, easing = FastOutSlowInEasing))
-    }
-}
+/** 返回：露出的页从左 1/4 处回位并恢复不透明 */
+private fun popEnter(): EnterTransition =
+    slideInHorizontally(tween(AppMotion.PAGE_POP, easing = AppMotion.Standard)) {
+        -it / AppMotion.COVERED_PAGE_OFFSET_DIVISOR
+    } + fadeIn(tween(AppMotion.PAGE_POP), initialAlpha = AppMotion.COVERED_PAGE_ALPHA)
+
+/** 返回：被关掉的页向右推出 */
+private fun popExit(): ExitTransition =
+    slideOutHorizontally(tween(AppMotion.PAGE_POP, easing = AppMotion.EmphasizedAccelerate)) { it }
 
 /** 非 tab 的全屏页面：这些路由下不显示底部导航栏 */
 private const val ROUTE_LOGIN = "login"
@@ -253,7 +267,18 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = Destination.entries.any { it.route == currentRoute }
+    val currentTab = Destination.entries.firstOrNull { it.route == currentRoute }
+    val showBottomBar = currentTab != null
+    // AnimatedVisibility 退场期间仍会绘制 dock，沿用离开前的 tab。
+    var lastDockTab by remember { mutableStateOf(Destination.SCHEDULE) }
+    val dockTab = currentTab ?: lastDockTab
+    SideEffect { lastDockTab = dockTab }
+    val view = LocalView.current
+    // 应用内提示条宿主与「再点当前 tab」事件流，经 CompositionLocal 提供给各页
+    val snackbarHost = remember { SnackbarHostState() }
+    val messengerScope = rememberCoroutineScope()
+    val messenger = remember(snackbarHost, messengerScope) { AppMessenger(snackbarHost, messengerScope) }
+    val tabReselect = remember { MutableSharedFlow<String>(extraBufferCapacity = 1) }
 
     /**
      * 切到某个 tab。所有“进 tab”的路径都走这里，避免 tab 状态被压栈污染。
@@ -264,6 +289,20 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
             launchSingleTop = true
             restoreState = true
         }
+    }
+
+    /**
+     * 用户手动切 tab（点 dock / 横滑）：切到另一个 tab 时给一次轻触感，点当前 tab 不触发。
+     * 外部直达、返回键回总览走 [switchTab]，不震。
+     */
+    fun userSwitchTab(route: String) {
+        if (route != currentRoute) {
+            view.tick()
+        } else {
+            // 再点当前 tab：通知该页回到顶部（不震动）
+            tabReselect.tryEmit(route)
+        }
+        switchTab(route)
     }
 
     LaunchedEffect(initialRoute, routeToken) {
@@ -328,25 +367,33 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             currentRoute = currentRoute,
                             dragThreshold = 80.dp,
                             flingVelocity = 800.dp,
-                            switchTab = ::switchTab,
+                            switchTab = ::userSwitchTab,
                         )
                     },
             ) {
                 // ⚠️ 嵌入式 Tab 页面没有自己的 Surface，LocalContentColor 会保持默认黑色，
                 // 暗色模式下所有未显式指定颜色的文字/图标都不可见（第七轮实测缺陷）。
                 // 这里统一注入 onSurface 语义色；背景保持透明不破坏课表壁纸。
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                    LocalAppMessenger provides messenger,
+                    LocalTabReselect provides tabReselect,
+                ) {
                     NavHost(
                     navController = navController,
                     startDestination = Destination.SCHEDULE.route,
+                    enterTransition = { pushEnter() },
+                    exitTransition = { pushExit() },
+                    popEnterTransition = { popEnter() },
+                    popExitTransition = { popExit() },
                 ) {
                     composable(
                         route = Destination.SCHEDULE.route,
-                        // tab↔tab：按 dock 顺序做方向滑动；与二级页之间返回 null，沿用 NavHost 默认淡入淡出
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() },
+                        // tab↔tab：淡出淡入；与二级页之间左右推入推出
+                        enterTransition = { if (isTabToTab()) tabFadeIn() else pushEnter() },
+                        exitTransition = { if (isTabToTab()) tabFadeOut() else pushExit() },
+                        popEnterTransition = { if (isTabToTab()) tabFadeIn() else popEnter() },
+                        popExitTransition = { if (isTabToTab()) tabFadeOut() else popExit() },
                     ) {
                         ScheduleTabScreen(
                             onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
@@ -361,31 +408,31 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     }
                     composable(
                         route = Destination.STUDY.route,
-                        // tab↔tab：按 dock 顺序做方向滑动；与二级页之间返回 null，沿用 NavHost 默认淡入淡出
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() },
+                        // tab↔tab：淡出淡入；与二级页之间左右推入推出
+                        enterTransition = { if (isTabToTab()) tabFadeIn() else pushEnter() },
+                        exitTransition = { if (isTabToTab()) tabFadeOut() else pushExit() },
+                        popEnterTransition = { if (isTabToTab()) tabFadeIn() else popEnter() },
+                        popExitTransition = { if (isTabToTab()) tabFadeOut() else popExit() },
                     ) {
                         com.huelpocket.app.ui.study.StudyScreen()
                     }
                     composable(
                         route = Destination.LIFE.route,
-                        // tab↔tab：按 dock 顺序做方向滑动；与二级页之间返回 null，沿用 NavHost 默认淡入淡出
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() },
+                        // tab↔tab：淡出淡入；与二级页之间左右推入推出
+                        enterTransition = { if (isTabToTab()) tabFadeIn() else pushEnter() },
+                        exitTransition = { if (isTabToTab()) tabFadeOut() else pushExit() },
+                        popEnterTransition = { if (isTabToTab()) tabFadeIn() else popEnter() },
+                        popExitTransition = { if (isTabToTab()) tabFadeOut() else popExit() },
                     ) {
                         com.huelpocket.app.ui.life.LifeScreen()
                     }
                     composable(
                         route = Destination.MINE.route,
-                        // tab↔tab：按 dock 顺序做方向滑动；与二级页之间返回 null，沿用 NavHost 默认淡入淡出
-                        enterTransition = { tabEnter() },
-                        exitTransition = { tabExit() },
-                        popEnterTransition = { tabEnter() },
-                        popExitTransition = { tabExit() },
+                        // tab↔tab：淡出淡入；与二级页之间左右推入推出
+                        enterTransition = { if (isTabToTab()) tabFadeIn() else pushEnter() },
+                        exitTransition = { if (isTabToTab()) tabFadeOut() else pushExit() },
+                        popEnterTransition = { if (isTabToTab()) tabFadeIn() else popEnter() },
+                        popExitTransition = { if (isTabToTab()) tabFadeOut() else popExit() },
                     ) {
                         CampusScreen(
                             onOpenLogin = { navController.navigate(ROUTE_LOGIN) },
@@ -458,109 +505,174 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     }
                 }
 
-                if (showBottomBar) {
-                    Box(Modifier.align(Alignment.BottomCenter)) {
-                        GlassSurface(
-                            shape = GlassTheme.shapes.capsule,
-                            level = GlassLevel.Chrome,
-                            contentColor = GlassTheme.colors.textPrimary,
-                            modifier = Modifier
-                                .navigationBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 8.dp)
-                                .fillMaxWidth()
-                                .height(56.dp)
-                                // dock 独立横滑手势：贴屏幕底边实际行程短，阈值比页面层灵敏
-                                //（40dp/500dp·s⁻¹ vs 页面 80dp/800dp·s⁻¹）。
-                                // Tap 与 drag 由 touch slop 区分，图标点击不受影响。
-                                .pointerInput(currentRoute) {
-                                    tabSwipeGesture(
-                                        currentRoute = currentRoute,
-                                        dragThreshold = 40.dp,
-                                        flingVelocity = 500.dp,
-                                        switchTab = ::switchTab,
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = slideInVertically(tween(AppMotion.MEDIUM, easing = AppMotion.EmphasizedDecelerate)) { it } +
+                        fadeIn(tween(AppMotion.MEDIUM)),
+                    exit = slideOutVertically(tween(AppMotion.DOCK_EXIT, easing = AppMotion.EmphasizedAccelerate)) { it } +
+                        fadeOut(tween(AppMotion.DOCK_EXIT)),
+                ) {
+                    GlassSurface(
+                        shape = GlassTheme.shapes.capsule,
+                        level = GlassLevel.Chrome,
+                        contentColor = GlassTheme.colors.textPrimary,
+                        modifier = Modifier
+                            .navigationBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 8.dp)
+                            .fillMaxWidth()
+                            .height(64.dp)
+                            // dock 独立横滑手势：贴屏幕底边实际行程短，阈值比页面层灵敏
+                            //（40dp/500dp·s⁻¹ vs 页面 80dp/800dp·s⁻¹）。
+                            // Tap 与 drag 由 touch slop 区分，图标点击不受影响。
+                            .pointerInput(currentRoute) {
+                                tabSwipeGesture(
+                                    currentRoute = currentRoute,
+                                    dragThreshold = 40.dp,
+                                    flingVelocity = 500.dp,
+                                    switchTab = ::userSwitchTab,
+                                )
+                            },
+                    ) {
+                        // 选中态只保留一个胶囊：按选中项整颗滑动（各 item 内不再各自画背景）
+                        BoxWithConstraints(Modifier.fillMaxSize()) {
+                            val slotWidth = maxWidth / Destination.entries.size
+                            val pillWidth = minOf(slotWidth - 8.dp, 76.dp)
+                            val capsuleOffset by animateDpAsState(
+                                targetValue = slotWidth * dockTab.ordinal + (slotWidth - pillWidth) / 2,
+                                animationSpec = AppMotion.indicatorSpring(),
+                                label = "dockCapsule",
+                            )
+                            Box(
+                                Modifier
+                                    .align(Alignment.CenterStart)
+                                    .offset(x = capsuleOffset)
+                                    .size(width = pillWidth, height = 52.dp)
+                                    .clip(GlassTheme.shapes.capsule)
+                                    .background(GlassTheme.colors.selection)
+                                    .border(1.dp, GlassTheme.colors.selectionStroke, GlassTheme.shapes.capsule),
+                            )
+                            Row(Modifier.fillMaxSize()) {
+                                Destination.entries.forEach { destination ->
+                                    DockItem(
+                                        destination = destination,
+                                        selected = dockTab == destination,
+                                        enabled = showBottomBar,
+                                        showDot = destination == Destination.MINE && hasUpdate,
+                                        onClick = { userSwitchTab(destination.route) },
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight(),
                                     )
-                                },
-                        ) {
-                            // 选中态只保留一个胶囊：按选中项整颗滑动（各 item 内不再各自画背景）
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
-                                val slotWidth = maxWidth / Destination.entries.size
-                                val selectedIndex = Destination.entries
-                                    .indexOfFirst { it.route == currentRoute }
-                                    .coerceAtLeast(0)
-                                val capsuleOffset by animateDpAsState(
-                                    targetValue = slotWidth * selectedIndex + (slotWidth - 40.dp) / 2,
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                    label = "dockCapsule",
-                                )
-                                Box(
-                                    Modifier
-                                        .align(Alignment.CenterStart)
-                                        .offset(x = capsuleOffset)
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(GlassTheme.colors.selection)
-                                        .border(2.dp, GlassTheme.colors.selectionStroke, CircleShape),
-                                )
-                                Row(
-                                    Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                ) {
-                                    Destination.entries.forEach { destination ->
-                                        val selected = currentRoute == destination.route
-                                        val tint by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                GlassTheme.colors.accent
-                                            } else {
-                                                GlassTheme.colors.textSecondary
-                                            },
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                            label = "dockIconTint",
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .clickable { switchTab(destination.route) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            // 40dp 盒子保留：红点仍按它定位、仍被圆裁剪，与改动前完全一致
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    destination.icon,
-                                                    contentDescription = destination.label,
-                                                    tint = tint,
-                                                    modifier = Modifier.size(23.dp),
-                                                )
-                                                if (destination == Destination.MINE && hasUpdate) {
-                                                    Box(
-                                                        Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .offset(x = 1.dp, y = (-1).dp)
-                                                            .size(9.dp)
-                                                            .clip(CircleShape)
-                                                            .background(GlassTheme.colors.danger),
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
                                 }
                             }
                         }
                     }
                 }
-                } // CompositionLocalProvider（onSurface 语义色，覆盖 NavHost 与 Dock）
+                } // CompositionLocalProvider（onSurface 语义色、提示条、再点 tab 事件，覆盖 NavHost 与 Dock）
             }
+        }
+
+        // 提示条宿主：在 dock 之上，随 dock 显隐平滑移动
+        val snackbarBottom by animateDpAsState(
+            targetValue = if (showBottomBar) 80.dp else 16.dp,
+            animationSpec = tween(AppMotion.MEDIUM, easing = AppMotion.Standard),
+            label = "snackbarBottom",
+        )
+        SnackbarHost(
+            hostState = snackbarHost,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = snackbarBottom),
+        ) { data ->
+            Snackbar(
+                snackbarData = data,
+                modifier = Modifier.padding(horizontal = 16.dp),
+                shape = GlassRoundedShape(14.dp),
+                containerColor = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                actionColor = MaterialTheme.colorScheme.inversePrimary,
+            )
         }
     }
 }
 
 /**
- * 悬浮 dock 为「滚动内容」预留下的底部余量：胶囊 56 + 上下边距 16 = 72，再加 16 呼吸。
+ * 悬浮 dock 为「滚动内容」预留下的底部余量：胶囊 64 + 上下边距 16 = 80，再加 16 呼吸。
  */
-val DOCK_CLEARANCE = 88.dp
+val DOCK_CLEARANCE = 96.dp
+
+/**
+ * dock 的单个 tab：24dp 图标 + 11sp 文字，选中 Filled / 未选中 Outlined。
+ * 按下时图标与文字整体缩放到 0.9，无涟漪；更新红点跟随图标右上角。
+ */
+@Composable
+private fun DockItem(
+    destination: Destination,
+    selected: Boolean,
+    enabled: Boolean,
+    showDot: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) AppMotion.DOCK_PRESSED_SCALE else 1f,
+        animationSpec = AppMotion.pressSpring(),
+        label = "dockItemPress",
+    )
+    val tint by animateColorAsState(
+        targetValue = if (selected) GlassTheme.colors.accent else GlassTheme.colors.textSecondary,
+        animationSpec = tween(AppMotion.SHORT, easing = AppMotion.Standard),
+        label = "dockIconTint",
+    )
+    Box(
+        modifier = modifier.selectable(
+            selected = selected,
+            enabled = enabled,
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Tab,
+            onClick = onClick,
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            modifier = Modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box {
+                Icon(
+                    imageVector = if (selected) destination.selectedIcon else destination.unselectedIcon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(24.dp),
+                )
+                if (showDot) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(GlassTheme.colors.danger),
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = destination.label,
+                color = tint,
+                fontSize = 11.sp,
+                lineHeight = 14.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}

@@ -53,12 +53,11 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.QrScannerScreen
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import com.huelpocket.app.ui.components.PrimaryButton
 
 private const val XUEXITONG_PACKAGE = "com.chaoxing.mobile"
 
@@ -163,12 +162,11 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
                                 style = MaterialTheme.typography.bodySmall,
                                 color = GlassTheme.colors.textSecondary,
                             )
-                            GlassButton(
+                            PrimaryButton(
                                 onClick = {
                                     authExpired = false
                                     seatRestartKey++
                                 },
-                                style = GlassButtonStyle.Prominent,
                             ) { Text("重新进入") }
                         }
                     }

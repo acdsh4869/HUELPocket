@@ -15,13 +15,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.Timer
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -37,7 +35,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.ScrollToTopOnReselect
+import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
 
 /**
  * 「今天」课程时间轴。
@@ -66,12 +68,14 @@ fun TodayScreen(
     }
 
     val content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
+        val scrollState = rememberScrollState()
+        ScrollToTopOnReselect(AppRoutes.SCHEDULE, scrollState)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 .padding(bottom = DOCK_CLEARANCE),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -160,10 +164,10 @@ private fun FocusEntryCard(
             )
             // 两个并列入口：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
+                PrimaryButton(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
                     Text("番茄钟")
                 }
-                OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
+                SecondaryButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
                     Text("随机提示音")
                 }
             }
@@ -182,7 +186,7 @@ private fun LoginPromptCard(onOpenLogin: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("未登录", style = MaterialTheme.typography.titleMedium)
             Text("登录后可以查看课表与自定义日程。", style = MaterialTheme.typography.bodyMedium)
-            Button(onClick = onOpenLogin) {
+            PrimaryButton(onClick = onOpenLogin) {
                 Icon(Icons.Filled.Login, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.size(8.dp))
                 Text("登录")

@@ -22,7 +22,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,7 +29,6 @@ import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -49,6 +47,7 @@ import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.theme.MaterialYouScheme
+import com.huelpocket.glassui.GlassSegmentedControl
 import com.huelpocket.app.ui.theme.warmColorScheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,6 +55,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /** 预设的中文名（放 UI 层，偏好存储里只存枚举） */
 private fun ThemePreset.label(): String = when (this) {
@@ -115,15 +117,14 @@ fun AppearanceScreen(
 ) {
     val prefs by vm.state.collectAsStateWithLifecycle()
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("配色与深色模式") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "配色与深色模式",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -140,15 +141,12 @@ fun AppearanceScreen(
                 style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DarkMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = prefs.darkMode == mode,
-                        onClick = { vm.setDarkMode(mode) },
-                        label = { Text(mode.label()) },
-                    )
-                }
-            }
+            GlassSegmentedControl(
+                options = DarkMode.entries.map { it.label() },
+                selectedIndex = DarkMode.entries.indexOf(prefs.darkMode),
+                onSelectedChange = { vm.setDarkMode(DarkMode.entries[it]) },
+                modifier = Modifier.fillMaxWidth(),
+            )
 
             Text("配色", style = MaterialTheme.typography.titleSmall)
 

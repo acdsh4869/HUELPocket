@@ -15,8 +15,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,6 +27,10 @@ import com.huelpocket.app.BuildConfig
 import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
 import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /** ⚠️ 发布前把这里改成你自己的仓库地址 */
 private const val REPO_URL = "https://github.com/acdsh4869/HUELPocket"
@@ -40,15 +42,14 @@ fun AboutScreen(onBack: () -> Unit) {
     // 「用户须知」入口：随时可重看首启声明全文（viewOnly，不再要求勾选）
     var showNotice by remember { mutableStateOf(false) }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("关于") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "关于",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -104,7 +105,7 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             AboutCard("用户须知") {
-                TextButton(onClick = { showNotice = true }) {
+                TertiaryButton(onClick = { showNotice = true }) {
                     Text("重新查看首次使用须知与免责声明")
                 }
             }
@@ -148,5 +149,5 @@ private fun Bullet(text: String) {
 
 @Composable
 private fun LinkRow(label: String, url: String, uriHandler: androidx.compose.ui.platform.UriHandler) {
-    TextButton(onClick = { uriHandler.openUri(url) }) { Text(label) }
+    TertiaryButton(onClick = { uriHandler.openUri(url) }) { Text(label) }
 }

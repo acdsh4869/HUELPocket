@@ -6,18 +6,17 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -25,7 +24,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,8 +42,6 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.ecard.SynjonesClient
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
 import java.time.Instant
 import java.time.LocalDate
@@ -56,6 +52,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
+import com.huelpocket.app.ui.components.CardBalanceSkeleton
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.skeletonFadeTransition
 
 data class CardUiState(
     val loading: Boolean = false,
@@ -298,115 +298,116 @@ fun LifeCardSection(
     val state by vm.state.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxWidth()) {
-        when {
-            state.loading && state.balanceYuan == null -> Box(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator() }
+        AnimatedContent(
+            targetState = state.loading && state.balanceYuan == null,
+            transitionSpec = { skeletonFadeTransition() },
+            label = "cardBalance",
+        ) { skeleton ->
+            Column(Modifier.fillMaxWidth()) {
+                when {
+                    skeleton -> CardBalanceSkeleton()
 
-            state.balanceYuan == null -> Column(
-                Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
-                    else "首次使用请去官方页登录一次，之后自动同步余额。",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = GlassTheme.colors.textSecondary,
-                )
-                GlassButton(
-                    onClick = onOpenWeb,
-                    style = GlassButtonStyle.Prominent,
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("去官方页登录") }
-            }
-
-            else -> {
-                // 表头：项目 | 更新于 HH:mm + 刷新图标
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "项目",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = GlassTheme.colors.textTertiary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val updated = state.updatedAt?.let {
-                        "更新于 " + DateTimeFormatter.ofPattern("HH:mm")
-                            .withZone(ZoneId.systemDefault())
-                            .format(Instant.ofEpochMilli(it))
-                    } ?: ""
-                    Text(
-                        updated,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textTertiary,
-                    )
-                    IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
-                        if (state.loading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                        } else {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "刷新",
-                                tint = GlassTheme.colors.textSecondary,
-                            )
-                        }
-                    }
-                }
-                TableDivider()
-                TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
-                TableDivider()
-                // 卡状态与清除登录合并成一行；有效期不再占行，expiredDate 仍参与 cardStatusText
-                StatusRowWithLogout(
-                    label = "卡状态",
-                    value = cardStatusText(state.expiredDate, state.lost),
-                    onClick = { vm.clearSession() },
-                )
-
-                // 表脚：缓存标注 / 会话失效 / 失败重试（清除登录已上移到卡状态行）
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    if (state.fromCache) {
+                    state.balanceYuan == null -> Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
                         Text(
-                            "数据可能延迟（展示的是上次查询结果）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textTertiary,
-                        )
-                    }
-                    if (state.needsRelogin) {
-                        // 有缓存但 token 失效：提示去官方页重新登录一次
-                        Text(
-                            "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
-                            style = MaterialTheme.typography.bodySmall,
+                            if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
+                            else "首次使用请去官方页登录一次，之后自动同步余额。",
+                            style = MaterialTheme.typography.bodyMedium,
                             color = GlassTheme.colors.textSecondary,
                         )
-                    } else if (state.lastQueryFailed) {
+                        PrimaryButton(
+                            onClick = onOpenWeb,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("去官方页登录") }
+                    }
+
+                    else -> {
+                        // 表头：项目 | 更新于 HH:mm + 刷新图标
                         Row(
-                            Modifier.fillMaxWidth(),
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                state.message ?: "查询失败",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
+                                "项目",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = GlassTheme.colors.textTertiary,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
-                                onClick = { vm.refresh() },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
-                            ) { Text("重试") }
+                            val updated = state.updatedAt?.let {
+                                "更新于 " + DateTimeFormatter.ofPattern("HH:mm")
+                                    .withZone(ZoneId.systemDefault())
+                                    .format(Instant.ofEpochMilli(it))
+                            } ?: ""
+                            Text(
+                                updated,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = GlassTheme.colors.textTertiary,
+                            )
+                            IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
+                                if (state.loading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                } else {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = "刷新",
+                                        tint = GlassTheme.colors.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                        TableDivider()
+                        TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
+                        TableDivider()
+                        // 卡状态与清除登录合并成一行；有效期不再占行，expiredDate 仍参与 cardStatusText
+                        StatusRowWithLogout(
+                            label = "卡状态",
+                            value = cardStatusText(state.expiredDate, state.lost),
+                            onClick = { vm.clearSession() },
+                        )
+
+                        // 表脚：缓存标注 / 会话失效 / 失败重试（清除登录已上移到卡状态行）
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (state.fromCache) {
+                                Text(
+                                    "数据可能延迟（展示的是上次查询结果）",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GlassTheme.colors.textTertiary,
+                                )
+                            }
+                            if (state.needsRelogin) {
+                                // 有缓存但 token 失效：提示去官方页重新登录一次
+                                Text(
+                                    "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = GlassTheme.colors.textSecondary,
+                                )
+                            } else if (state.lastQueryFailed) {
+                                Row(
+                                    Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        state.message ?: "查询失败",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = GlassTheme.colors.textSecondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TertiaryButton(
+                                        onClick = { vm.refresh() },
+                                    ) { Text("重试") }
+                                }
+                            }
                         }
                     }
                 }

@@ -39,9 +39,10 @@ import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.rememberShowMessage
+import com.huelpocket.app.ui.components.SecondaryButton
 
 /**
  * 官方网页平台的内嵌容器。
@@ -85,6 +86,7 @@ fun EmbeddedWebViewScreen(
     poolKey: String? = null,
 ) {
     val context = LocalContext.current
+    val showMessage = rememberShowMessage()
     var canGoBack by remember { mutableStateOf(false) }
     var mainFrameFailed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
@@ -257,7 +259,7 @@ fun EmbeddedWebViewScreen(
                         url.contains("open.weixin.qq.com")
                     ) {
                         android.util.Log.i("CardDebug", "微信系链接拦截: scheme=$scheme url=$url")
-                        context.safeToast("该应用需在微信中打开")
+                        showMessage("该应用需在微信中打开")
                         return true
                     }
 
@@ -559,16 +561,15 @@ fun EmbeddedWebViewScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        GlassButton(
+                                        PrimaryButton(
                                             onClick = {
                                                 mainFrameFailed = false
                                                 blankDetected = false
                                                 reloadKey++
                                             },
-                                            style = GlassButtonStyle.Prominent,
                                         ) { Text("重试") }
                                         if (failureExtraActionLabel != null && onFailureExtraAction != null) {
-                                            GlassButton(onClick = onFailureExtraAction) {
+                                            SecondaryButton(onClick = onFailureExtraAction) {
                                                 Text(failureExtraActionLabel)
                                             }
                                         }
@@ -599,14 +600,13 @@ fun EmbeddedWebViewScreen(
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        GlassButton(
+                                        PrimaryButton(
                                             onClick = {
                                                 blankDetected = false
                                                 reloadKey++
                                             },
-                                            style = GlassButtonStyle.Prominent,
                                         ) { Text("重试") }
-                                        GlassButton(onClick = {
+                                        SecondaryButton(onClick = {
                                             val target = webView.url ?: url
                                             runCatching {
                                                 context.startActivity(

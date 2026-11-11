@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
@@ -34,7 +37,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +68,13 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.EmptyState
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.ScheduleSkeleton
+import com.huelpocket.app.ui.components.ScrollToTopOnReselect
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.skeletonFadeTransition
+import com.huelpocket.app.ui.nav.AppRoutes
 
 private val WEEKDAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 private val DATE_FMT = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
@@ -177,7 +186,7 @@ fun ScheduleScreen(
                         .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    TextButton(onClick = { semesterMenu = true }) {
+                    TertiaryButton(onClick = { semesterMenu = true }) {
                         Text(
                             semester?.nameZh ?: "选择学期",
                             style = MaterialTheme.typography.titleLarge,
@@ -247,7 +256,7 @@ fun ScheduleScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (state.cacheNoticeNeedsLogin) {
-                        TextButton(onClick = onOpenLogin) { Text("去登录") }
+                        TertiaryButton(onClick = onOpenLogin) { Text("去登录") }
                     }
                 }
             }
@@ -277,54 +286,65 @@ fun ScheduleScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onOpenDisplaySettings) { Text("去设置") }
+                    TertiaryButton(onClick = onOpenDisplaySettings) { Text("去设置") }
                 }
             }
 
-            if (state.loading && sessions.isEmpty()) {
-                // 首次加载
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
-                }
-            } else if (!state.loggedIn && sessions.isEmpty()) {
-                // 未登录
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("登录后查看课表", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = onOpenLogin) { Text("去登录") }
+            AnimatedContent(
+                targetState = state.loading && sessions.isEmpty(),
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { skeletonFadeTransition() },
+                label = "scheduleLoading",
+            ) { skeleton ->
+                if (skeleton) {
+                    // 首次加载
+                    ScheduleSkeleton()
+                } else if (!state.loggedIn && sessions.isEmpty()) {
+                    // 未登录
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(
+                            icon = Icons.AutoMirrored.Outlined.Login,
+                            title = "登录后查看课表",
+                            action = {
+                                PrimaryButton(onClick = onOpenLogin, compact = true) { Text("去登录") }
+                            },
+                        )
                     }
-                }
-            } else if (sessions.isEmpty()) {
-                // 没有课表数据
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("还没有课表数据", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        TextButton(onClick = { vm.refresh() }) { Text("刷新") }
+                } else if (sessions.isEmpty()) {
+                    // 没有课表数据
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        EmptyState(
+                            icon = Icons.Outlined.EventBusy,
+                            title = "还没有课表数据",
+                            action = {
+                                TertiaryButton(onClick = { vm.refresh() }) { Text("刷新") }
+                            },
+                        )
                     }
-                }
-            } else {
-                // 周次切换器：显示浏览中的周；「本周」标注 + 回到本周 + 边界提示
-                WeekSwitcher(
-                    week = state.currentWeek,
-                    realWeek = state.realWeek,
-                    totalWeeks = state.totalWeeks,
-                    weekPhaseLabel = state.weekStatus?.label,
-                    onPrev = { vm.selectWeek(state.currentWeek - 1) },
-                    onNext = { vm.selectWeek(state.currentWeek + 1) },
-                    onBackToCurrent = { vm.backToCurrentWeek() },
-                )
+                } else {
+                    Column(Modifier.fillMaxSize()) {
+                        // 周次切换器：显示浏览中的周；「本周」标注 + 回到本周 + 边界提示
+                        WeekSwitcher(
+                            week = state.currentWeek,
+                            realWeek = state.realWeek,
+                            totalWeeks = state.totalWeeks,
+                            weekPhaseLabel = state.weekStatus?.label,
+                            onPrev = { vm.selectWeek(state.currentWeek - 1) },
+                            onNext = { vm.selectWeek(state.currentWeek + 1) },
+                            onBackToCurrent = { vm.backToCurrentWeek() },
+                        )
 
-                // 课表网格
-                ScheduleGrid(
-                    sessions = sessions.filter { it.weekIndex == state.currentWeek },
-                    periods = periods,
-                    currentWeek = state.currentWeek,
-                    realWeek = state.realWeek,
-                    weekStartDate = state.weekStatus?.weekOneStart
-                        ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong()),
-                )
+                        // 课表网格
+                        ScheduleGrid(
+                            sessions = sessions.filter { it.weekIndex == state.currentWeek },
+                            periods = periods,
+                            currentWeek = state.currentWeek,
+                            realWeek = state.realWeek,
+                            weekStartDate = state.weekStatus?.weekOneStart
+                                ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong()),
+                        )
+                    }
+                }
             }
         }
     }
@@ -479,7 +499,7 @@ private fun WeekSwitcher(
         Row(verticalAlignment = Alignment.CenterVertically) {
             // 非「本周」或假期等状态时，给一行小字说明今天真实处于哪一周
             if (realWeek != null && week != realWeek) {
-                TextButton(onClick = onBackToCurrent) { Text("回到本周（第 $realWeek 周）") }
+                TertiaryButton(onClick = onBackToCurrent) { Text("回到本周（第 $realWeek 周）") }
             } else if (weekPhaseLabel != null && weekPhaseLabel != "第 $week 周") {
                 Text(
                     text = weekPhaseLabel,
@@ -537,6 +557,8 @@ private fun ScheduleGrid(
             else -> axis.indexOfFirst { it.indexNo > unit }.coerceAtLeast(0)
         }
     }
+
+    ScrollToTopOnReselect(AppRoutes.SCHEDULE, verticalScroll)
 
     Column(Modifier.fillMaxSize()) {
         // sticky 表头：周几 + 日期，今天高亮；横向滚动与课程区同步

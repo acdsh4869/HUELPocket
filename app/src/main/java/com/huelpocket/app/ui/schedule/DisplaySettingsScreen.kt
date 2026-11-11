@@ -17,8 +17,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,9 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
@@ -61,6 +57,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 data class WeekSettingsUi(
     val semesterId: Int? = null,
@@ -226,15 +228,14 @@ fun DisplaySettingsScreen(
     var editingPeriod by remember { mutableStateOf<Period?>(null) }
     var editingStart by remember { mutableStateOf(false) }
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("课表设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "课表设置",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -286,11 +287,11 @@ fun DisplaySettingsScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (state.semesterId != null) {
-                            TextButton(onClick = { state.semesterId?.let(onOpenOverview) }) {
+                            TertiaryButton(onClick = { state.semesterId?.let(onOpenOverview) }) {
                                 Text("课程总览")
                             }
                         }
-                        TextButton(onClick = vm::autoCalibrateWeek) { Text("按课表自动校准") }
+                        TertiaryButton(onClick = vm::autoCalibrateWeek) { Text("按课表自动校准") }
                     }
                 }
             }
@@ -344,8 +345,8 @@ fun DisplaySettingsScreen(
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Button(onClick = vm::addPeriod) { Text("新增节次") }
-                        TextButton(onClick = { showRestoreConfirm = true }) {
+                        PrimaryButton(onClick = vm::addPeriod) { Text("新增节次") }
+                        TertiaryButton(onClick = { showRestoreConfirm = true }) {
                             Text("恢复默认（财大作息）")
                         }
                     }
@@ -363,7 +364,7 @@ fun DisplaySettingsScreen(
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
-                TextButton(
+                TertiaryButton(
                     onClick = {
                         pickerState.selectedDateMillis?.let { millis ->
                             val picked = Instant.ofEpochMilli(millis)
@@ -376,7 +377,7 @@ fun DisplaySettingsScreen(
                 ) { Text("确定") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { showDatePicker = false }) { Text("取消") }
             },
         ) {
             DatePicker(state = pickerState, title = null)
@@ -384,7 +385,7 @@ fun DisplaySettingsScreen(
     }
 
     state.autoCalibrateCandidate?.let { candidate ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { vm.dismissAutoCalibrate() },
             title = { Text("自动校准开学日期") },
             text = {
@@ -395,24 +396,24 @@ fun DisplaySettingsScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TertiaryButton(onClick = {
                     vm.setWeekStart(candidate)
                     vm.dismissAutoCalibrate()
                 }) { Text("确认") }
             },
             dismissButton = {
-                TextButton(onClick = { vm.dismissAutoCalibrate() }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { vm.dismissAutoCalibrate() }) { Text("取消") }
             },
         )
     }
 
     if (showRestoreConfirm) {
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { showRestoreConfirm = false },
             title = { Text("恢复默认作息") },
             text = { Text("将重置全部节次为财大默认作息（13 节），自定义时间会丢失。确定继续？") },
             confirmButton = {
-                TextButton(
+                TertiaryButton(
                     onClick = {
                         vm.restoreDefaultPeriods()
                         expandedPeriod = null
@@ -421,7 +422,7 @@ fun DisplaySettingsScreen(
                 ) { Text("确定") }
             },
             dismissButton = {
-                TextButton(onClick = { showRestoreConfirm = false }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { showRestoreConfirm = false }) { Text("取消") }
             },
         )
     }
@@ -438,7 +439,7 @@ fun DisplaySettingsScreen(
         // 体检 #3 次级：校验失败（开始 ≥ 结束）不再无条件关窗，就地提示
         var invalidRange by remember { mutableStateOf(false) }
 
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { editingPeriod = null },
             title = { Text("修改${period.nameZh}${if (editingStart) "开始" else "结束"}时间") },
             text = {
@@ -454,7 +455,7 @@ fun DisplaySettingsScreen(
                 }
             },
             confirmButton = {
-                TextButton(
+                TertiaryButton(
                     onClick = {
                         val minuteOfDay = pickerState.hour * 60 + pickerState.minute
                         val updated = if (editingStart) {
@@ -472,7 +473,7 @@ fun DisplaySettingsScreen(
                 ) { Text("保存") }
             },
             dismissButton = {
-                TextButton(onClick = { editingPeriod = null }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { editingPeriod = null }) { Text("取消") }
             },
         )
     }
@@ -538,15 +539,15 @@ private fun PeriodAccordionRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = onStartEdit) {
+                TertiaryButton(onClick = onStartEdit) {
                     Text("开始 ${period.startText}")
                 }
-                TextButton(onClick = onEndEdit) {
+                TertiaryButton(onClick = onEndEdit) {
                     Text("结束 ${period.endText}")
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDelete) { Text("删除") }
-                TextButton(onClick = onClick) { Text("完成") }
+                TertiaryButton(onClick = onDelete) { Text("删除") }
+                TertiaryButton(onClick = onClick) { Text("完成") }
             }
         }
     }

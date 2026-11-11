@@ -29,7 +29,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.ScrollToTopOnReselect
 import com.huelpocket.app.ui.library.LibraryScreen
+import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.ui.web.EasWebViewScreen
 import com.huelpocket.glassui.GlassTheme
@@ -71,12 +73,14 @@ fun StudyScreen() {
             return
         }
     }
+    val scrollState = rememberScrollState()
+    ScrollToTopOnReselect(AppRoutes.STUDY, scrollState)
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding()
             .padding(horizontal = 16.dp)
-            .verticalScroll(rememberScrollState()),
+            .verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(8.dp))

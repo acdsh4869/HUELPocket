@@ -41,10 +41,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.PrimaryButton
 
 /**
  * 教务官方页免登容器（二期）。
@@ -179,9 +178,8 @@ fun EasWebViewScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 Text("页面加载失败", style = MaterialTheme.typography.titleMedium)
-                                GlassButton(
+                                PrimaryButton(
                                     onClick = { reloadKey++ },
-                                    style = GlassButtonStyle.Prominent,
                                 ) { Text("重试") }
                             }
                         }

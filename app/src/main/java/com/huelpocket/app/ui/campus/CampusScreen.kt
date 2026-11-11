@@ -2,7 +2,6 @@ package com.huelpocket.app.ui.campus
 
 import android.content.Intent
 import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -32,19 +31,16 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.ScrollToTopOnReselect
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,8 +62,13 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
+import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import kotlinx.coroutines.launch
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
 
 /**
  * 「校园」= 分组入口页（空教室已按需求从「课表」移到这里）。
@@ -119,11 +120,13 @@ fun CampusScreen(
     Scaffold(
         topBar = { TopAppBar(title = { Text("设置") }) },
     ) { padding ->
+        val scrollState = rememberScrollState()
+        ScrollToTopOnReselect(AppRoutes.MINE, scrollState)
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scrollState)
                 // 悬浮 dock 是覆盖层：垫出尾部余量，末尾条目能完整滚出胶囊
                 .padding(bottom = DOCK_CLEARANCE),
         ) {
@@ -324,6 +327,8 @@ private fun UpdateCheckDialog(
     onMute: (String) -> Unit,
 ) {
     val context = LocalContext.current
+    // 打开失败的提示内联在弹窗里：提示条在弹窗遮罩之下会看不到
+    var openFailed by remember { mutableStateOf(false) }
     val release by UpdateCenter.release.collectAsState(initial = null)
     val phase by UpdateCenter.phase.collectAsState(initial = UpdateCenter.Phase.Idle)
 
@@ -335,12 +340,14 @@ private fun UpdateCheckDialog(
     fun open(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+        }.onSuccess {
+            openFailed = false
         }.onFailure {
-            Toast.makeText(context, "无法打开下载地址", Toast.LENGTH_SHORT).show()
+            openFailed = true
         }
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
@@ -384,7 +391,7 @@ private fun UpdateCheckDialog(
                         Spacer(Modifier.height(14.dp))
                         // 两个入口在内容区上下排列、铺满宽度，不与底部「不再提醒 / 关闭」挤一行
                         mirror?.let { url ->
-                            Button(
+                            PrimaryButton(
                                 onClick = { open(url) },
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -392,12 +399,20 @@ private fun UpdateCheckDialog(
                             ) { Text("蓝奏云下载（推荐）") }
                             Spacer(Modifier.height(8.dp))
                         }
-                        OutlinedButton(
+                        SecondaryButton(
                             onClick = { open(r.downloadUrl ?: r.pageUrl) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                         ) { Text("GitHub 下载") }
+                        if (openFailed) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "无法打开下载地址，可换另一个入口再试。",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
                     }
 
                     phase == UpdateCenter.Phase.Checking -> {
@@ -437,7 +452,7 @@ private fun UpdateCheckDialog(
         confirmButton = {
             // 有新版时两个下载入口都在内容区，底部只留「不再提醒 / 关闭」
             if (!hasNew || release == null) {
-                TextButton(
+                TertiaryButton(
                     onClick = { UpdateCenter.checkExplicit() },
                     enabled = phase != UpdateCenter.Phase.Checking,
                 ) {
@@ -448,18 +463,18 @@ private fun UpdateCheckDialog(
         dismissButton = {
             if (hasNew && release != null) {
                 Row {
-                    TextButton(onClick = {
+                    TertiaryButton(onClick = {
                         onMute(release!!.version)
                         onDismiss()
                     }) {
                         Text("不再提醒此版本")
                     }
-                    TextButton(onClick = onDismiss) {
+                    TertiaryButton(onClick = onDismiss, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
                         Text("关闭")
                     }
                 }
             } else {
-                TextButton(onClick = onDismiss) {
+                TertiaryButton(onClick = onDismiss, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) {
                     Text("关闭")
                 }
             }

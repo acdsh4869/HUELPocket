@@ -3,6 +3,7 @@ package com.huelpocket.app.ui.life
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,6 +20,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import com.huelpocket.app.ui.components.QrScannerScreen
+import com.huelpocket.app.ui.components.rememberShowMessage
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
@@ -43,7 +45,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -65,13 +66,18 @@ import com.huelpocket.app.ui.card.CardViewModel
 import com.huelpocket.app.ui.card.EntryIcon
 import com.huelpocket.app.ui.card.LifeCardSection
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.ScrollToTopOnReselect
+import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import kotlinx.coroutines.launch
 import com.huelpocket.app.ui.web.WebSessionBridge
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.WashMachineSkeleton
+import com.huelpocket.app.ui.components.skeletonFadeTransition
 
 /**
  * 一卡通官方平台入口：必须命中登录路由（裸 /plat/ 对未登录会话会白屏/重定向异常）。
@@ -138,6 +144,7 @@ private fun cardSessionBridge(vm: CardViewModel, targetUrl: String? = null) = We
 @Composable
 fun LifeScreen() {
     val context = LocalContext.current
+    val showMessage = rememberShowMessage()
     var view by remember { mutableStateOf(LifeView.Menu) }
     // 「已同步 + 自动返回」只执行一次：token 回收是高频回调（路由每次切换都读），
     // 防止页面切换/dispose 过程中连环触发采纳链（重组风暴/闪退根因）
@@ -200,7 +207,7 @@ fun LifeScreen() {
                         val adopted = cardVm.adoptWebViewToken(token)
                         if (adopted) {
                             sessionHandled = true
-                            context.safeToast("已同步登录")
+                            showMessage("已同步登录")
                             view = LifeView.Menu
                         }
                     }
@@ -238,7 +245,7 @@ fun LifeScreen() {
                 // 只接受官方域名链接或合法设备号；其他二维码留在扫码页提示
                 acceptFilter = { raw -> isOfficialScan(raw) },
                 onRejected = {
-                    context.safeToast("这不是胖乖设备码")
+                    showMessage("这不是胖乖设备码")
                 },
                 onScanned = { raw ->
                     // 本地记录（只存码，不含身份）→ 直接进设备页查剩余时长
@@ -259,11 +266,13 @@ fun LifeScreen() {
         onRefresh = { cardVm.refresh() },
         modifier = Modifier.fillMaxSize(),
     ) {
+        val scrollState = rememberScrollState()
+        ScrollToTopOnReselect(AppRoutes.LIFE, scrollState)
         Column(
             Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
         ) {
             Column(
                 Modifier
@@ -371,7 +380,7 @@ fun LifeScreen() {
                                         )
                                     }
                                     // 非主按钮：展开区里唯一的主按钮是「扫码使用洗衣机」
-                                    else -> GlassButton(
+                                    else -> SecondaryButton(
                                         onClick = { view = LifeView.PangguaiLogin },
                                     ) {
                                         Text(
@@ -391,9 +400,8 @@ fun LifeScreen() {
                                     .fillMaxWidth()
                                     .padding(horizontal = 16.dp, vertical = 8.dp),
                             ) {
-                                GlassButton(
+                                PrimaryButton(
                                     onClick = { view = LifeView.PangguaiScan },
-                                    style = GlassButtonStyle.Prominent,
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     // 主按钮里的图标不显式着色：跟随按钮自身的 onAccent 内容色
@@ -444,133 +452,136 @@ fun LifeScreen() {
                                             color = GlassTheme.colors.accent,
                                             modifier = Modifier.weight(1f),
                                         )
-                                        TextButton(onClick = { mineVm.dismissDoorNotice() }) {
+                                        TertiaryButton(onClick = { mineVm.dismissDoorNotice() }) {
                                             Text("知道了")
                                         }
                                     }
                                 }
 
-                                when {
-                                    mineState.loading && mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
-                                        Box(
-                                            Modifier.fillMaxWidth().padding(20.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) { CircularProgressIndicator() }
-                                    }
-                                    mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
-                                        // 空态只留简短文字，长说明收进下方「使用说明」
-                                        Column(
-                                            Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 16.dp, vertical = 8.dp),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                                        ) {
-                                            Text(
-                                                "暂无使用洗衣机",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = GlassTheme.colors.textPrimary,
-                                            )
-                                            Text(
-                                                "扫码付款后这里会自动倒计时",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = GlassTheme.colors.textTertiary,
-                                            )
-                                        }
-                                    }
-                                    else -> {
-                                        // 本机计时优先：模式时长是我们自己定的，比官方字段靠谱
-                                        mineState.localWashes.forEach { w ->
-                                            Row(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Column(Modifier.weight(1f)) {
+                                AnimatedContent(
+                                    targetState = mineState.loading && mineState.machines.isEmpty() && mineState.localWashes.isEmpty(),
+                                    transitionSpec = { skeletonFadeTransition() },
+                                    label = "washMachines",
+                                ) { skeleton ->
+                                    Column(Modifier.fillMaxWidth()) {
+                                        when {
+                                            skeleton -> WashMachineSkeleton()
+                                            mineState.machines.isEmpty() && mineState.localWashes.isEmpty() -> {
+                                                // 空态只留简短文字，长说明收进下方「使用说明」
+                                                Column(
+                                                    Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                                ) {
                                                     Text(
-                                                        w.machineName + " · " + w.mode,
-                                                        style = MaterialTheme.typography.titleMedium,
+                                                        "暂无使用洗衣机",
+                                                        style = MaterialTheme.typography.bodyMedium,
+                                                        color = GlassTheme.colors.textPrimary,
                                                     )
                                                     Text(
-                                                        if (w.abnormal) "设备状态异常 · 疑似订单未关闭"
-                                                        else "本地计时 " + w.minutes + " 分钟",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = if (w.abnormal) GlassTheme.colors.danger
-                                                        else GlassTheme.colors.textTertiary,
+                                                        "扫码付款后这里会自动倒计时",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = GlassTheme.colors.textTertiary,
                                                     )
-                                                }
-                                                if (w.abnormal) {
-                                                    Text(
-                                                        "待官方处理",
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        color = GlassTheme.colors.danger,
-                                                    )
-                                                } else {
-                                                    TickingRemain(w.endAt()) { remain ->
-                                                        Text(
-                                                            if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
-                                                            else "已结束",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = if (remain > 0) GlassTheme.colors.accent
-                                                            else GlassTheme.colors.textTertiary,
-                                                        )
-                                                    }
-                                                }
-                                                TextButton(onClick = { mineVm.removeLocalTimer(context, w.id) }) {
-                                                    Text("结束")
                                                 }
                                             }
-                                        }
-                                        // 官方订单里还有、且不是同一台机器的，继续显示
-                                        mineState.machines
-                                            .filterNot { m -> mineState.localWashes.any { it.machineName == m.machineName } }
-                                            .forEach { m ->
-                                            // remainSeconds < 0 = 官方没给结束时间，别硬编倒计时
-                                            val unknown = m.remainSeconds < 0
-                                            // 结束时刻 = 拉取时刻 + 官方剩余秒数；每秒由叶子组件自走
-                                            val endAt = mineState.fetchedAt + m.remainSeconds * 1000L
-                                            Row(
-                                                Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                            ) {
-                                                Column(Modifier.weight(1f)) {
-                                                    Text(
-                                                        m.machineName,
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                    )
-                                                    if (unknown) {
-                                                        Text(
-                                                            "官方未给结束时间",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = GlassTheme.colors.textTertiary,
-                                                        )
-                                                    } else {
-                                                        TickingRemain(endAt) { remain ->
+                                            else -> {
+                                                // 本机计时优先：模式时长是我们自己定的，比官方字段靠谱
+                                                mineState.localWashes.forEach { w ->
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Column(Modifier.weight(1f)) {
                                                             Text(
-                                                                if (remain > 0) "正在使用" else "即将结束",
-                                                                style = MaterialTheme.typography.labelSmall,
-                                                                color = GlassTheme.colors.textTertiary,
+                                                                w.machineName + " · " + w.mode,
+                                                                style = MaterialTheme.typography.titleMedium,
                                                             )
+                                                            Text(
+                                                                if (w.abnormal) "设备状态异常 · 疑似订单未关闭"
+                                                                else "本地计时 " + w.minutes + " 分钟",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = if (w.abnormal) GlassTheme.colors.danger
+                                                                else GlassTheme.colors.textTertiary,
+                                                            )
+                                                        }
+                                                        if (w.abnormal) {
+                                                            Text(
+                                                                "待官方处理",
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                color = GlassTheme.colors.danger,
+                                                            )
+                                                        } else {
+                                                            TickingRemain(w.endAt()) { remain ->
+                                                                Text(
+                                                                    if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
+                                                                    else "已结束",
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    color = if (remain > 0) GlassTheme.colors.accent
+                                                                    else GlassTheme.colors.textTertiary,
+                                                                )
+                                                            }
+                                                        }
+                                                        TertiaryButton(onClick = { mineVm.removeLocalTimer(context, w.id) }) {
+                                                            Text("结束")
                                                         }
                                                     }
                                                 }
-                                                if (unknown) {
-                                                    Text(
-                                                        "使用中",
-                                                        style = MaterialTheme.typography.titleMedium,
-                                                        color = GlassTheme.colors.textTertiary,
-                                                    )
-                                                } else {
-                                                    TickingRemain(endAt) { remain ->
-                                                        Text(
-                                                            if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
-                                                            else "已结束",
-                                                            style = MaterialTheme.typography.titleMedium,
-                                                            color = if (remain > 0) GlassTheme.colors.accent
-                                                            else GlassTheme.colors.textTertiary,
-                                                        )
+                                                // 官方订单里还有、且不是同一台机器的，继续显示
+                                                mineState.machines
+                                                    .filterNot { m -> mineState.localWashes.any { it.machineName == m.machineName } }
+                                                    .forEach { m ->
+                                                    // remainSeconds < 0 = 官方没给结束时间，别硬编倒计时
+                                                    val unknown = m.remainSeconds < 0
+                                                    // 结束时刻 = 拉取时刻 + 官方剩余秒数；每秒由叶子组件自走
+                                                    val endAt = mineState.fetchedAt + m.remainSeconds * 1000L
+                                                    Row(
+                                                        Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                    ) {
+                                                        Column(Modifier.weight(1f)) {
+                                                            Text(
+                                                                m.machineName,
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                            )
+                                                            if (unknown) {
+                                                                Text(
+                                                                    "官方未给结束时间",
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = GlassTheme.colors.textTertiary,
+                                                                )
+                                                            } else {
+                                                                TickingRemain(endAt) { remain ->
+                                                                    Text(
+                                                                        if (remain > 0) "正在使用" else "即将结束",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = GlassTheme.colors.textTertiary,
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                        if (unknown) {
+                                                            Text(
+                                                                "使用中",
+                                                                style = MaterialTheme.typography.titleMedium,
+                                                                color = GlassTheme.colors.textTertiary,
+                                                            )
+                                                        } else {
+                                                            TickingRemain(endAt) { remain ->
+                                                                Text(
+                                                                    if (remain > 0) "还剩 ${formatRemainShort(remain)} 洗完"
+                                                                    else "已结束",
+                                                                    style = MaterialTheme.typography.titleMedium,
+                                                                    color = if (remain > 0) GlassTheme.colors.accent
+                                                                    else GlassTheme.colors.textTertiary,
+                                                                )
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }

@@ -22,13 +22,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
+import com.huelpocket.app.ui.components.AppChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,6 +44,8 @@ import com.huelpocket.app.domain.PlanColor
 import com.huelpocket.app.domain.PlanKind
 import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.WeekMode
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
 
 /** 快捷名称：学生最常加的那几类 */
 private val QUICK_NAMES = listOf("自习", "实验", "复习", "作业", "论文", "社团")
@@ -107,7 +107,7 @@ fun PlanEditDialog(
     val unitOk = endUnit >= startUnit
     val canSave = name.isNotBlank() && rangeOk && unitOk && selectedWeeks.isNotEmpty()
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = {
             val what = if (initial == null) "添加" else "编辑"
@@ -122,10 +122,10 @@ fun PlanEditDialog(
                 // 类型记在 code 前缀上，对存储零影响。
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     PlanKind.entries.forEach { k ->
-                        FilterChip(
+                        AppChip(
                             selected = kind == k,
                             onClick = { kind = k },
-                            label = { Text(k.label) },
+                            label = k.label,
                         )
                     }
                 }
@@ -156,10 +156,10 @@ fun PlanEditDialog(
                 if (kind == PlanKind.EVENT) {
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         QUICK_NAMES.forEach { quick ->
-                            FilterChip(
+                            AppChip(
                                 selected = name == quick,
                                 onClick = { name = quick },
-                                label = { Text(quick) },
+                                label = quick,
                             )
                         }
                     }
@@ -177,10 +177,10 @@ fun PlanEditDialog(
                 FieldLabel("星期")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     ScheduleText.WEEKDAY_NAMES.forEachIndexed { index, label ->
-                        FilterChip(
+                        AppChip(
                             selected = weekday == index + 1,
                             onClick = { weekday = index + 1 },
-                            label = { Text(label) },
+                            label = label,
                         )
                     }
                 }
@@ -188,23 +188,23 @@ fun PlanEditDialog(
                 FieldLabel("节次")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..maxUnit).forEach { unit ->
-                        FilterChip(
+                        AppChip(
                             selected = startUnit == unit,
                             onClick = {
                                 startUnit = unit
                                 if (endUnit < unit) endUnit = unit
                             },
-                            label = { Text("$unit") },
+                            label = "$unit",
                         )
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     (1..maxUnit).forEach { unit ->
-                        FilterChip(
+                        AppChip(
                             selected = endUnit == unit,
                             onClick = { endUnit = unit },
                             enabled = unit >= startUnit,
-                            label = { Text("$unit") },
+                            label = "$unit",
                         )
                     }
                 }
@@ -222,20 +222,20 @@ fun PlanEditDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     // 最常用的一档：只给"我现在看的这一周"排一件事，点一下就完事
                     val onlyThisWeek = weekMode == WeekMode.ALL && from == currentWeek && to == currentWeek
-                    FilterChip(
+                    AppChip(
                         selected = onlyThisWeek,
                         onClick = {
                             weekMode = WeekMode.ALL
                             weekFrom = currentWeek.toString()
                             weekTo = currentWeek.toString()
                         },
-                        label = { Text("仅当周（第 $currentWeek 周）") },
+                        label = "仅当周（第 $currentWeek 周）",
                     )
                     WeekMode.entries.forEach { mode ->
-                        FilterChip(
+                        AppChip(
                             selected = weekMode == mode,
                             onClick = { weekMode = mode },
-                            label = { Text(mode.label) },
+                            label = mode.label,
                         )
                     }
                 }
@@ -296,7 +296,7 @@ fun PlanEditDialog(
                 }
 
                 if (initial != null && canStartFocus && onStartFocus != null) {
-                    TextButton(onClick = { onStartFocus(initial) }) {
+                    TertiaryButton(onClick = { onStartFocus(initial) }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, Modifier.size(18.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("开始专注（标签用「${initial.name}」）")
@@ -305,7 +305,7 @@ fun PlanEditDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            TertiaryButton(
                 onClick = {
                     onSave(
                         PlanSpec(
@@ -329,7 +329,7 @@ fun PlanEditDialog(
         dismissButton = {
             Row {
                 if (initial != null && onDelete != null) {
-                    TextButton(onClick = { onDelete(initial) }) {
+                    TertiaryButton(onClick = { onDelete(initial) }, danger = true) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = null,
@@ -340,7 +340,7 @@ fun PlanEditDialog(
                         Text("删除", color = MaterialTheme.colorScheme.error)
                     }
                 }
-                TextButton(onClick = onDismiss) { Text("取消") }
+                TertiaryButton(onClick = onDismiss, contentColor = MaterialTheme.colorScheme.onSurfaceVariant) { Text("取消") }
             }
         },
     )
@@ -353,7 +353,7 @@ fun PlanConflictDialog(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("和上课时间重叠") },
         text = {
@@ -374,8 +374,8 @@ fun PlanConflictDialog(
                 )
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("仍然保存") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("改一下") } },
+        confirmButton = { TertiaryButton(onClick = onConfirm) { Text("仍然保存") } },
+        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("改一下") } },
     )
 }
 

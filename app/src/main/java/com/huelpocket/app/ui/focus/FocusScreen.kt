@@ -32,19 +32,16 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import com.huelpocket.app.ui.components.AppChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
@@ -53,7 +50,6 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +91,10 @@ import com.huelpocket.app.domain.PomodoroClock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -310,7 +310,7 @@ private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
+        PrimaryButton(
             onClick = {
                 when {
                     idle -> vm.start()
@@ -329,7 +329,7 @@ private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
+            SecondaryButton(
                 onClick = vm::skip,
                 enabled = !idle,
                 modifier = Modifier.weight(1f),
@@ -338,12 +338,12 @@ private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
                 Spacer(Modifier.width(6.dp))
                 Text("跳过")
             }
-            OutlinedButton(
+            SecondaryButton(
                 onClick = { vm.extend(5) },
                 enabled = !idle,
                 modifier = Modifier.weight(1f),
             ) { Text("+5 分钟") }
-            OutlinedButton(
+            SecondaryButton(
                 onClick = vm::stop,
                 enabled = !idle,
                 modifier = Modifier.weight(1f),
@@ -378,40 +378,38 @@ private fun TagSection(
                 color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onManage) { Text("管理") }
+            TertiaryButton(onClick = onManage) { Text("管理") }
         }
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             tags.forEach { name ->
-                FilterChip(
+                AppChip(
                     selected = ui.tagName == name,
                     onClick = { onToggle(name) },
-                    label = { Text(name) },
+                    label = name,
                 )
             }
             // 选中的是课名（不在标签表里）时也画出来，否则看不出自己选了什么
             if (ui.tagName.isNotBlank() && ui.tagName !in tags) {
-                FilterChip(
+                AppChip(
                     selected = true,
                     onClick = { onToggle(ui.tagName) },
-                    label = { Text(ui.tagName) },
+                    label = ui.tagName,
                 )
             }
-            FilterChip(
+            AppChip(
                 selected = false,
                 onClick = onNew,
-                label = { Text("＋ 新建") },
-                leadingIcon = {
-                    Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(16.dp))
-                },
+                label = "＋ 新建",
+                leadingIcon = Icons.Filled.Add,
             )
             if (ui.courseCandidates.isNotEmpty()) {
-                FilterChip(
+                AppChip(
                     selected = showCourseNames,
                     onClick = { showCourseNames = !showCourseNames },
-                    label = { Text(if (showCourseNames) "收起课名" else "从课表选") },
+                    label = if (showCourseNames) "收起课名" else "从课表选",
                 )
             }
         }
@@ -421,10 +419,10 @@ private fun TagSection(
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 ui.courseCandidates.forEach { name ->
-                    FilterChip(
+                    AppChip(
                         selected = ui.tagName == name,
                         onClick = { onToggle(name) },
-                        label = { Text(name) },
+                        label = name,
                     )
                 }
             }
@@ -451,7 +449,7 @@ private fun TagManageDialog(
     var editingText by remember { mutableStateOf("") }
     var pendingDelete by remember { mutableStateOf<FocusTagEntity?>(null) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("管理标签") },
         text = {
@@ -474,7 +472,7 @@ private fun TagManageDialog(
                                 singleLine = true,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(
+                            TertiaryButton(
                                 onClick = {
                                     onRename(tag.id, editingText)
                                     editingId = null
@@ -489,11 +487,11 @@ private fun TagManageDialog(
                                 style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.weight(1f),
                             )
-                            TextButton(onClick = {
+                            TertiaryButton(onClick = {
                                 editingId = tag.id
                                 editingText = tag.name
                             }) { Text("改名") }
-                            TextButton(onClick = { pendingDelete = tag }) {
+                            TertiaryButton(onClick = { pendingDelete = tag }) {
                                 Text("删除", color = MaterialTheme.colorScheme.error)
                             }
                         }
@@ -501,11 +499,11 @@ private fun TagManageDialog(
                 }
             }
         },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("完成") } },
+        confirmButton = { TertiaryButton(onClick = onDismiss) { Text("完成") } },
     )
 
     pendingDelete?.let { tag ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDelete = null },
             title = { Text("删除标签「${tag.name}」？") },
             text = {
@@ -516,13 +514,13 @@ private fun TagManageDialog(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TertiaryButton(onClick = {
                     onDelete(tag.id)
                     pendingDelete = null
                 }) { Text("删除") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingDelete = null }) { Text("取消") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { pendingDelete = null }) { Text("取消") }
             },
         )
     }
@@ -536,7 +534,7 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("今天", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onManual) {
+                TertiaryButton(onClick = onManual) {
                     Icon(Icons.Filled.EditNote, contentDescription = null, Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("补录")
@@ -672,7 +670,7 @@ private fun TimerSettingsDialog(
         }
     }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("计时设置") },
         text = {
@@ -739,7 +737,7 @@ private fun TimerSettingsDialog(
                     },
                 )
 
-                TextButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.fillMaxWidth()) {
+                TertiaryButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
                 }
                 AnimatedVisibility(visible = helpOpen) {
@@ -758,10 +756,10 @@ private fun TimerSettingsDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
+                            TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
                                 Text("来源一", style = MaterialTheme.typography.labelSmall)
                             }
-                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
+                            TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
                                 Text("来源二", style = MaterialTheme.typography.labelSmall)
                             }
                         }
@@ -770,7 +768,7 @@ private fun TimerSettingsDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TertiaryButton(onClick = {
                 // 跟随开关 + 已有随机提示配置一起保存（间隔/音源沿用独立页的设置）
                 onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = rpEnabled))
                 onSave(
@@ -783,7 +781,7 @@ private fun TimerSettingsDialog(
                 )
             }) { Text("保存") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -823,7 +821,7 @@ private fun NewTagDialog(
     var name by remember { mutableStateOf("") }
     val duplicate = name.trim().isNotEmpty() && existing.any { it.equals(name.trim(), ignoreCase = true) }
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("新建标签") },
         text = {
@@ -846,12 +844,12 @@ private fun NewTagDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            TertiaryButton(
                 onClick = { onConfirm(name) },
                 enabled = name.trim().isNotEmpty() && !duplicate,
             ) { Text("创建") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("取消") } },
     )
 }
 
@@ -866,7 +864,7 @@ private fun ManualRecordDialog(
     val dayLabels = listOf("今天", "昨天", "前天")
     val presets = listOf(15, 25, 45, 60, 90)
 
-    AlertDialog(
+    AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("补录专注") },
         text = {
@@ -885,10 +883,10 @@ private fun ManualRecordDialog(
                 Text("多久（分钟）", style = MaterialTheme.typography.labelLarge)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     presets.forEach { m ->
-                        FilterChip(
+                        AppChip(
                             selected = minutes == m.toString(),
                             onClick = { minutes = m.toString() },
-                            label = { Text("$m") },
+                            label = "$m",
                         )
                     }
                 }
@@ -908,11 +906,11 @@ private fun ManualRecordDialog(
             }
         },
         confirmButton = {
-            TextButton(
+            TertiaryButton(
                 onClick = { onConfirm(minutes.toIntOrNull() ?: 0, daysBack) },
                 enabled = (minutes.toIntOrNull() ?: 0) > 0,
             ) { Text("补录") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("取消") } },
     )
 }

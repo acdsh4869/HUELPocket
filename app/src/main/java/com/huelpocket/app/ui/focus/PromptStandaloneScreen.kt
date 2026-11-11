@@ -9,17 +9,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +44,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.huelpocket.app.ui.components.PrimaryButton
+import com.huelpocket.app.ui.components.SecondaryButton
+import com.huelpocket.app.ui.components.TertiaryButton
+import com.huelpocket.app.ui.components.AppAlertDialog
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /**
  * 独立随机提示音页：不依赖番茄钟，自己起一段"到点响一声"的会话。
@@ -79,15 +81,14 @@ fun PromptStandaloneScreen(
 
     val running = guard == PromptGuard.RUNNING || guard == PromptGuard.PREPARING || guard == PromptGuard.PAUSED
 
+    val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
+        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("随机提示音") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
+            AppTopBar(
+                title = "随机提示音",
+                onBack = onBack,
+                scrollBehavior = scrollBehavior,
             )
         },
     ) { padding ->
@@ -114,7 +115,7 @@ fun PromptStandaloneScreen(
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = sound == s, onClick = { sound = s })
                             Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { vm.previewPromptTone(s.stableId) }) {
+                            TertiaryButton(onClick = { vm.previewPromptTone(s.stableId) }) {
                                 Text("试听", style = MaterialTheme.typography.labelMedium)
                             }
                         }
@@ -148,14 +149,14 @@ fun PromptStandaloneScreen(
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!running) {
-                            Button(
+                            PrimaryButton(
                                 onClick = {
                                     val dur = duration.toIntOrNull() ?: -1
                                     val lo = rpMin.toIntOrNull() ?: -1
                                     val hi = rpMax.toIntOrNull() ?: -1
                                     if (dur < 1 || lo < 1 || hi < lo || lo >= dur) {
                                         invalid = true
-                                        return@Button
+                                        return@PrimaryButton
                                     }
                                     invalid = false
                                     val config = RandomPromptConfig(
@@ -171,17 +172,17 @@ fun PromptStandaloneScreen(
                             ) { Text("开始") }
                         } else {
                             if (guard == PromptGuard.PAUSED) {
-                                Button(
+                                PrimaryButton(
                                     onClick = { vm.resumeStandalonePrompt() },
                                     modifier = Modifier.weight(1f),
                                 ) { Text("继续") }
                             } else {
-                                Button(
+                                PrimaryButton(
                                     onClick = { vm.pauseStandalonePrompt() },
                                     modifier = Modifier.weight(1f),
                                 ) { Text("暂停") }
                             }
-                            OutlinedButton(
+                            SecondaryButton(
                                 onClick = { vm.stopStandalonePrompt() },
                                 modifier = Modifier.weight(1f),
                             ) { Text("停止") }
@@ -198,7 +199,7 @@ fun PromptStandaloneScreen(
 
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { helpOpen = !helpOpen }) {
+                    TertiaryButton(onClick = { helpOpen = !helpOpen }) {
                         Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
                     }
                     AnimatedVisibility(visible = helpOpen) {
@@ -217,10 +218,10 @@ fun PromptStandaloneScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
+                                TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
                                     Text("来源一", style = MaterialTheme.typography.labelSmall)
                                 }
-                                TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
+                                TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
                                     Text("来源二", style = MaterialTheme.typography.labelSmall)
                                 }
                             }
@@ -235,7 +236,7 @@ fun PromptStandaloneScreen(
 
     // 冲突弹窗：第二个会话要启动时明确让用户选，不静默覆盖
     conflict?.let { c ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { conflict = null },
             title = { Text("已有提示会话在运行") },
             text = {
@@ -249,7 +250,7 @@ fun PromptStandaloneScreen(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TertiaryButton(onClick = {
                     vm.stopStandalonePrompt()
                     conflict = null
                     // 替换后重试一次开始
@@ -264,7 +265,7 @@ fun PromptStandaloneScreen(
                 }) { Text("替换并开始") }
             },
             dismissButton = {
-                TextButton(onClick = { conflict = null }) { Text("保持原样") }
+                TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = { conflict = null }) { Text("保持原样") }
             },
         )
     }

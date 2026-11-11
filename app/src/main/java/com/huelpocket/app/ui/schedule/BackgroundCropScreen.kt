@@ -1,4 +1,4 @@
-﻿package com.huelpocket.app.ui.schedule
+package com.huelpocket.app.ui.schedule
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -29,7 +29,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -63,6 +62,7 @@ import kotlinx.coroutines.withContext
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import com.huelpocket.app.ui.components.TertiaryButton
 
 /**
  * 导入背景图时的裁剪页。
@@ -152,11 +152,11 @@ fun BackgroundCropScreen(
                     }
                 },
                 actions = {
-                    TextButton(
+                    TertiaryButton(
                         enabled = bitmap != null && currentFrame != null && !saving,
                         onClick = {
-                            val bmp = bitmap ?: return@TextButton
-                            val frame = currentFrame ?: return@TextButton
+                            val bmp = bitmap ?: return@TertiaryButton
+                            val frame = currentFrame ?: return@TertiaryButton
                             saving = true
                             scope.launch {
                                 val ok = withContext(Dispatchers.IO) {
@@ -273,7 +273,7 @@ fun BackgroundCropScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            TextButton(onClick = { scale = 1f; offset = Offset.Zero }) { Text("复位") }
+            TertiaryButton(onClick = { scale = 1f; offset = Offset.Zero }) { Text("复位") }
         }
     }
 }

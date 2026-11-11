@@ -1,5 +1,10 @@
 package com.huelpocket.app.ui.schedule
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +23,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.huelpocket.app.ui.theme.AppMotion
 import com.huelpocket.app.ui.today.TodayScreen
 import com.huelpocket.glassui.GlassSegmentedControl
 import java.time.LocalDate
@@ -65,21 +71,30 @@ fun ScheduleTabScreen(
         Spacer(Modifier.height(8.dp))
 
         Box(Modifier.weight(1f)) {
-            when (viewIndex) {
-                ScheduleTabView.DAY.ordinal -> TodayScreen(
-                    onOpenLogin = onOpenLogin,
-                    onOpenDiagnostics = onOpenDiagnostics,
-                    onOpenSchedule = {},
-                    onOpenFocus = onOpenFocus,
-                    onOpenPrompt = onOpenPrompt,
-                    embedded = true,
-                )
-                else -> ScheduleScreen(
-                    onOpenLogin = onOpenLogin,
-                    onOpenOverview = onOpenOverview,
-                    onOpenDisplaySettings = onOpenDisplaySettings,
-                    embedded = true,
-                )
+            AnimatedContent(
+                targetState = viewIndex,
+                transitionSpec = {
+                    fadeIn(tween(AppMotion.MEDIUM, delayMillis = AppMotion.VIEW_SWITCH_FADE_IN_DELAY, easing = AppMotion.EmphasizedDecelerate)) togetherWith
+                        fadeOut(tween(AppMotion.SHORT, easing = AppMotion.EmphasizedAccelerate))
+                },
+                label = "scheduleView",
+            ) { targetIndex ->
+                when (targetIndex) {
+                    ScheduleTabView.DAY.ordinal -> TodayScreen(
+                        onOpenLogin = onOpenLogin,
+                        onOpenDiagnostics = onOpenDiagnostics,
+                        onOpenSchedule = {},
+                        onOpenFocus = onOpenFocus,
+                        onOpenPrompt = onOpenPrompt,
+                        embedded = true,
+                    )
+                    else -> ScheduleScreen(
+                        onOpenLogin = onOpenLogin,
+                        onOpenOverview = onOpenOverview,
+                        onOpenDisplaySettings = onOpenDisplaySettings,
+                        embedded = true,
+                    )
+                }
             }
         }
     }

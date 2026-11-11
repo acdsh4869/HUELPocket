@@ -44,8 +44,6 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import java.util.concurrent.Executors
@@ -134,7 +132,7 @@ fun QrScannerScreen(
                         color = GlassTheme.colors.textSecondary,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GlassButton(
+                        PrimaryButton(
                             onClick = {
                                 val settings = Intent(
                                     android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
@@ -142,9 +140,8 @@ fun QrScannerScreen(
                                 ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 runCatching { context.startActivity(settings) }
                             },
-                            style = GlassButtonStyle.Prominent,
                         ) { Text("去系统设置") }
-                        GlassButton(onClick = onBack) { Text("返回") }
+                        SecondaryButton(onClick = onBack) { Text("返回") }
                     }
                 }
             }
