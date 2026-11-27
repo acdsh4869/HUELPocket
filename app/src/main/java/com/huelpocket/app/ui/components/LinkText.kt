@@ -9,6 +9,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 
@@ -22,13 +23,24 @@ import androidx.compose.ui.text.withStyle
 data class LinkSpan(val text: String, val url: String)
 
 /**
+ * 一段只加粗、不可点的文字。
+ *
+ * 用在「扫读锚点」上：致谢名单里的 `ZZUPocket` / `择恩 Zeenzeen` / `HarmonyOS Sans`
+ * 这类核心名词需要比正文重一档，否则一屏长文里根本抓不住。
+ * 和 [LinkSpan] 一样属于「文本片段」，两者可以混在同一个 `segments` 列表里。
+ */
+data class BoldSpan(val text: String)
+
+/**
  * 带内联链接的一段正文。
  *
  * 显示规则（全项目统一，别再各处自己拼）：
- * - **只渲染 [LinkSpan.text]**，绝不把 [LinkSpan.url] 打到屏幕上；
- * - 链接部分用**主题色** + 下划线 —— 下划线是必需的第二重线索：
+ * - **只渲染 [LinkSpan.text] / [BoldSpan.text]**，绝不把 [LinkSpan.url] 打到屏幕上；
+ * - 链接部分用**主题色** + 下划线 + SemiBold —— 下划线是必需的第二重线索：
  *   GLASS 预设的 `primary` 是近白色（深色 #EAEAEA / 浅色 #1A1A1A），
  *   单靠颜色在灰玻璃主题下和正文区分不开；换成 TEAL / BLUE 等彩色预设时颜色自己就足够醒目。
+ * - 加粗片段用 SemiBold、保持正文字色 —— 它只承担「扫读锚点」，不承担「可点」语义，
+ *   所以不能带主题色或下划线，否则会和链接混淆。
  * - 点击任意一处命中链接字符即跳转，命中非链接字符不响应（避免整段变按钮）。
  *
  * 用 `ClickableText` 而非 `LinkAnnotation`：项目 compose-foundation 1.7.x 两者都可用，
@@ -55,10 +67,15 @@ fun LinkText(
                     withStyle(
                         SpanStyle(
                             color = linkColor,
+                            fontWeight = FontWeight.SemiBold,
                             textDecoration = TextDecoration.Underline,
                         ),
                     ) { append(seg.text) }
                     linkRanges += start until length to seg.url
+                }
+
+                is BoldSpan -> withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                    append(seg.text)
                 }
 
                 is String -> append(seg)

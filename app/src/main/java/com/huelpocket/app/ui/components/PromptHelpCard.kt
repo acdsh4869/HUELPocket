@@ -2,8 +2,11 @@ package com.huelpocket.app.ui.components
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -13,9 +16,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.huelpocket.app.focus.PROMPT_PRINCIPLES
 import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
-import com.huelpocket.app.ui.theme.HarmonySans
 
 /**
  * 「原理」+「使用方法」说明卡片，随机提示音的两处入口共用一份。
@@ -24,52 +27,93 @@ import com.huelpocket.app.ui.theme.HarmonySans
  * 抽成一个组件而不是复制两遍 —— 否则下次改文案必然只改一处。
  *
  * 排版口径：
- * - 卡片标题（原理 / 使用方法）用 `titleSmall` 15sp Medium；
- * - 正文统一 `bodyMedium` **14sp**，行高 21sp（1.5×），符合全局字号层级；
+ * - 卡片内边距 20dp，与设置卡片一致，两块卡左右边缘才对得齐；
+ * - 「原理」与「使用方法」之间用**分割线 + 16dp** 彻底隔开 ——
+ *   这两部分是「为什么」和「怎么做」，读者通常只关心其中一个，
+ *   整块文字连成一片会让人放弃阅读；
+ * - 每组内部条目间距 10dp，靠间距差（16 vs 10）建立层级，不用再加小标题层级；
+ * - 正文统一 `bodyMedium` **14sp**、行高 22sp（1.57×），符合全局字号层级；
  * - 原理条目「名称加粗 + 说明」在同一个 Text 里用 AnnotatedString 拼，
  *   这样换行时名称和说明是一个段落，不会各占一行。
  */
 @Composable
 fun PromptHelpCard(modifier: Modifier = Modifier) {
+    // 每组内部条目间距
+    val itemGap = 10.dp
+    // 两个大段之间的间距
+    val sectionGap = 16.dp
+    val bodyLineHeight = 22.sp
+
     GlassCard(modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
+        Column(Modifier.padding(20.dp)) {
+
+            // ── 原理 ─────────────────────────────────────────────
             Text(
                 text = "原理",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
             )
-            PROMPT_PRINCIPLES.forEach { p ->
-                Text(
-                    text = buildAnnotatedString {
-                        withStyle(
-                            SpanStyle(
-                                fontFamily = HarmonySans,
-                                fontWeight = FontWeight.SemiBold,
-                            ),
-                        ) { append("· ${p.name}：") }
-                        append(p.detail)
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Spacer(Modifier.height(itemGap))
+            Column(verticalArrangement = Arrangement.spacedBy(itemGap)) {
+                PROMPT_PRINCIPLES.forEach { p ->
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                append(p.name)
+                            }
+                            append("：")
+                            append(p.detail)
+                        },
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = bodyLineHeight),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
 
+            Spacer(Modifier.height(sectionGap))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            Spacer(Modifier.height(sectionGap))
+
+            // ── 使用方法 ─────────────────────────────────────────
             Text(
                 text = "使用方法",
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 4.dp),
             )
-            PROMPT_USAGE_TEXT.forEachIndexed { i, line ->
-                Text(
-                    text = "${i + 1}. $line",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+            Spacer(Modifier.height(itemGap))
+            Column(verticalArrangement = Arrangement.spacedBy(itemGap)) {
+                PROMPT_USAGE_TEXT.forEachIndexed { i, line ->
+                    StepRow(
+                        number = i + 1,
+                        text = line,
+                        lineHeight = bodyLineHeight,
+                    )
+                }
             }
         }
+    }
+}
+
+/**
+ * 一条步骤：序号 + 正文。
+ *
+ * 序号用固定宽度的独立列，而不是在文本里拼 `1. ` —— 拼字符的话，
+ * 长句换行后第二行会顶到序号下面，正文左右边缘对不齐。
+ */
+@Composable
+private fun StepRow(number: Int, text: String, lineHeight: androidx.compose.ui.unit.TextUnit) {
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
+        Text(
+            text = "$number",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+            modifier = Modifier.padding(top = 2.dp, end = 10.dp),
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = lineHeight),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
     }
 }
