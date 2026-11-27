@@ -34,10 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.runtime.collectAsState
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
-import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
-import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
-import com.huelpocket.app.focus.PROMPT_WHY_TEXT
+import com.huelpocket.app.ui.components.PromptHelpCard
 import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
@@ -223,38 +220,7 @@ fun PromptStandaloneScreen(
                 }
             }
 
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TextButton(onClick = { helpOpen = !helpOpen }) {
-                        Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
-                    }
-                    AnimatedVisibility(visible = helpOpen) {
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PROMPT_USAGE_TEXT.forEach { line ->
-                                Text(line, style = MaterialTheme.typography.bodySmall)
-                            }
-                            Text(
-                                PROMPT_WHY_TEXT,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(
-                                PROMPT_SOURCE_TEXT,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
-                                    Text("来源一", style = MaterialTheme.typography.labelSmall)
-                                }
-                                TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
-                                    Text("来源二", style = MaterialTheme.typography.labelSmall)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            PromptHelpCard()
 
             Spacer(Modifier.height(24.dp))
         }

@@ -71,7 +71,11 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.core.content.ContextCompat
@@ -79,10 +83,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.data.prefs.TimerPreset
-import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
-import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
+import com.huelpocket.app.focus.PROMPT_PRINCIPLES
 import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
-import com.huelpocket.app.focus.PROMPT_WHY_TEXT
 import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
@@ -750,26 +752,32 @@ private fun TimerSettingsDialog(
                 }
                 AnimatedVisibility(visible = helpOpen) {
                     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PROMPT_USAGE_TEXT.forEach { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall)
+                        Text(
+                            "原理",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        PROMPT_PRINCIPLES.forEach { p ->
+                            Text(
+                                text = buildAnnotatedString {
+                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
+                                        append("· ${p.name}：")
+                                    }
+                                    append(p.detail)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         Text(
-                            PROMPT_WHY_TEXT,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "使用方法",
+                            style = MaterialTheme.typography.titleSmall,
                         )
-                        Text(
-                            PROMPT_SOURCE_TEXT,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
-                                Text("来源一", style = MaterialTheme.typography.labelSmall)
-                            }
-                            TextButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
-                                Text("来源二", style = MaterialTheme.typography.labelSmall)
-                            }
+                        PROMPT_USAGE_TEXT.forEachIndexed { i, line ->
+                            Text(
+                                "${i + 1}. $line",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }

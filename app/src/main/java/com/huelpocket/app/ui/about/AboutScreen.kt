@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -23,11 +24,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.BuildConfig
-import com.huelpocket.app.focus.PROMPT_SOURCE_LINKS
-import com.huelpocket.app.focus.PROMPT_SOURCE_TEXT
+import com.huelpocket.app.ui.components.LinkSpan
+import com.huelpocket.app.ui.components.LinkText
 import com.huelpocket.app.ui.components.GlassCard
 
 /** ⚠️ 发布前把这里改成你自己的仓库地址 */
@@ -36,7 +36,6 @@ private const val REPO_URL = "https://github.com/acdsh4869/HUELPocket"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AboutScreen(onBack: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
     // 「用户须知」入口：随时可重看首启声明全文（viewOnly，不再要求勾选）
     var showNotice by remember { mutableStateOf(false) }
 
@@ -89,27 +88,52 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             AboutCard("开源与致谢") {
-                Bullet(
-                    "本应用界面字体使用 HarmonyOS Sans（华为终端有限公司，" +
-                        "HarmonyOS Sans Fonts License Agreement），字体文件按原样打包、未做任何修改，" +
-                        "协议全文见应用内置 assets/licenses/HarmonyOS_Sans_LICENSE.txt。",
-                )
-                LinkRow(
-                    "HarmonyOS Sans 字体（华为开发者）",
-                    "https://developer.huawei.com/consumer/cn/design/resource/",
-                    uriHandler,
-                )
-                Bullet("本项目的部分实现参考了 ZZUPocket（MIT License）的开源代码，感谢原作者。")
-                Bullet("感谢 baihejiangnan 在 UI 设计上提供的帮助。")
-                Bullet(PROMPT_SOURCE_TEXT)
-                PROMPT_SOURCE_LINKS.forEachIndexed { i, url ->
-                    LinkRow("择恩《随机提示音》来源 ${i + 1}", url, uriHandler)
+                // 致谢名单：四段。其中 baihejiangnan 按超链接规范渲染（只显展示文本、主题色、可点）
+                CreditParagraph {
+                    LinkText(
+                        prefix = "感谢 ",
+                        link = LinkSpan("ZZUPocket", "https://github.com/zzu-software/ZZUPocket"),
+                        suffix = "（MIT License）开源项目原作者，本项目部分实现参考了其开源代码。",
+                    )
                 }
-                Bullet(
-                    "「长专注随机提示音」的播放与前台媒体服务基于 AndroidX Media3 / ExoPlayer" +
-                        "（Apache License 2.0）；提示音由本机合成，未使用任何第三方音频素材。",
+                CreditParagraph {
+                    LinkText(
+                        prefix = "感谢 ",
+                        link = LinkSpan("baihejiangnan", "https://github.com/baihejiangnan"),
+                        suffix = " 在 UI 设计上提供的帮助。",
+                    )
+                }
+                CreditParagraph {
+                    LinkText(
+                        prefix = "感谢 ",
+                        link = LinkSpan("择恩 Zeenzeen", "https://randomreminder.zeenzeen.com/"),
+                        suffix = "《随机提示音》公开文章及公开分发版本的实现思路参考；" +
+                            "本功能为独立本地实现，未复制其代码、音频、图片或品牌资源，与择恩无隶属或合作关系。",
+                    )
+                }
+                CreditParagraph {
+                    Text(
+                        text = "感谢华为终端有限公司提供 HarmonyOS Sans 字体，按原样打包未做修改" +
+                            "（协议见 assets/licenses/HarmonyOS_Sans_LICENSE.txt）。",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
                 )
-                LinkRow("本项目开源仓库（acdsh4869/HUELPocket）", REPO_URL, uriHandler)
+
+                Text(
+                    text = "本项目开源仓库",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                LinkText(
+                    segments = listOf(LinkSpan("acdsh4869/HUELPocket", REPO_URL)),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
 
             AboutCard("用户须知") {
@@ -155,7 +179,6 @@ private fun Bullet(text: String) {
     )
 }
 
+/** 致谢段落：统一 14sp + 1.5 倍行高，段间不额外加空行（卡片本身 spacedBy 6dp） */
 @Composable
-private fun LinkRow(label: String, url: String, uriHandler: androidx.compose.ui.platform.UriHandler) {
-    TextButton(onClick = { uriHandler.openUri(url) }) { Text(label) }
-}
+private fun CreditParagraph(content: @Composable () -> Unit) = content()
