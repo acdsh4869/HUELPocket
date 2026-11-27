@@ -53,12 +53,14 @@ public enum class GlassBlurMode {
  * @param themeMode 跟随系统，或手动锁定浅色 / 深色。
  * @param blurMode 背景模糊策略，见 [GlassBlurMode]。
  * @param accentColor 覆盖强调色；默认使用 iOS 系统蓝（浅色 #007AFF / 深色 #0A84FF）。
+ * @param typography 排版 token；默认用 glass-ui 自带的系统字体方案，App 可传入自己的字体。
  */
 @Composable
 public fun GlassTheme(
     themeMode: GlassThemeMode = GlassThemeMode.System,
     blurMode: GlassBlurMode = GlassBlurMode.Auto,
     accentColor: Color = Color.Unspecified,
+    typography: GlassTypography = DefaultGlassTypography,
     content: @Composable () -> Unit,
 ) {
     val dark = when (themeMode) {
@@ -79,6 +81,7 @@ public fun GlassTheme(
         LocalGlassMaterials provides if (dark) DarkGlassMaterials else LightGlassMaterials,
         LocalGlassIsDark provides dark,
         LocalGlassBlurMode provides resolvedBlur,
+        LocalGlassTypography provides typography,
         content = content,
     )
 }
@@ -95,7 +98,7 @@ public object GlassTheme {
         @Composable @ReadOnlyComposable get() = DefaultGlassShapes
 
     public val typography: GlassTypography
-        @Composable @ReadOnlyComposable get() = DefaultGlassTypography
+        @Composable @ReadOnlyComposable get() = LocalGlassTypography.current
 
     /** 当前是否为深色。 */
     public val isDark: Boolean
@@ -110,6 +113,12 @@ internal val LocalGlassColors = staticCompositionLocalOf { LightGlassColors }
 internal val LocalGlassMaterials = staticCompositionLocalOf { LightGlassMaterials }
 internal val LocalGlassIsDark = staticCompositionLocalOf { false }
 internal val LocalGlassBlurMode = staticCompositionLocalOf { GlassBlurMode.Static }
+
+/**
+ * 排版 token。默认用 [DefaultGlassTypography]（系统字体），
+ * App 可通过 `GlassTheme(typography = ...)` 灌入自己的字体家族。
+ */
+internal val LocalGlassTypography = staticCompositionLocalOf { DefaultGlassTypography }
 
 internal fun resolveBlurMode(mode: GlassBlurMode, context: Context): GlassBlurMode = when (mode) {
     GlassBlurMode.Live, GlassBlurMode.Static -> mode

@@ -36,7 +36,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -179,8 +178,8 @@ private fun PromptDial(ui: StandaloneUi) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
                 text = StandaloneUiFactory.formatHms(ui.remainingSeconds),
+                // 槽位已是 Bold + tnum；不再覆盖 fontWeight，避免多一层字重解析
                 style = MaterialTheme.typography.displayMedium,
-                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(4.dp))

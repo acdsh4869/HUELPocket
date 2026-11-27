@@ -89,6 +89,16 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             AboutCard("开源与致谢") {
+                Bullet(
+                    "本应用界面字体使用 HarmonyOS Sans（华为终端有限公司，" +
+                        "HarmonyOS Sans Fonts License Agreement），字体文件按原样打包、未做任何修改，" +
+                        "协议全文见应用内置 assets/licenses/HarmonyOS_Sans_LICENSE.txt。",
+                )
+                LinkRow(
+                    "HarmonyOS Sans 字体（华为开发者）",
+                    "https://developer.huawei.com/consumer/cn/design/resource/",
+                    uriHandler,
+                )
                 Bullet("本项目的部分实现参考了 ZZUPocket（MIT License）的开源代码，感谢原作者。")
                 Bullet("感谢 baihejiangnan 在 UI 设计上提供的帮助。")
                 Bullet(PROMPT_SOURCE_TEXT)

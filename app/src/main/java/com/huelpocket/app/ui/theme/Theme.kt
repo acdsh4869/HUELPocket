@@ -2,12 +2,14 @@ package com.huelpocket.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -39,18 +41,25 @@ fun HUELPocketTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
+        typography = AppTypography,
         content = {
-            GlassTheme(
-                themeMode = when (darkMode) {
-                    DarkMode.SYSTEM -> GlassThemeMode.System
-                    DarkMode.LIGHT -> GlassThemeMode.Light
-                    DarkMode.DARK -> GlassThemeMode.Dark
-                },
-                // accent 统一取自 colorScheme.primary：GLASS 预设下 neutralGlassColorScheme
-                // 产出的 primary 与旧硬编码值完全相同，其余预设（含 PURPLE / DYNAMIC）随之生效。
-                accentColor = colorScheme.primary,
-            ) {
-                content()
+            // 兜底：全项目约 175 处 Text() 没有写 style，靠 LocalTextStyle 继承。
+            // Material3 的 MaterialTheme 本身不 provide LocalTextStyle，
+            // 不补这一行的话，GlassSurface 之外的裸 Text 会退回系统默认样式（字体不会变成 HarmonyOS Sans）。
+            CompositionLocalProvider(LocalTextStyle provides AppTypography.bodyLarge) {
+                GlassTheme(
+                    themeMode = when (darkMode) {
+                        DarkMode.SYSTEM -> GlassThemeMode.System
+                        DarkMode.LIGHT -> GlassThemeMode.Light
+                        DarkMode.DARK -> GlassThemeMode.Dark
+                    },
+                    // accent 统一取自 colorScheme.primary：GLASS 预设下 neutralGlassColorScheme
+                    // 产出的 primary 与旧硬编码值完全相同，其余预设（含 PURPLE / DYNAMIC）随之生效。
+                    accentColor = colorScheme.primary,
+                    typography = AppGlassTypography,
+                ) {
+                    content()
+                }
             }
         },
     )
@@ -88,10 +97,12 @@ private fun neutralGlassColorScheme(dark: Boolean): ColorScheme {
     val onPrimary = if (dark) Color(0xFF101013) else Color(0xFFFFFFFF)
     val container = if (dark) Color(0xFF1C1C21) else Color(0xFFF2F3F5)
     val onContainer = if (dark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A)
-    val background = if (dark) Color(0xFF000000) else Color(0xFFFFFFFF)
-    val onBackground = if (dark) Color(0xFFF5F6FA) else Color(0xFF0D0F14)
+    // 深色柔化（只动这三个）：纯黑底 + 近白字对比过高，抬一点明度但肉眼仍近黑，
+    // 玻璃模糊观感不受影响；onBackground 用 91% 白，看着仍是白字但不刺眼。
+    val background = if (dark) Color(0xFF0B0B0F) else Color(0xFFFFFFFF)
+    val onBackground = if (dark) Color(0xFFE7E8ED) else Color(0xFF0D0F14)
     val surfaceVariant = if (dark) Color(0xFF15151C) else Color(0xFFF2F3F5)
-    val onSurfaceVariant = if (dark) Color(0xFFBCC0CC) else Color(0xFF3A3D47)
+    val onSurfaceVariant = if (dark) Color(0xFFA6AAB6) else Color(0xFF3A3D47)
     val outline = if (dark) Color(0xFF8C909E) else Color(0xFF646875)
     val outlineVariant = if (dark) Color(0xFF2A2A31) else Color(0xFFE2E3E7)
     val containerLow = if (dark) Color(0xFF0F0F14) else Color(0xFFFBFCFD)

@@ -71,7 +71,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
@@ -275,8 +274,8 @@ private fun TimerDial(ui: FocusUiState) {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = PomodoroClock.format(remaining),
+                // 槽位已是 Bold + tnum；不再覆盖 fontWeight，避免多一层字重解析
                 style = MaterialTheme.typography.displaySmall,
-                fontWeight = FontWeight.SemiBold,
             )
             Spacer(Modifier.height(2.dp))
             Text(

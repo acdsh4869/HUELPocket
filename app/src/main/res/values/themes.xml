@@ -1,8 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- 界面完全由 Compose 绘制，这里只负责窗口背景与状态栏，
-         避免深色模式下启动瞬间闪白（见 values-night 覆盖）。 -->
+         避免深色模式下启动瞬间闪白（见 values-night 覆盖）。
+         android:fontFamily 只对 res/layout 里的原生 View 生效，Compose 走 AppTypography。 -->
     <style name="Theme.HUELPocket" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:fontFamily">@font/harmonyos_sans_regular</item>
     </style>
 </resources>

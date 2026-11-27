@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.sp
  * 行高均落在 4dp 网格上；颜色不写死，由所在玻璃面通过 LocalContentColor 提供。
  */
 @Immutable
-public class GlassTypography internal constructor(
+public class GlassTypography public constructor(
     /** 页面大标题（仅 GlassTopBar）：28sp / Bold。 */
     public val largeTitle: TextStyle,
     /** 一级 · 标题：卡片标题、对话框标题、课程名。17sp / SemiBold。 */
@@ -24,10 +24,10 @@ public class GlassTypography internal constructor(
 )
 
 internal val DefaultGlassTypography = GlassTypography(
-    largeTitle = TextStyle(fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp),
-    title = TextStyle(fontSize = 17.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-    body = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Normal),
-    caption = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.1.sp),
+    largeTitle = TextStyle(fontSize = 24.sp, lineHeight = 32.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.2).sp),
+    title = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium, letterSpacing = (-0.1).sp),
+    body = TextStyle(fontSize = 14.sp, lineHeight = 21.sp, fontWeight = FontWeight.Normal),
+    caption = TextStyle(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.Normal, letterSpacing = 0.1.sp),
 )
 
 /**

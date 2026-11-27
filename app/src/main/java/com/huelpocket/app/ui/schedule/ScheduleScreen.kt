@@ -632,14 +632,14 @@ private fun ScheduleGrid(
                                 period.startText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 8.sp,
+                                fontSize = 10.sp,
                                 maxLines = 1,
                             )
                             Text(
                                 period.endText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 8.sp,
+                                fontSize = 10.sp,
                                 maxLines = 1,
                             )
                         }
@@ -722,7 +722,7 @@ private fun CourseBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = GlassTheme.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 11.sp,
+                    lineHeight = 14.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -731,8 +731,8 @@ private fun CourseBlock(
                         session.roomText,
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textSecondary,
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -742,8 +742,8 @@ private fun CourseBlock(
                         session.teacherName,
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textTertiary,
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
+                        fontSize = 10.sp,
+                        lineHeight = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
