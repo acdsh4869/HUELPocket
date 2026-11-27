@@ -220,14 +220,21 @@ private fun KpiCard(
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val allTime = StudyBoard.bigDurationParts(summary.allTime.seconds)
+            val week = StudyBoard.bigDurationParts(summary.week.seconds)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                KpiCell("累计专注", StudyBoard.bigDuration(summary.allTime.seconds), Modifier.weight(1f))
-                KpiCell("本周专注", StudyBoard.bigDuration(summary.week.seconds), Modifier.weight(1f))
+                KpiCell("累计专注", allTime.value, allTime.unit, Modifier.weight(1f))
+                KpiCell("本周专注", week.value, week.unit, Modifier.weight(1f))
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                // 0 天显示 "—"：写 "0 天" 看着像被批评
-                KpiCell("连续天数", if (streak <= 0) "—" else "$streak 天", Modifier.weight(1f))
-                KpiCell("累计番茄", "${summary.allTime.sessions} 个", Modifier.weight(1f))
+                // 0 天显示 "—"：写 "0 天" 看着像被批评；单位留空，不渲染孤零零的 "天"
+                KpiCell(
+                    label = "连续天数",
+                    value = if (streak <= 0) "—" else streak.toString(),
+                    unit = if (streak <= 0) "" else "天",
+                    modifier = Modifier.weight(1f),
+                )
+                KpiCell("累计番茄", summary.allTime.sessions.toString(), "个", Modifier.weight(1f))
             }
             Text(
                 text = if (activeDays <= 0) {
@@ -243,14 +250,38 @@ private fun KpiCard(
 }
 
 @Composable
-private fun KpiCell(label: String, value: String, modifier: Modifier = Modifier) {
+private fun KpiCell(
+    label: String,
+    value: String,
+    unit: String,
+    modifier: Modifier = Modifier,
+) {
     Column(modifier) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        // 数字与单位分两个 Text 靠 alignByBaseline 对齐：
+        // AnnotatedString 混排时小字号 span 是顶对齐、会飘上去，且带不了 tnum。
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
+            )
+            // 单位小一号、跟着数字的基线走；空单位（例如 "—"）不占位
+            if (unit.isNotEmpty()) {
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,

@@ -14,9 +14,12 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +50,10 @@ fun FocusHeatmap(
     val gap = cell / 6
     val headerHeight = cell * 1.2f
     val shape = RoundedCornerShape(cell / 5)
-    val baseColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
-    val overlayColor = MaterialTheme.colorScheme.primary
+    // 热力格的底色/叠色只有这一处定义，图例（HeatmapLegend）也读它 ——
+    // 以前两处各写一遍，改一处忘另一处就会出现「图例与格子不同色」
+    val baseColor = HeatmapColors.base
+    val overlayColor = HeatmapColors.overlay
     val todayRing = MaterialTheme.colorScheme.outline
     val selectedRing = MaterialTheme.colorScheme.primary
 
@@ -104,20 +109,7 @@ fun FocusHeatmap(
                                 Box(
                                     Modifier
                                         .size(cell)
-                                        .clip(shape)
-                                        .background(baseColor)
-                                        .then(
-                                            if (tier > 0) {
-                                                Modifier.background(
-                                                    overlayColor.copy(
-                                                        alpha = (FocusHeatmap.intensity(tier) + 0.2f)
-                                                            .coerceAtMost(1f),
-                                                    ),
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
+                                        .heatCell(tier, baseColor, overlayColor, shape)
                                         .then(
                                             if (ring != null) {
                                                 Modifier.border(
@@ -146,6 +138,41 @@ fun FocusHeatmap(
     }
 }
 
+/**
+ * 热力格的底色与叠色：格子与图例共用这一份。
+ *
+ * 必须是 @Composable getter —— 主题色只能在组合里读。
+ */
+private object HeatmapColors {
+    val base: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f)
+    val overlay: Color
+        @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+}
+
+/**
+ * 热力格的绘制：底色 + 按档位叠主题色。
+ *
+ * 格子（[FocusHeatmap]）与图例（[HeatmapLegend]）必须共用这一份 ——
+ * 上一版就是两处各自 `+ 0.2f`，导致实际色阶与设计值对不上，且随时会再分叉。
+ * 顺序不能变：clip 必须在 background 之前，否则圆角外的底色会溢出来。
+ */
+private fun Modifier.heatCell(
+    tier: Int,
+    baseColor: Color,
+    overlayColor: Color,
+    shape: Shape,
+): Modifier = this
+    .clip(shape)
+    .background(baseColor)
+    .then(
+        if (tier > 0) {
+            Modifier.background(overlayColor.copy(alpha = FocusHeatmap.intensity(tier)))
+        } else {
+            Modifier
+        },
+    )
+
 /** 强度图例：少 ▢▢▢▢▢ 多 */
 @Composable
 fun HeatmapLegend(modifier: Modifier = Modifier) {
@@ -153,6 +180,8 @@ fun HeatmapLegend(modifier: Modifier = Modifier) {
     val cell = with(LocalDensity.current) { labelStyle.fontSize.toDp() * 1.5f }
     val gap = cell / 6
     val shape = RoundedCornerShape(cell / 5)
+    val legendBaseColor = HeatmapColors.base
+    val legendOverlayColor = HeatmapColors.overlay
 
     Row(
         modifier = modifier,
@@ -164,19 +193,8 @@ fun HeatmapLegend(modifier: Modifier = Modifier) {
             Box(
                 Modifier
                     .size(cell)
-                    .clip(shape)
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
-                    .then(
-                        if (tier > 0) {
-                            Modifier.background(
-                                MaterialTheme.colorScheme.primary.copy(
-                                    alpha = (FocusHeatmap.intensity(tier) + 0.2f).coerceAtMost(1f),
-                                ),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
+                    // 与 FocusHeatmap 的格子同源：baseColor / overlayColor 两处取同一组主题色
+                    .heatCell(tier, legendBaseColor, legendOverlayColor, shape),
             )
         }
         Text("多", style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)

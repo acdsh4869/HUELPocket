@@ -1,6 +1,8 @@
 package com.huelpocket.app.ui.study
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -81,15 +83,28 @@ fun StudyScreen() {
     ) {
         Spacer(Modifier.height(8.dp))
         SectionTitle("教务系统", "成绩、考试、空教室、培养方案等全部功能")
-        GlassCard(Modifier.fillMaxWidth(), onClick = { easHome = true }) {
+        GlassCard(
+            Modifier.fillMaxWidth(),
+            onClick = { easHome = true },
+            // 纵向 6dp：EntryRow 只留纵向 6dp，上下合计 12dp（旧值 16+16=32dp）
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        ) {
             EntryRow(Icons.Filled.School, "教务系统", "官方页面内自行进入各功能")
         }
 
         SectionTitle("图书馆", "扫码入馆 / 预约座位")
-        GlassCard(Modifier.fillMaxWidth(), onClick = { scanView = true }) {
+        GlassCard(
+            Modifier.fillMaxWidth(),
+            onClick = { scanView = true },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        ) {
             EntryRow(Icons.Filled.QrCodeScanner, "扫码入馆", "直达原生扫码页，无中间层")
         }
-        GlassCard(Modifier.fillMaxWidth(), onClick = { seatView = true }) {
+        GlassCard(
+            Modifier.fillMaxWidth(),
+            onClick = { seatView = true },
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        ) {
             EntryRow(Icons.Filled.EventSeat, "预约座位", "直达超星预约页，CAS 会话保持")
         }
 
@@ -108,11 +123,20 @@ internal fun SectionTitle(title: String, subtitle: String) {
 @Composable
 internal fun EntryRow(icon: ImageVector, title: String, subtitle: String) {
     Row(
-        Modifier.padding(16.dp),
+        // 横向 16dp 由 GlassCard 的 contentPadding 给，这里只管纵向
+        Modifier.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Icon(icon, contentDescription = null, tint = GlassTheme.colors.accent, modifier = Modifier.size(22.dp))
+        // 24dp 画布 + 20dp 墨迹，与 CampusScreen.Entry / CardScreen.EntryIcon 同一套
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = GlassTheme.colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassTheme.colors.textSecondary)

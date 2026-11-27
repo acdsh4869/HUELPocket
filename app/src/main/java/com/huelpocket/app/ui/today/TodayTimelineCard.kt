@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -373,17 +374,24 @@ private fun TimelineList(state: TodayTimelineUi) {
     }
 }
 
+/** 左栏宽度：容纳 "19:24–19:25" 11 个字符（labelSmall 12sp） */
+private val TIME_COL_WIDTH = 84.dp
+
+/** 时间栏与内容列的间距：8 + 竖轴 16 + 8，改宽度时两处必须同步 */
+private val TIME_GUTTER = 32.dp
+
 /** 「现在 HH:mm」那条线 */
 @Composable
 private fun NowRow(nowMin: Int) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(
             text = TodayTimeline.clock(nowMin),
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.width(48.dp),
+            maxLines = 1,
+            modifier = Modifier.width(TIME_COL_WIDTH),
         )
-        Spacer(Modifier.width(24.dp))
+        Spacer(Modifier.width(TIME_GUTTER))
         Text(
             text = "现在",
             style = MaterialTheme.typography.labelMedium,
@@ -395,7 +403,9 @@ private fun NowRow(nowMin: Int) {
 @Composable
 private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
     val ongoing = entry.covers(nowMin)
-    val railColor = MaterialTheme.colorScheme.outlineVariant
+    // outlineVariant 在深色下几乎与背景同色，提一档到 outline；
+    // 注意：课表网格分隔线（ScheduleScreen）仍用 outlineVariant，不动
+    val railColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val dotColor = when (entry.kind) {
         TimelineKind.COURSE -> MaterialTheme.colorScheme.primary
         TimelineKind.FOCUS -> MaterialTheme.colorScheme.tertiary
@@ -408,20 +418,18 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
     }
 
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        // 左：时间栏
+        // 左：时间栏（一行区间，比上下两行省一半高度；1 分钟事件不再比 30 分钟事件更占地方）
         Column(
-            modifier = Modifier.width(48.dp).padding(top = 2.dp),
+            modifier = Modifier.width(TIME_COL_WIDTH).padding(top = 2.dp),
             horizontalAlignment = Alignment.End,
         ) {
             Text(
-                text = TodayTimeline.clock(entry.startMin),
-                style = MaterialTheme.typography.labelMedium,
+                // en dash U+2013：等宽数字下 '-' 太窄，会和两侧时间粘成一片
+                text = "${TodayTimeline.clock(entry.startMin)}–${TodayTimeline.clock(entry.endMin)}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = TodayTimeline.clock(entry.endMin),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
+                maxLines = 1,
+                softWrap = false,
             )
         }
         Spacer(Modifier.width(8.dp))
@@ -438,9 +446,11 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
                 Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = 6.dp)
-                    .size(if (ongoing) 10.dp else 8.dp)
+                    .size(if (ongoing) 11.dp else 9.dp)   // 各 +1dp：4dp 以下的小圆最容易糊
                     .clip(CircleShape)
-                    .background(dotColor),
+                    .background(dotColor)
+                    // 一圈背景色描边：圆点从竖线上「浮」出来，不再粘成一条粗线
+                    .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape),
             )
         }
         Spacer(Modifier.width(8.dp))
@@ -488,6 +498,5 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
 }
 
 private fun entryTitle(entry: TimelineEntry): String = entry.title
-
 private fun entrySubtitle(entry: TimelineEntry): String? =
     entry.subtitle.takeIf { it.isNotBlank() }

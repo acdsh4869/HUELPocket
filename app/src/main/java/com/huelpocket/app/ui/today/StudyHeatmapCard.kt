@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -78,20 +79,25 @@ fun StudyHeatmapCard(
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val allTime = StudyBoard.bigDurationParts(summary.allTime.seconds)
+                val week = StudyBoard.bigDurationParts(summary.week.seconds)
                 BigStat(
                     label = "累计专注",
-                    value = StudyBoard.bigDuration(summary.allTime.seconds),
+                    value = allTime.value,
+                    unit = allTime.unit,
                     modifier = Modifier.weight(1f),
                 )
                 BigStat(
                     label = "本周专注",
-                    value = StudyBoard.bigDuration(summary.week.seconds),
+                    value = week.value,
+                    unit = week.unit,
                     modifier = Modifier.weight(1f),
                 )
-                // 0 天显示 —：写"0 天"看着像被批评
+                // 0 天显示 —：写"0 天"看着像被批评；单位留空，不渲染孤零零的 "天"
                 BigStat(
                     label = "连续天数",
-                    value = if (streak <= 0) "—" else "$streak 天",
+                    value = if (streak <= 0) "—" else streak.toString(),
+                    unit = if (streak <= 0) "" else "天",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -117,15 +123,33 @@ fun StudyHeatmapCard(
 private fun BigStat(
     label: String,
     value: String,
+    unit: String,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier) {
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        // 与 FocusBoardScreen.KpiCell 同构：数字/单位分两个 Text 靠基线对齐，单位不会被折行
+        Row(verticalAlignment = Alignment.Bottom) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.alignByBaseline(),
+            )
+            if (unit.isNotEmpty()) {
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = unit,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.alignByBaseline(),
+                )
+            }
+        }
         Spacer(Modifier.height(2.dp))
         Text(
             text = label,

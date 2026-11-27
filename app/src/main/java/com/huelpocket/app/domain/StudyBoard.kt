@@ -171,6 +171,22 @@ object StudyBoard {
         }
     }
 
+    /** 时长的「数值」与「单位」两段：给 KPI 卡片用大小字号分排，避免单位被折到下一行。 */
+    data class DurationParts(val value: String, val unit: String)
+
+    /**
+     * 与 [bigDuration] 同源，只是把数字和单位拆开。
+     *
+     * KPI 卡片必须用这个：单串交给 30sp 的 headlineSmall 会在 167dp 宽的格子里断行
+     * （"8 分钟" 断成 "8 分" / "钟"），而 "45.5 小时" 更是必断。
+     * 拆成两段后数字可 maxLines=1 + softWrap=false，单位用小字号跟基线。
+     */
+    fun bigDurationParts(totalSeconds: Int): DurationParts = when {
+        totalSeconds <= 0 -> DurationParts("0", "分钟")
+        totalSeconds < 3600 -> DurationParts((totalSeconds / 60).toString(), "分钟")
+        else -> DurationParts(formatOneDecimal(totalSeconds / 3600f), "小时")
+    }
+
     /** "45.5" 这种一位小数；整数时不带 ".0"。Locale.US 是必须的 —— 否则某些区域会输出 "45,5" */
     fun formatOneDecimal(v: Float): String {
         val rounded = (v * 10f).roundToInt() / 10f

@@ -40,16 +40,17 @@ object FocusHeatmap {
     }
 
     /**
-     * 强度叠色系数（0..1）。
-     * 0 档不叠色，只留底色 —— 所以"这天没学"和"这天学了一点"一眼能分开。
+     * 热力档位 0..4 对应的主题色不透明度。
+     * 0 = 不叠主题色、只用底色；1..4 = 20% / 40% / 70% / 100%。
+     *
+     * 单独成表而不是 when：以前 UI 与图例各自在 intensity() 之上再 `+ 0.2f`，
+     * 实际色阶变成了 45/65/90/100，与设计值对不上；现在只有这一处定义，
+     * 调用方直接取用，不会再分叉。
      */
-    fun intensity(tier: Int): Float = when {
-        tier <= 0 -> 0f
-        tier == 1 -> 0.25f
-        tier == 2 -> 0.45f
-        tier == 3 -> 0.7f
-        else -> 1f
-    }
+    private val HEAT_ALPHAS = floatArrayOf(0f, 0.2f, 0.4f, 0.7f, 1f)
+
+    /** 强度叠色系数（0..1）。0 档不叠色，只留底色 —— 所以"这天没学"和"这天学了一点"一眼能分开。 */
+    fun intensity(tier: Int): Float = HEAT_ALPHAS[tier.coerceIn(0, HEAT_ALPHAS.lastIndex)]
 
     /** 连续打卡天数（从今天往前数，今天没学就返回 0） */
     fun streak(secondsByDay: Map<LocalDate, Int>, today: LocalDate): Int {

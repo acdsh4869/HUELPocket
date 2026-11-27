@@ -129,7 +129,10 @@ class CardViewModel : ViewModel() {
         block: suspend (String) -> SynjonesClient.CardResult2<T>,
     ): SynjonesClient.CardResult2<T> {
         val session = vault.readSession()
-            ?: return SynjonesClient.CardResult2.Failed("未登录")
+            // 不能回 Failed("未登录")：那串会被当作错误消息渲染在展开区，
+            // 与分组摘要的「未登录」同屏重复。改用专门的 Unauthorized，
+            // 它只置 needsRelogin，不写 message。
+            ?: return SynjonesClient.CardResult2.Unauthorized
         val result = block(session.accessToken)
         if (result is SynjonesClient.CardResult2.Unauthorized) {
             vault.clearSession()
@@ -196,6 +199,17 @@ class CardViewModel : ViewModel() {
             return
         }
         lastManualRefreshAt = now
+        // 未登录时不发请求、也不写任何 message：展开区的引导态（引导文案 + Prominent 按钮）
+        // 已经把「未登录」说清楚了，再来一行错误串就是重复。
+        if (vault.readSession() == null) {
+            _state.value = _state.value.copy(
+                loading = false,
+                needsRelogin = false,
+                lastQueryFailed = false,
+                message = null,
+            )
+            return
+        }
         _state.value = _state.value.copy(loading = true, message = null, lastQueryFailed = false)
         viewModelScope.launch {
             val result = withSession { token -> client.queryCard(token).toGeneric() }
@@ -257,7 +271,9 @@ class CardViewModel : ViewModel() {
     /** 清除会话（设置页/引导卡用）：只清 token，不动缓存余额 */
     fun clearSession() {
         vault.clearSession()
-        _state.value = _state.value.copy(needsRelogin = true)
+        // 主动退出不是「过期」：needsRelogin 只在服务端真返回 401 时才置 true，
+        // 否则分组摘要会把「从未登录 / 刚退出」错报成「登录已过期」
+        _state.value = _state.value.copy(needsRelogin = false, message = null)
     }
 }
 
@@ -497,15 +513,19 @@ private fun StatusRowWithLogout(label: String, value: String, onClick: () -> Uni
     }
 }
 
-/** 学习页 EntryRow 同款小图标：22dp、accent 着色、纯装饰（不给 contentDescription）。 */
+/** 学习页 EntryRow 同款小图标：24dp 画布 + 20dp 墨迹、accent 着色、纯装饰（不给 contentDescription）。 */
 @Composable
 internal fun EntryIcon(icon: ImageVector) {
-    Icon(
-        icon,
-        contentDescription = null,
-        tint = GlassTheme.colors.accent,
-        modifier = Modifier.size(22.dp),
-    )
+    // 与 CampusScreen 的 Entry 同一套：Material 图标墨迹在 24dp 框内本就大小不一，
+    // 固定画布才能让不同分组的图标左边缘与重心看起来一致
+    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Icon(
+            icon,
+            contentDescription = null,
+            tint = GlassTheme.colors.accent,
+            modifier = Modifier.size(20.dp),
+        )
+    }
 }
 
 /** 数据表行：左标签、右取值，纯展示（跳转类条目一律走 [NavRow]，箭头语义不混用）。 */

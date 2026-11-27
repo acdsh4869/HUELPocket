@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -67,8 +68,15 @@ public fun GlassButton(
     val colors = GlassTheme.colors
     val (tint, contentColor) = when (style) {
         GlassButtonStyle.Glass -> Color.Unspecified to colors.textPrimary
-        GlassButtonStyle.Prominent ->
-            colors.accent.copy(alpha = if (GlassTheme.isDark) 0.78f else 0.86f) to colors.onAccent
+        GlassButtonStyle.Prominent -> {
+            val bg = colors.accent.copy(alpha = if (GlassTheme.isDark) 0.78f else 0.86f)
+            // 字色不能写死：GLASS 预设下 accent 来自 colorScheme.primary，
+            // 深色是 #EAEAEA（浅灰）、亮色是 #1A1A1A（深灰），与带色预设（accent 是彩色）方向相反。
+            // 写死 onAccent（白）会在浅灰底上变成白配浅灰（实测 1.9:1，看不清）；
+            // 写死深字又在深灰底上同样翻车。按底色亮度选才两边都对。
+            val onLightBg = bg.luminance() > 0.5f
+            bg to if (onLightBg) Color(0xFF0A0F1A) else Color(0xFFFFFFFF)
+        }
         GlassButtonStyle.Destructive -> Color.Unspecified to colors.danger
     }
     val interaction = remember { MutableInteractionSource() }

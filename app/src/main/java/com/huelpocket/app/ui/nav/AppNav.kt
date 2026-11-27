@@ -6,7 +6,7 @@ import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -21,7 +21,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +56,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -551,71 +552,75 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                                     )
                                 },
                         ) {
-                            // 选中态只保留一个胶囊：按选中项整颗滑动（各 item 内不再各自画背景）
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
-                                val slotWidth = maxWidth / Destination.entries.size
-                                val selectedIndex = Destination.entries
-                                    .indexOfFirst { it.route == currentRoute }
-                                    .coerceAtLeast(0)
-                                val capsuleOffset by animateDpAsState(
-                                    targetValue = slotWidth * selectedIndex + (slotWidth - 40.dp) / 2,
-                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                    label = "dockCapsule",
-                                )
-                                Box(
-                                    Modifier
-                                        .align(Alignment.CenterStart)
-                                        .offset(x = capsuleOffset)
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(GlassTheme.colors.selection)
-                                        .border(2.dp, GlassTheme.colors.selectionStroke, CircleShape),
-                                )
-                                Row(
-                                    Modifier.fillMaxSize(),
-                                    horizontalArrangement = Arrangement.SpaceEvenly,
-                                ) {
-                                    Destination.entries.forEach { destination ->
-                                        val selected = currentRoute == destination.route
-                                        val tint by animateColorAsState(
-                                            targetValue = if (selected) {
-                                                GlassTheme.colors.accent
-                                            } else {
-                                                GlassTheme.colors.textSecondary
-                                            },
-                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                            label = "dockIconTint",
-                                        )
+                            Row(Modifier.fillMaxSize()) {
+                                Destination.entries.forEach { destination ->
+                                    val selected = currentRoute == destination.route
+                                    val tint by animateColorAsState(
+                                        targetValue = if (selected) {
+                                            GlassTheme.colors.accent
+                                        } else {
+                                            GlassTheme.colors.textSecondary
+                                        },
+                                        animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                        label = "dockIconTint",
+                                    )
+                                    // 底色只做透明度过渡，绝不位移：位移要靠父级宽度换算，
+                                    // 一旦与 Row(weight) 的实际格位有偏差，圆就被 clip 裁成半胶囊
+                                    val capsuleAlpha by animateFloatAsState(
+                                        targetValue = if (selected) 1f else 0f,
+                                        animationSpec = tween(180, easing = LinearEasing),
+                                        label = "dockCapsuleAlpha",
+                                    )
+                                    // drawBehind 不是 @Composable 上下文，颜色必须先取出来
+                                    val selectionFill = GlassTheme.colors.selection
+                                    val selectionRing = GlassTheme.colors.selectionStroke
+
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable { switchTab(destination.route) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        // 40dp 盒子：选中态与红点都以它为基准，与改动前一致
                                         Box(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight()
-                                                .clickable { switchTab(destination.route) },
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .drawBehind {
+                                                    if (capsuleAlpha > 0f) {
+                                                        // 圆内自绘：不依赖任何父级宽度换算，天然居中
+                                                        drawCircle(
+                                                            color = selectionFill,
+                                                            radius = size.minDimension / 2f,
+                                                            alpha = capsuleAlpha,
+                                                        )
+                                                        // Stroke 是居中描边，半径不减半会有一半画到盒外被 clip 切掉
+                                                        drawCircle(
+                                                            color = selectionRing,
+                                                            radius = size.minDimension / 2f - 1.5.dp.toPx() / 2f,
+                                                            style = Stroke(width = 1.5.dp.toPx()),
+                                                            alpha = capsuleAlpha,
+                                                        )
+                                                    }
+                                                },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            // 40dp 盒子保留：红点仍按它定位、仍被圆裁剪，与改动前完全一致
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(40.dp)
-                                                    .clip(CircleShape),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                Icon(
-                                                    destination.icon,
-                                                    contentDescription = destination.label,
-                                                    tint = tint,
-                                                    modifier = Modifier.size(23.dp),
+                                            Icon(
+                                                destination.icon,
+                                                contentDescription = destination.label,
+                                                tint = tint,
+                                                modifier = Modifier.size(23.dp),
+                                            )
+                                            if (destination == Destination.MINE && hasUpdate) {
+                                                Box(
+                                                    Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .offset(x = 1.dp, y = (-1).dp)
+                                                        .size(9.dp)
+                                                        .clip(CircleShape)
+                                                        .background(GlassTheme.colors.danger),
                                                 )
-                                                if (destination == Destination.MINE && hasUpdate) {
-                                                    Box(
-                                                        Modifier
-                                                            .align(Alignment.TopEnd)
-                                                            .offset(x = 1.dp, y = (-1).dp)
-                                                            .size(9.dp)
-                                                            .clip(CircleShape)
-                                                            .background(GlassTheme.colors.danger),
-                                                    )
-                                                }
                                             }
                                         }
                                     }
@@ -643,9 +648,13 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
 }
 
 /**
- * 悬浮 dock 为「滚动内容」预留下的底部余量：胶囊 56 + 上下边距 16 = 72，再加 16 呼吸。
+ * 悬浮 dock 为「滚动内容」预留下的底部余量。
+ *
+ * 胶囊 56 + 上下边距 8×2 = 72，加真机手势条 24–34，再加 16 呼吸 → 取 112 覆盖最坏情况。
+ * 不要按「72 + 呼吸」算：navigationBarsPadding 是 dock 自己的内边距，内容层看不到它，
+ * 旧值 88dp 就是这么漏掉手势条的，导致最后一行总被压住。
  */
-val DOCK_CLEARANCE = 88.dp
+val DOCK_CLEARANCE = 112.dp
 
 /**
  * 悬浮 dock（+ 可能存在的迷你条）需要为滚动内容预留的底部余量。

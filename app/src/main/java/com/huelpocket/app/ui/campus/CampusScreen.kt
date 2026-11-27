@@ -6,6 +6,7 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,7 +40,6 @@ import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -252,7 +252,11 @@ private fun GroupTitle(text: String) {
 
 @Composable
 private fun EntryCard(content: @Composable () -> Unit) {
-    GlassCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        // 纵向只留 4dp，横向由每行自己给 16dp
+        contentPadding = PaddingValues(vertical = 4.dp),
+    ) {
         Column(content = { content() })
     }
 }
@@ -267,44 +271,65 @@ private fun Entry(
     badge: Boolean = false,
 ) {
     val enabled = onClick != null
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = {
+    // 不用 ListItem：material3 1.3.1 的 ListItem 没有 contentPadding 参数，
+    // 纵向留白只能靠内部的 ListItemDefaults 最小高度（56dp）撑着，
+    // 与卡片自己的 padding 叠加后就是「上下留白过大」的直接原因。
+    // 自己排 Row 才能把行高压到 44dp 触控下限 + 可控留白。
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .then(if (enabled) Modifier.clickable(onClick = onClick!!) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        // 24dp 画布 + 20dp 墨迹：Material 图标墨迹在 24dp 框内本就大小不一
+        // （Person 满框、Info 只占中间），22dp 直出会更散
+        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+            Icon(
+                icon,
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            )
+            if (badge) {
+                Box(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        // 22dp→24dp 画布，角标偏移同步收
+                        .offset(x = 1.dp, y = (-2).dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.error),
+                )
+            }
+        }
+        Column(Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
             Text(
                 subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-        },
-        leadingContent = {
-            Box {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                )
-                if (badge) {
-                    Box(
-                        Modifier
-                            .align(Alignment.TopEnd)
-                            .offset(x = 4.dp, y = (-2).dp)
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.error),
-                    )
-                }
-            }
-        },
-        trailingContent = {
-            Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline,
-            )
-        },
-        modifier = if (enabled) Modifier.clickable(onClick = onClick!!) else Modifier,
-    )
+        }
+        Icon(
+            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
+            // 会从「太亮」直接翻到「看不见」
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+            modifier = Modifier.size(20.dp),   // 箭头不该比标题重
+        )
+    }
 }
 
 /**

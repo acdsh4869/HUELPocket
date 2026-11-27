@@ -284,9 +284,15 @@ fun LifeScreen() {
                         ) {
                             Text(
                                 cardSummaryText(cardState),
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = GlassTheme.colors.textPrimary,
+                                // 24sp→15sp：分组摘要不是主标题，不该比卡片标题（titleMedium 17sp）更醒目；
+                                // titleSmall 本身已是 Medium，再叠 SemiBold 又重了
+                                style = MaterialTheme.typography.titleSmall,
+                                // 余额仍需可读用 textPrimary；「未登录/登录已过期/同步中」降为次级色
+                                color = if (cardState.balanceYuan != null) {
+                                    GlassTheme.colors.textPrimary
+                                } else {
+                                    GlassTheme.colors.textSecondary
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -337,15 +343,20 @@ fun LifeScreen() {
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Column(Modifier.weight(1f)) {
-                                    Text(
-                                        when (mineState.status) {
-                                            WashLoginStatus.LoggedIn -> maskedPhone(mineState.phone)
-                                            WashLoginStatus.Expired -> "Token 已过期"
-                                            WashLoginStatus.NotLoggedIn -> "未登录"
-                                        },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = GlassTheme.colors.textPrimary,
-                                    )
+                                    // 只在真的登录过（有手机号 / 已过期）时展示账号行：
+                                    // NotLoggedIn 时上方分组摘要已经写着「未登录」，这里再写一遍是重复
+                                    if (mineState.status != WashLoginStatus.NotLoggedIn) {
+                                        Text(
+                                            when (mineState.status) {
+                                                WashLoginStatus.LoggedIn -> maskedPhone(mineState.phone)
+                                                // enum 不再穷尽，补 else；不能用 NotLoggedIn -> "" 占位，
+                                                // 那会渲染一个空 Text 仍然吃掉行高
+                                                else -> "Token 已过期"
+                                            },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = GlassTheme.colors.textPrimary,
+                                        )
+                                    }
                                     if (mineState.status != WashLoginStatus.LoggedIn) {
                                         Text(
                                             if (mineState.status == WashLoginStatus.Expired) {
@@ -620,6 +631,7 @@ fun LifeScreen() {
                                         "›",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = GlassTheme.colors.textTertiary,
+                                        modifier = Modifier.padding(start = 4.dp, end = 2.dp),
                                     )
                                 }
                             }
@@ -778,6 +790,9 @@ private fun GroupHeader(
             if (expanded) "▾" else "▶",
             style = MaterialTheme.typography.labelLarge,
             color = GlassTheme.colors.textTertiary,
+            // 几何字符 ▶/▾ 右侧自带半格空白、左侧几乎没有，重心偏左；
+            // 贴着右边距时看起来像「顶出去」，给 4dp 起始间距把它推回来
+            modifier = Modifier.padding(start = 4.dp),
         )
     }
 }

@@ -632,14 +632,12 @@ private fun ScheduleGrid(
                                 period.startText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 10.sp,
                                 maxLines = 1,
                             )
                             Text(
                                 period.endText,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontSize = 10.sp,
                                 maxLines = 1,
                             )
                         }
@@ -722,7 +720,7 @@ private fun CourseBlock(
                     style = MaterialTheme.typography.labelSmall,
                     color = GlassTheme.colors.textPrimary,
                     fontWeight = FontWeight.SemiBold,
-                    lineHeight = 14.sp,
+                    lineHeight = 16.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -731,8 +729,7 @@ private fun CourseBlock(
                         session.roomText,
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textSecondary,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        lineHeight = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -742,8 +739,7 @@ private fun CourseBlock(
                         session.teacherName,
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textTertiary,
-                        fontSize = 10.sp,
-                        lineHeight = 13.sp,
+                        lineHeight = 15.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
