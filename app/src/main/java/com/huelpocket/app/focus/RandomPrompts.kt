@@ -14,8 +14,10 @@ data class RandomPromptConfig(
     val enabled: Boolean = false,
     val minMinutes: Int = 3,
     val maxMinutes: Int = 8,
-    /** 用哪一款提示音（[FocusPromptSound.stableId]）；未知 id 在读取时回退默认款 */
-    val soundId: String = FocusPromptSound.DEFAULT.stableId,
+    /** 第一声：本轮固定「低音单铃」，后期放开选择时改这里 */
+    val soundId: String = FocusPromptSound.LOW_DING.stableId,
+    /** 第二声：本轮固定「清亮 Chime」，和第一声形成「低沉 → 清亮」的对比 */
+    val soundIdSecond: String = FocusPromptSound.CHIME.stableId,
     /** 本次学习科目（对应 focus_tags）；0 = 还没选，落记录时用 [FocusStats.DEFAULT_SUBJECT] */
     val tagId: Long = 0L,
     val tagName: String = "",
@@ -55,8 +57,13 @@ data class PromptPlan(
     val offsetsSeconds: List<Int> = emptyList(),
     /** 下一个还没消费的提示下标；等于 size 表示本段已经没有提示可响 */
     val nextPromptIndex: Int = 0,
-    /** 本次会话用哪款提示音（[FocusPromptSound.stableId]）；重建后仍是同款 */
-    val soundId: String = FocusPromptSound.DEFAULT.stableId,
+    /** 本次会话第一声用哪款提示音（[FocusPromptSound.stableId]）；重建后仍是同款 */
+    val soundId: String = FocusPromptSound.LOW_DING.stableId,
+    /**
+     * 第二声音源。**不能省** —— [PromptEngine.restore] 只读 [PromptPlan]、不读 config，
+     * 少了这个字段，进程被杀后恢复会静默退化成「全程只响第一声」。
+     */
+    val soundIdSecond: String = FocusPromptSound.CHIME.stableId,
     // 旧版本的音轨字段已废弃：trackName/trackBytes/trackDurationSeconds 不再使用。
     // 保留默认值以兼容反序列化旧数据，读到也不崩。
     val trackName: String = "",
@@ -87,36 +94,48 @@ object RandomPrompts {
     /** 单条提示音占用的时长：末尾那条必须连它一起留在专注结束之前 */
     const val PROMPT_SECONDS = 2
 
+    /** 两声之间的微休息：第一声提示歇一下，10 秒后第二声提示歇完 */
+    const val MICRO_BREAK_SECONDS = 10
+
+    /** 本轮固定的一组两声：低沉 → 清亮。后期放开选择时，删掉这两行并恢复 UI 即可 */
+    val FIXED_FIRST_SOUND: FocusPromptSound = FocusPromptSound.LOW_DING
+    val FIXED_SECOND_SOUND: FocusPromptSound = FocusPromptSound.CHIME
+
     /** 迟到这里算"过期"：明确跳过，不再补响（响一个 20 分钟前的提示毫无意义） */
     const val STALE_SECONDS = 5 * 60
 
     /**
-     * 由 seed 派生提示时刻（相对段开始的秒数，升序）。
+     * 生成提示音时间点，单位秒。
      *
-     * 间隔在 [min, max] 分钟内**闭区间**均匀抽样；最后一个提示保证
-     * `offset + promptSeconds <= focusSeconds`，所以音轨末尾不会越界。
-     * 专注短到连一个间隔都放不下时返回空列表（界面据此提示"这段不会有提示"）。
+     * 返回的是**展开后**的列表：一组两声展开成两个相邻元素，
+     * 下标偶数 = 该组第一声，下标奇数 = 该组第二声。
+     * 这样 [PromptTimeline] 的「静音/提示音交替」模型不用改就能表达微休息。
+     *
+     * 间隔度量基准是「上一组第二声 → 这一组第一声」，保证界面上写的 3–8 分钟
+     * 就是用户实际听到的组间隔（否则 10 秒微休息会吃掉一部分，感知间隔变短）。
      */
     fun offsets(
         seed: Long,
         focusSeconds: Int,
         config: RandomPromptConfig,
         promptSeconds: Int = PROMPT_SECONDS,
+        microBreakSeconds: Int = MICRO_BREAK_SECONDS,
     ): List<Int> {
         val c = config.sanitized()
         val lo = c.minMinutes * 60
         val hi = maxOf(lo, c.maxMinutes * 60)
-        val lastAllowed = focusSeconds - promptSeconds
-        if (lastAllowed <= 0) return emptyList()
-
         val rnd = Random(seed)
         val out = ArrayList<Int>()
-        var at = 0
+        var cursor = 0
         while (true) {
             val gap = if (hi == lo) lo else lo + rnd.nextInt(hi - lo + 1)
-            at += gap
-            if (at > lastAllowed) break
-            out += at
+            val first = cursor + gap
+            val second = first + microBreakSeconds
+            // 第二声连同它自己的音长必须落在专注段结束之前，否则这一组不要
+            if (second + promptSeconds > focusSeconds) break
+            out += first
+            out += second
+            cursor = second
         }
         return out
     }

@@ -28,21 +28,33 @@ class RandomPromptsTest {
     }
 
     @Test
-    fun `间隔落在 min 到 max 闭区间`() {
-        val offsets = RandomPrompts.offsets(seed = 7L, focusSeconds = 90 * 60, config = cfg)
-        assertTrue(offsets.size >= 2)
-        assertEquals(offsets.sorted(), offsets)
-        val gaps = offsets.mapIndexed { i, at -> if (i == 0) at else at - offsets[i - 1] }
-        gaps.forEach { gap ->
+    fun `组间隔落在 min 到 max 闭区间，组内固定 10 秒`() {
+        val offsets = RandomPrompts.offsets(seed = 42L, focusSeconds = 2 * 60 * 60, config = cfg)
+        assertTrue("至少要有两组", offsets.size >= 4)
+        assertEquals("offset 必须成对", 0, offsets.size % 2)
+        // 组内：第二声 = 第一声 + 10 秒
+        for (i in offsets.indices step 2) {
+            assertEquals("第 ${i / 2} 组组内间隔", 10, offsets[i + 1] - offsets[i])
+        }
+        // 组间：下一组第一声 - 上一组第二声
+        for (i in 2 until offsets.size step 2) {
+            val gap = offsets[i] - offsets[i - 1]
             assertTrue("gap=$gap", gap in 3 * 60..8 * 60)
         }
     }
 
     @Test
     fun `min 等于 max 时是固定间隔`() {
-        val fixed = RandomPromptConfig(enabled = true, minMinutes = 5, maxMinutes = 5)
-        val offsets = RandomPrompts.offsets(seed = 1L, focusSeconds = 30 * 60, config = fixed)
-        assertEquals(listOf(300, 600, 900, 1200, 1500), offsets)
+        val offsets = RandomPrompts.offsets(
+            seed = 7L,
+            focusSeconds = 30 * 60,
+            config = RandomPromptConfig(minMinutes = 5, maxMinutes = 5),
+        )
+        // 每组：第一声、10 秒后第二声；下一组在上一组第二声之后 300 秒
+        assertEquals(
+            listOf(300, 310, 610, 620, 920, 930, 1230, 1240, 1540, 1550),
+            offsets,
+        )
     }
 
     // ── 边界与脏配置 ────────────────────────────────────────────────────
@@ -53,6 +65,17 @@ class RandomPromptsTest {
         offsets.forEach { at ->
             assertTrue("at=$at", at + RandomPrompts.PROMPT_SECONDS <= 25 * 60)
         }
+    }
+
+    @Test
+    fun `最后一声连同音长不越过专注结束`() {
+        val focus = 10 * 60
+        val offsets = RandomPrompts.offsets(seed = 3L, focusSeconds = focus, config = cfg)
+        assertTrue(offsets.isNotEmpty())
+        val last = offsets.last()
+        assertTrue("last=$last", last + RandomPrompts.PROMPT_SECONDS <= focus)
+        // 倒数第二个是第一声，它后面还有 10 秒微休息
+        assertTrue(offsets[offsets.size - 2] + RandomPrompts.MICRO_BREAK_SECONDS <= last)
     }
 
     @Test
@@ -186,18 +209,33 @@ class RandomPromptsTest {
 
     @Test
     fun `配置里的音源 id 随对象一起保留`() {
-        val picked = cfg.copy(soundId = "chime")
+        val picked = cfg.copy(soundId = "chime", soundIdSecond = "message_4")
         assertEquals("chime", picked.soundId)
+        assertEquals("message_4", picked.soundIdSecond)
         // sanitized 只夹间隔，不动音源
         assertEquals("chime", picked.sanitized().soundId)
-        // 计划拷贝保留配置（恢复/兜底重建靠它保持同一款声音）
+        assertEquals("message_4", picked.sanitized().soundIdSecond)
+        // 计划拷贝保留配置（恢复/兜底重建靠它保持同一组声音）
         val p = PromptPlan(
             sessionId = 1L,
             seed = 1L,
             config = picked,
             focusSeconds = 90 * 60,
-            offsetsSeconds = listOf(120),
+            offsetsSeconds = listOf(120, 130),
         )
         assertEquals(picked, p.config)
+    }
+
+    @Test
+    fun `本轮固定低音单铃配清亮 Chime`() {
+        // 默认配置就是双声配对：第一声低沉、第二声清亮
+        val d = RandomPromptConfig()
+        assertEquals(FocusPromptSound.LOW_DING.stableId, d.soundId)
+        assertEquals(FocusPromptSound.CHIME.stableId, d.soundIdSecond)
+        // 集中常量与默认值必须一致，否则后期放开时会两处打架
+        assertEquals(FocusPromptSound.LOW_DING, RandomPrompts.FIXED_FIRST_SOUND)
+        assertEquals(FocusPromptSound.CHIME, RandomPrompts.FIXED_SECOND_SOUND)
+        // 五款素材一个都不能少（本轮不选，但不能删）
+        assertEquals(5, FocusPromptSound.entries.size)
     }
 }

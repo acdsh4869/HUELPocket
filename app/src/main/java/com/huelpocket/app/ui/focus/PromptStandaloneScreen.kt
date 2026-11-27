@@ -13,7 +13,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -42,6 +41,7 @@ import com.huelpocket.app.focus.PROMPT_WHY_TEXT
 import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
+import com.huelpocket.app.focus.RandomPrompts
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.ui.Alignment
@@ -52,7 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 /**
- * 独立随机提示音页：不依赖番茄钟，自己起一段"到点响一声"的会话。
+ * 独立随机提示音页：不依赖番茄钟，自己起一段「到点响两声」的会话：
+ * 第一声提示歇一下，10 秒后第二声提示继续。
  *
  * 边界（刻意的）：
  *  - 不写 Pomodoro Session、不计入专注时长和统计 —— 这不是专注，只是提醒；
@@ -74,7 +75,6 @@ fun PromptStandaloneScreen(
     var duration by remember { mutableStateOf("90") }
     var rpMin by remember { mutableStateOf(rp.minMinutes.toString()) }
     var rpMax by remember { mutableStateOf(rp.maxMinutes.toString()) }
-    var sound by remember { mutableStateOf(FocusPromptSound.of(rp.soundId)) }
     var helpOpen by remember { mutableStateOf(false) }
     var conflict by remember { mutableStateOf<StartResult.Conflict?>(null) }
     var invalid by remember { mutableStateOf(false) }
@@ -126,14 +126,25 @@ fun PromptStandaloneScreen(
                         NumberField("最长", rpMax, Modifier.weight(1f)) { rpMax = it }
                     }
 
-                    Text("提示音", style = MaterialTheme.typography.labelLarge)
-                    FocusPromptSound.entries.forEach { s ->
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = sound == s, onClick = { sound = s })
-                            Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            TextButton(onClick = { vm.previewPromptTone(s.stableId) }) {
-                                Text("试听", style = MaterialTheme.typography.labelMedium)
-                            }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("提示音", style = MaterialTheme.typography.labelLarge)
+                            Text(
+                                "第一声低沉（提示歇一下）→ 10 秒后第二声清亮（提示继续）",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { vm.previewPromptTone(FocusPromptSound.LOW_DING.stableId) }) {
+                            Text("试听第一声", style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = { vm.previewPromptTone(FocusPromptSound.CHIME.stableId) }) {
+                            Text("试听第二声", style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
@@ -179,7 +190,8 @@ fun PromptStandaloneScreen(
                                         enabled = true,
                                         minMinutes = lo,
                                         maxMinutes = hi,
-                                        soundId = sound.stableId,
+                                        soundId = RandomPrompts.FIXED_FIRST_SOUND.stableId,
+                                        soundIdSecond = RandomPrompts.FIXED_SECOND_SOUND.stableId,
                                     )
                                     vm.saveRandomPrompts(config)
                                     // 先选科目再真的开始：科目是每段会话的选择，不是全局设置
@@ -273,7 +285,8 @@ fun PromptStandaloneScreen(
                         enabled = true,
                         minMinutes = rpMin.toIntOrNull() ?: 3,
                         maxMinutes = rpMax.toIntOrNull() ?: 8,
-                        soundId = sound.stableId,
+                        soundId = RandomPrompts.FIXED_FIRST_SOUND.stableId,
+                        soundIdSecond = RandomPrompts.FIXED_SECOND_SOUND.stableId,
                     )
                 }) { Text("替换并开始") }
             },

@@ -55,7 +55,11 @@ object StandaloneUiFactory {
             remainingSeconds = remaining,
             progress = progress,
             nextPromptInSeconds = next,
-            soundLabel = FocusPromptSound.of(snapshot.config.soundId).label,
+            soundLabel = run {
+                val first = FocusPromptSound.of(snapshot.config.soundId).label
+                val second = FocusPromptSound.of(snapshot.config.soundIdSecond).label
+                "$first → $second"
+            },
         )
     }
 

@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
+import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptPlan
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.StandaloneSnapshot
@@ -103,7 +104,8 @@ class FocusPrefsStore(context: Context, private val json: Json) {
                 enabled = p[KEY_RP_ENABLED] ?: false,
                 minMinutes = p[KEY_RP_MIN] ?: 3,
                 maxMinutes = p[KEY_RP_MAX] ?: 8,
-                soundId = p[KEY_RP_SOUND] ?: "ding_dong",
+                soundId = p[KEY_RP_SOUND] ?: FocusPromptSound.LOW_DING.stableId,
+                soundIdSecond = p[KEY_RP_SOUND_2] ?: FocusPromptSound.CHIME.stableId,
             ),
             randomPromptsNoticeSeen = p[KEY_RP_SEEN] ?: false,
             promptFollowPomodoro = p[KEY_RP_FOLLOW] ?: false,
@@ -167,6 +169,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         p[KEY_RP_MIN] = clean.minMinutes
         p[KEY_RP_MAX] = clean.maxMinutes
         p[KEY_RP_SOUND] = clean.soundId
+        p[KEY_RP_SOUND_2] = clean.soundIdSecond
     }
 
     suspend fun setPromptFollowPomodoro(follow: Boolean) = store.edit { it[KEY_RP_FOLLOW] = follow }
@@ -196,6 +199,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         val KEY_RP_MAX = intPreferencesKey("rp_max_minutes")
         val KEY_RP_SEEN = booleanPreferencesKey("rp_notice_seen")
         val KEY_RP_SOUND = stringPreferencesKey("rp_sound_id")
+        val KEY_RP_SOUND_2 = stringPreferencesKey("rp_sound_id_second")
         val KEY_RP_FOLLOW = booleanPreferencesKey("rp_follow_pomodoro")
         val KEY_RP_PLAN = stringPreferencesKey("rp_plan")
     }

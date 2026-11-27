@@ -191,8 +191,11 @@ class StandaloneUiTest {
     fun `提示音中文名跟着配置走`() {
         val now = 1_700_000_000_000L
         val s = snapshot(plannedSeconds = 600, startedAt = now).copy(
-            config = cfg.copy(soundId = FocusPromptSound.CHIME.stableId),
+            config = cfg.copy(
+                soundId = FocusPromptSound.LOW_DING.stableId,
+                soundIdSecond = FocusPromptSound.CHIME.stableId,
+            ),
         )
-        assertEquals("清亮 Chime", StandaloneUiFactory.of(s, null, now).soundLabel)
+        assertEquals("低音单铃 → 清亮 Chime", StandaloneUiFactory.of(s, null, now).soundLabel)
     }
 }

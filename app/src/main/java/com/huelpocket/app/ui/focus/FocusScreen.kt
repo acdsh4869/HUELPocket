@@ -721,7 +721,8 @@ private fun TimerSettingsDialog(
                 )
                 SwitchRow("跟随番茄钟响（仅专注段）", rpEnabled) { rpEnabled = it }
                 Text(
-                    "开着 = 专注段里按随机间隔响提示，暂停/休息不响；间隔和提示音在总览的「随机提示音」里设置。",
+                    "开着 = 专注段里按随机间隔响提示，暂停/休息不响；" +
+                        "每次响两声，间隔 10 秒。间隔和提示音在总览的「随机提示音」里设置。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -140,12 +140,14 @@ class FocusMediaService : MediaSessionService() {
         when (intent?.action) {
             ACTION_START -> {
                 val resId = intent.getIntExtra(EXTRA_RES_ID, 0)
+                val resIdSecond = intent.getIntExtra(EXTRA_RES_ID_SECOND, 0)
                 val offsets = intent.getIntegerArrayListExtra(EXTRA_OFFSETS) ?: arrayListOf()
                 val clipDurations = intent.getLongArrayExtra(EXTRA_CLIP_DURATIONS) ?: LongArray(0)
                 val totalSeconds = intent.getIntExtra(EXTRA_TOTAL_SECONDS, 0)
                 val startElapsedMs = intent.getLongExtra(EXTRA_ELAPSED_MS, 0L)
                 playWhenReady = intent.getBooleanExtra(EXTRA_PLAY, true)
-                if (resId <= 0 || totalSeconds <= 0 || offsets.size != clipDurations.size) {
+                // 第二声缺失不兜底成第一声：那会把配置错误藏成静默的单声
+                if (resId <= 0 || resIdSecond <= 0 || totalSeconds <= 0 || offsets.size != clipDurations.size) {
                     PromptRuntime.mediaActive = false
                     PromptEngineHolder.reportFailure("启动参数不完整")
                     stopSelf()
@@ -158,8 +160,11 @@ class FocusMediaService : MediaSessionService() {
                     totalMs = totalSeconds.toLong() * 1000L,
                 )
                 timeline = tl
-                val itemFactory = clipMediaSourceFactory(resId)
-                val sources = buildMediaSources(tl, itemFactory)
+                val firstFactory = clipMediaSourceFactory(resId)
+                val secondFactory = clipMediaSourceFactory(resIdSecond)
+                val sources = buildMediaSources(tl) { clipIndex ->
+                    if (clipIndex % 2 == 0) firstFactory() else secondFactory()
+                }
 
                 // 交替的静音与素材条目：只有 clip 是真的，静音是合成 MediaSource
                 exo.setMediaSources(sources)
@@ -266,20 +271,25 @@ class FocusMediaService : MediaSessionService() {
     /**
      * 交替条目：静音段 → 素材 → 静音段 → 素材 → … → 收尾静音。
      * 每段静音长度由 [PromptTimeline] 算好，保证素材起点严格落在随机时刻上。
+     *
+     * [clipFactory] 的参数是**提示音序号**（0 起），不是时间轴条目序号。
+     * 时间轴条目里偶数位是静音、奇数位是提示音，所以序号 = i / 2。
+     * 序号奇偶对应「一组两声」里的第几声：偶数第一声、奇数第二声。
      */
     private fun buildMediaSources(
         tl: PromptTimeline,
-        clipFactory: () -> ProgressiveMediaSource,
+        clipFactory: (Int) -> MediaSource,
     ): List<MediaSource> {
         val sources = ArrayList<MediaSource>(tl.itemCount)
         for (i in 0 until tl.itemCount) {
             val dur = tl.itemDurationMs(i)
             if (i % 2 == 0) {
+                // SilenceMediaSource 的参数单位是微秒，dur 本身是毫秒
                 if (dur > 0) {
                     sources += SilenceMediaSource(dur * 1000L)
                 }
             } else {
-                sources += clipFactory()
+                sources += clipFactory(i / 2)
             }
         }
         return sources
@@ -305,7 +315,7 @@ class FocusMediaService : MediaSessionService() {
         )
             .setSmallIcon(com.huelpocket.app.R.drawable.ic_stat_focus)
             .setContentTitle("随机提示运行中")
-            .setContentText("到点会响一声；暂停或停止会同步停音")
+            .setContentText("到点会响两声；暂停或停止会同步停音")
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
@@ -320,6 +330,7 @@ class FocusMediaService : MediaSessionService() {
         const val ACTION_SEEK = "com.huelpocket.app.focus.MEDIA_SEEK"
         const val ACTION_STOP = "com.huelpocket.app.focus.MEDIA_STOP"
         const val EXTRA_RES_ID = "res_id"
+        const val EXTRA_RES_ID_SECOND = "res_id_second"
         const val EXTRA_OFFSETS = "offsets_seconds"
         const val EXTRA_CLIP_DURATIONS = "clip_durations_ms"
         const val EXTRA_TOTAL_SECONDS = "total_seconds"

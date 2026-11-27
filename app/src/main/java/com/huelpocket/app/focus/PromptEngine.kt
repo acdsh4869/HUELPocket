@@ -270,6 +270,7 @@ class PromptEngine(
         android.util.Log.i(TAG, "beginSession owner=$owner sid=$sessionId dur=$durationSeconds cfg=$config token=$bumpToken elapsed=$elapsedMs")
         val clean = config.sanitized()
         val sound = FocusPromptSound.of(clean.soundId)
+        val soundSecond = FocusPromptSound.of(clean.soundIdSecond)
         val seed = RandomPrompts.newSeed(sessionId, bumpToken)
         val offsets = RandomPrompts.offsets(seed, durationSeconds, clean)
         val newPlan = PromptPlan(
@@ -281,6 +282,7 @@ class PromptEngine(
             offsetsSeconds = offsets,
             nextPromptIndex = RandomPrompts.firstPendingIndex(offsets, (elapsedMs / 1000L).toInt()),
             soundId = clean.soundId,
+            soundIdSecond = clean.soundIdSecond,
         )
         this.plan = newPlan
         plans.save(newPlan)
@@ -332,14 +334,26 @@ class PromptEngine(
         }
 
         // 素材时长读取失败 → 如实报 ERROR，不假装在保障
-        val durationMs = clipDurationOf(sound) ?: run {
+        val firstMs = clipDurationOf(sound) ?: run {
             lastError = "素材时长读取失败：${sound.label}"
             _state.value = PromptGuard.ERROR
             notifier.promptTrackFailed()
             if (owner == PromptOwner.STANDALONE) abandonStandalone()
             return
         }
-        android.util.Log.i(TAG, "offsets=$offsets sound=${sound.stableId} durationMs=$durationMs")
+        val secondMs = clipDurationOf(soundSecond) ?: run {
+            lastError = "素材时长读取失败：${soundSecond.label}"
+            _state.value = PromptGuard.ERROR
+            notifier.promptTrackFailed()
+            if (owner == PromptOwner.STANDALONE) abandonStandalone()
+            return
+        }
+        // 展开后的 offsets 是成对的：偶数下标第一声、奇数下标第二声
+        val clipDurations = LongArray(offsets.size) { if (it % 2 == 0) firstMs else secondMs }
+        android.util.Log.i(
+            TAG,
+            "offsets=$offsets first=${sound.stableId}/${firstMs}ms second=${soundSecond.stableId}/${secondMs}ms",
+        )
 
         _state.value = PromptGuard.PREPARING
         lastError = null
@@ -348,8 +362,9 @@ class PromptEngine(
         val intent = Intent(context, FocusMediaService::class.java)
             .setAction(FocusMediaService.ACTION_START)
             .putExtra(FocusMediaService.EXTRA_RES_ID, sound.res)
+            .putExtra(FocusMediaService.EXTRA_RES_ID_SECOND, soundSecond.res)
             .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(offsets))
-            .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, LongArray(offsets.size) { durationMs })
+            .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
             .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, durationSeconds)
             .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
             .putExtra(FocusMediaService.EXTRA_PLAY, true)
@@ -447,13 +462,17 @@ class PromptEngine(
         // 媒体链路重启（Android 允许从后台 FGS 启动吗？—— 从 App 进程启动时通常允许，
         // 拉不起来就走闹钟兜底，状态如实）
         val sound = FocusPromptSound.of(p.soundId)
-        val durationMs = clipDurationOf(sound)
-        if (durationMs != null) {
+        val soundSecond = FocusPromptSound.of(p.soundIdSecond)
+        val firstMs = clipDurationOf(sound)
+        val secondMs = if (firstMs != null) clipDurationOf(soundSecond) else null
+        if (firstMs != null && secondMs != null) {
+            val clipDurations = LongArray(p.offsetsSeconds.size) { if (it % 2 == 0) firstMs else secondMs }
             val intent = Intent(context, FocusMediaService::class.java)
                 .setAction(FocusMediaService.ACTION_START)
                 .putExtra(FocusMediaService.EXTRA_RES_ID, sound.res)
+                .putExtra(FocusMediaService.EXTRA_RES_ID_SECOND, soundSecond.res)
                 .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(p.offsetsSeconds))
-                .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, LongArray(p.offsetsSeconds.size) { durationMs })
+                .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
                 .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, p.focusSeconds)
                 .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
                 .putExtra(FocusMediaService.EXTRA_PLAY, true)
