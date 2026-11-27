@@ -38,6 +38,12 @@ data class SubjectSlice(
     fun ratio(total: Int): Float = if (total <= 0) 0f else seconds.toFloat() / total
 }
 
+/** 明细列表的类型标签：这一段是番茄钟还是随机提示音 */
+enum class RecordKind(val label: String) {
+    POMODORO("番茄钟"),
+    PROMPT("随机提示音"),
+}
+
 /**
  * 学情看板的纯逻辑层：科目分布、时段分布、百分比凑整、趣味文案。
  *
@@ -55,6 +61,20 @@ object StudyBoard {
 
     /** 558 分钟 = 院线版《指环王》三部曲（178 + 179 + 201） */
     private const val LORD_OF_THE_RINGS_MINUTES = 558f
+
+    /**
+     * 判定一条记录属于哪种专注方式。
+     *
+     * [promptContextRef] 由调用方传入（UI 层传 `PromptEngine.CONTEXT_REF_PROMPT`）——
+     * domain 包不能反向依赖 focus 包，所以这里不 import 那个常量，
+     * 否则 domain → focus 会形成循环依赖的方向。
+     */
+    fun recordKind(record: FocusRecord, promptContextRef: String): RecordKind =
+        if (promptContextRef.isNotBlank() && record.contextRef == promptContextRef) {
+            RecordKind.PROMPT
+        } else {
+            RecordKind.POMODORO
+        }
 
     /**
      * 科目分布：直接复用 [FocusStats.byTag] 的口径，只做两件事 ——

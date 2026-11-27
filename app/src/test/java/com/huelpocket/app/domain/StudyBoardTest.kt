@@ -170,4 +170,34 @@ class StudyBoardTest {
         val p = StudyBoard.percentages(listOf(1, 2))
         assertEquals(100, p.sum())
     }
+
+    // ── 明细行的类型标签 ──────────────────────────────────────────────
+
+    private fun rec(contextRef: String = "", completed: Boolean = true) = FocusRecord(
+        id = 1,
+        tagId = null,
+        tagName = "高数",
+        phase = Phase.FOCUS,
+        startedAt = 0,
+        endedAt = 60_000,
+        actualSeconds = 60,
+        completed = completed,
+        contextRef = contextRef,
+    )
+
+    @Test
+    fun `contextRef 命中提示音常量才算随机提示音`() {
+        assertEquals(RecordKind.PROMPT, StudyBoard.recordKind(rec("prompt"), "prompt"))
+        assertEquals(RecordKind.POMODORO, StudyBoard.recordKind(rec(""), "prompt"))
+        // 空 contextRef 不能被当成提示音（否则番茄钟全被误标）
+        assertEquals(RecordKind.POMODORO, StudyBoard.recordKind(rec(""), ""))
+        assertEquals(RecordKind.POMODORO, StudyBoard.recordKind(rec("prompt"), ""))
+    }
+
+    @Test
+    fun `未完成只影响标签文案不影响类型`() {
+        // "中断" 是 UI 层拼在标签后面的，类型本身只有两种
+        assertEquals(RecordKind.POMODORO, StudyBoard.recordKind(rec(completed = false), "prompt"))
+        assertEquals(RecordKind.PROMPT, StudyBoard.recordKind(rec("prompt", completed = false), "prompt"))
+    }
 }

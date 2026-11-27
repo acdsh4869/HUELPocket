@@ -85,7 +85,6 @@ import com.huelpocket.app.ui.campus.CampusScreen
 import com.huelpocket.app.ui.diag.DiagnosticsScreen
 import com.huelpocket.app.ui.focus.FocusBoardScreen
 import com.huelpocket.app.ui.focus.FocusScreen
-import com.huelpocket.app.ui.focus.FocusStatsScreen
 import com.huelpocket.app.ui.focus.PromptMiniBar
 import com.huelpocket.app.ui.focus.PromptRunningScreen
 import com.huelpocket.app.ui.focus.PromptStandaloneScreen
@@ -248,8 +247,7 @@ private const val ROUTE_LOGIN = "login"
 private const val ROUTE_DIAGNOSTICS = "diagnostics"
 private const val ROUTE_OVERVIEW = "course_overview"
 private const val ROUTE_DISPLAY = "display_settings"
-private const val ROUTE_FOCUS_STATS = "focus_stats"
-private const val ROUTE_STUDY_BOARD = "study_board"
+private const val ROUTE_FOCUS_BOARD = "focus_board"
 private const val ROUTE_BG_CROP = "background_crop"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
@@ -396,7 +394,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
                             onOpenFocus = { navController.navigate(ROUTE_FOCUS) },
                             onOpenPrompt = { navController.navigate(ROUTE_PROMPT) },
-                            onOpenStudyBoard = { navController.navigate(ROUTE_STUDY_BOARD) },
+                            onOpenStudyBoard = { navController.navigate(ROUTE_FOCUS_BOARD) },
                             onOpenDiagnostics = { navController.navigate(ROUTE_DIAGNOSTICS) },
                         )
                     }
@@ -437,7 +435,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                         )
                     }
                     composable(ROUTE_FOCUS) {
-                        FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
+                        FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_BOARD) })
                     }
                     composable(route = ROUTE_PROMPT) {
                         PromptStandaloneScreen(
@@ -480,10 +478,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             },
                         )
                     }
-                    composable(ROUTE_FOCUS_STATS) {
-                        FocusStatsScreen(onBack = { navController.popBackStack() })
-                    }
-                    composable(ROUTE_STUDY_BOARD) {
+                    composable(ROUTE_FOCUS_BOARD) {
                         FocusBoardScreen(onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_LOGIN) {

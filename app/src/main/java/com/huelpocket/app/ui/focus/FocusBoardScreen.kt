@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -11,12 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -25,6 +24,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,29 +36,34 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.domain.DaySlot
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.FocusSummary
+import com.huelpocket.app.domain.RecordKind
 import com.huelpocket.app.domain.StudyBoard
+import com.huelpocket.app.focus.PromptEngine
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.today.ratioPercent
 import com.huelpocket.glassui.GlassSegmentedControl
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 /**
- * 专注数据详情页（首页学情卡的落点）。
+ * 「专注数据」页 —— 首页学情卡的落点，也是番茄钟页右上角 Insights 的落点。
  *
- * 和番茄钟页的「学习统计」（[FocusStatsScreen]）**并存**：那个是番茄钟视角，
- * 这个是学情看板视角。等用户反馈再决定要不要合并。
+ * 这一页合并了原先并存的两个统计页（旧「学习统计」与旧「专注数据」）：
+ * 两者共用同一份数据源、同一套汇总函数、同一个热力图组件，只是各写了一遍，
+ * 任何一次口径调整都要改两处，迟早会漂移出对不上的数字。
+ *
+ * 合并后**视角区分靠页内元素，不靠页面**：
+ *  - 「番茄钟节奏」→ KPI 的累计番茄 + 明细列表的类型标签
+ *  - 「学情总览」→ 热力图 + 时段分布 + 科目排行
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,11 +72,37 @@ fun FocusBoardScreen(
     vm: FocusStatsViewModel = viewModel(),
 ) {
     val records by vm.records.collectAsStateWithLifecycle()
-    val today = remember { LocalDate.now() }
-    val summary = remember(records) { FocusStats.summarize(records, System.currentTimeMillis()) }
+    // 统一口径：用 FocusStats.dayKey（凌晨 4 点分界），不要用 LocalDate.now()。
+    // 旧页面用的 LocalDate.now()，和统计口径不一致，凌晨 0–4 点两页的"今天"会是不同的一天。
+    val today = remember { FocusStats.dayKey(System.currentTimeMillis()) }
+    val now = remember(records) { System.currentTimeMillis() }
+
+    val summary = remember(records, now) { FocusStats.summarize(records, now) }
+    val secondsByDay = remember(records) { FocusStats.secondsByDay(records) }
+    // 全限定名：同包里有个同名 composable [com.huelpocket.app.ui.focus.FocusHeatmap]，
+    // 直接写 FocusHeatmap 会解析到那个函数上去
+    val streak = remember(secondsByDay, today) {
+        com.huelpocket.app.domain.FocusHeatmap.streak(secondsByDay, today)
+    }
+    val activeDays = remember(secondsByDay) { FocusStats.activeDays(secondsByDay) }
+    val dailyAverage = remember(summary, activeDays) {
+        FocusStats.activeDailyAverage(summary.allTime.seconds, activeDays)
+    }
 
     var rangeIndex by rememberSaveable { mutableIntStateOf(0) }
     val weeks = if (rangeIndex == 0) StudyBoard.DETAIL_WEEKS_RECENT else StudyBoard.DETAIL_WEEKS_YEAR
+
+    var filterIndex by rememberSaveable { mutableIntStateOf(0) }
+    var visibleCount by rememberSaveable { mutableIntStateOf(PAGE_SIZE) }
+    var sheetDay by remember { mutableStateOf<LocalDate?>(null) }
+
+    // ⚠️ 这两个必须在 LazyColumn 外面算：
+    // LazyColumn 的 content 参数是 `LazyListScope.() -> Unit`，不是 @Composable 作用域，
+    // 里面调 remember 会编译不过。
+    val rows = remember(records, filterIndex, today, now) {
+        filteredRecords(records, filterIndex, today, now)
+    }
+    val visible = remember(rows, visibleCount) { rows.take(visibleCount) }
 
     Scaffold(
         topBar = {
@@ -85,123 +116,186 @@ fun FocusBoardScreen(
             )
         },
     ) { padding ->
-        Column(
-            Modifier
+        LazyColumn(
+            modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = LocalDockClearance.current),
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(
+                top = 4.dp,
+                bottom = LocalDockClearance.current + 16.dp,
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Spacer(Modifier.height(4.dp))
-
-            GlassSegmentedControl(
-                options = listOf("近 3 个月", "近 1 年"),
-                selectedIndex = rangeIndex,
-                onSelectedChange = { rangeIndex = it },
-                modifier = Modifier.fillMaxWidth(),
-            )
-
-            HeatmapSection(records = records, today = today, weeks = weeks)
-
-            SlotSection(records = records)
-
-            SubjectRankSection(records = records)
-
-            OverviewSection(summary = summary)
-
-            val quip = StudyBoard.movieQuip(summary.allTime.seconds)
-            if (quip.isNotBlank()) {
-                Text(
-                    text = quip,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+            item {
+                KpiCard(
+                    summary = summary,
+                    streak = streak,
+                    dailyAverage = dailyAverage,
+                    activeDays = activeDays,
                 )
             }
-
-            Spacer(Modifier.height(4.dp))
+            item {
+                HeatmapCard(
+                    secondsByDay = secondsByDay,
+                    today = today,
+                    weeks = weeks,
+                    rangeIndex = rangeIndex,
+                    onRangeChange = { rangeIndex = it },
+                    onDayClick = { sheetDay = it },
+                )
+            }
+            item { SlotCard(records) }
+            item { SubjectRankCard(records) }
+            item {
+                FilterRow(filterIndex = filterIndex, onFilterChange = { filterIndex = it })
+            }
+            items(visible, key = { it.id }) { record ->
+                RecordRow(record, promptRef = PromptEngine.CONTEXT_REF_PROMPT)
+            }
+            if (rows.size > visibleCount) {
+                item {
+                    TextButton(onClick = { visibleCount += PAGE_SIZE }, modifier = Modifier.fillMaxWidth()) {
+                        Text("显示更多（还有 ${rows.size - visibleCount} 条）")
+                    }
+                }
+            }
         }
+    }
+
+    sheetDay?.let { day ->
+        DayDetailSheet(
+            day = day,
+            records = FocusStats.recordsOnDay(records, day),
+            onDismiss = { sheetDay = null },
+        )
     }
 }
 
+private const val PAGE_SIZE = 100
+
 @Composable
-private fun HeatmapSection(
+private fun FilterRow(filterIndex: Int, onFilterChange: (Int) -> Unit) {
+    GlassSegmentedControl(
+        options = listOf("全部", "今天", "本周", "本月"),
+        selectedIndex = filterIndex,
+        onSelectedChange = onFilterChange,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+/**
+ * 按筛选器切记录。
+ *
+ * `from` 取 `dayStart(...)` 的毫秒而不是 LocalDate 直接比较，是因为
+ * [FocusStats.weekStart] / [FocusStats.monthStart] 返回的是 LocalDate。
+ */
+private fun filteredRecords(
     records: List<FocusRecord>,
+    filterIndex: Int,
     today: LocalDate,
-    weeks: Int,
-) {
-    var selected by remember { mutableStateOf<LocalDate?>(null) }
-    val secondsByDay = remember(records) { FocusStats.secondsByDay(records) }
-    // 换范围时清掉选中日：选中日可能落在新范围之外，留着会让详情行指向看不见的格子
-    remember(weeks) { selected = null }
+    now: Long,
+): List<FocusRecord> {
+    val zone = FocusStats.zone()
+    val focus = FocusStats.focusRecords(records)
+    val from = when (filterIndex) {
+        1 -> FocusStats.dayStart(today, zone)
+        2 -> FocusStats.dayStart(FocusStats.weekStart(today), zone)
+        3 -> FocusStats.dayStart(FocusStats.monthStart(today), zone)
+        else -> Long.MIN_VALUE
+    }
+    return focus
+        .filter { it.startedAt >= from && it.startedAt <= now }
+        .sortedByDescending { it.startedAt }
+}
 
+// ── KPI ──────────────────────────────────────────────────────────────────
+
+@Composable
+private fun KpiCard(
+    summary: FocusSummary,
+    streak: Int,
+    dailyAverage: Int,
+    activeDays: Int,
+) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("专注热力图", style = MaterialTheme.typography.titleSmall)
-            FocusHeatmap(
-                secondsByDay = secondsByDay,
-                today = today,
-                weeks = weeks,
-                selectedDay = selected,
-                onDayClick = { selected = if (selected == it) null else it },
-            )
-            selected?.let { day ->
-                val seconds = secondsByDay[day] ?: 0
-                Text(
-                    text = "${day.format(DateTimeFormatter.ofPattern("M 月 d 日"))} · " +
-                        if (seconds > 0) "专注 ${FocusStats.humanDuration(seconds)}" else "没有专注记录",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                KpiCell("累计专注", StudyBoard.bigDuration(summary.allTime.seconds), Modifier.weight(1f))
+                KpiCell("本周专注", StudyBoard.bigDuration(summary.week.seconds), Modifier.weight(1f))
             }
-            HeatmapLegend()
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                // 0 天显示 "—"：写 "0 天" 看着像被批评
+                KpiCell("连续天数", if (streak <= 0) "—" else "$streak 天", Modifier.weight(1f))
+                KpiCell("累计番茄", "${summary.allTime.sessions} 个", Modifier.weight(1f))
+            }
+            Text(
+                text = if (activeDays <= 0) {
+                    "还没有专注记录，从首页的专注卡开始一段吧"
+                } else {
+                    "活跃日均 ${StudyBoard.bigDuration(dailyAverage)} · 共 $activeDays 天有记录"
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
 
 @Composable
-private fun HeatmapLegend() {
-    val labelStyle = MaterialTheme.typography.labelSmall
-    val cell = 10.dp
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        Text("少", style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        (0..4).forEach { tier ->
-            Box(
-                Modifier
-                    .size(cell)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f))
-                    .then(
-                        if (tier > 0) {
-                            // 图例只用 intensity 本体：热力格那边额外叠的 0.2f 是为了
-                            // 让最浅一档也能看见，图例没有底色可叠，叠了反而把最深两档拉成一样白
-                            Modifier.background(
-                                MaterialTheme.colorScheme.primary.copy(
-                                    alpha = com.huelpocket.app.domain.FocusHeatmap.intensity(tier),
-                                ),
-                            )
-                        } else {
-                            Modifier
-                        },
-                    ),
-            )
-        }
-        Text("多", style = labelStyle, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.size(cell))
+private fun KpiCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier) {
         Text(
-            text = "1 格 ≈ 半小时",
-            style = labelStyle,
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
 
+// ── 热力图 ───────────────────────────────────────────────────────────────
+
 @Composable
-private fun SlotSection(records: List<FocusRecord>) {
+private fun HeatmapCard(
+    secondsByDay: Map<LocalDate, Int>,
+    today: LocalDate,
+    weeks: Int,
+    rangeIndex: Int,
+    onRangeChange: (Int) -> Unit,
+    onDayClick: (LocalDate) -> Unit,
+) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("专注热力图", style = MaterialTheme.typography.titleSmall)
+            GlassSegmentedControl(
+                options = listOf("近 3 个月", "近 1 年"),
+                selectedIndex = rangeIndex,
+                onSelectedChange = onRangeChange,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            FocusHeatmap(
+                secondsByDay = secondsByDay,
+                today = today,
+                weeks = weeks,
+                onDayClick = onDayClick,
+            )
+            // 唯一一份图例，来自 Heatmap.kt 的 public 版
+            HeatmapLegend()
+        }
+    }
+}
+
+// ── 时段分布 ─────────────────────────────────────────────────────────────
+
+@Composable
+private fun SlotCard(records: List<FocusRecord>) {
     val slots = remember(records) { StudyBoard.bySlot(records) }
     val max = slots.values.maxOrNull() ?: 0
     val busiest = remember(records) { StudyBoard.busiestSlot(records) }
@@ -217,24 +311,11 @@ private fun SlotSection(records: List<FocusRecord>) {
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.width(44.dp),
                     )
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    ) {
-                        val ratio = if (max <= 0) 0f else seconds.toFloat() / max
-                        if (ratio > 0f) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(ratio.coerceIn(0.02f, 1f))
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(4.dp))
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        }
-                    }
+                    Bar(
+                        ratio = if (max <= 0) 0f else seconds.toFloat() / max,
+                        height = 8.dp,
+                        modifier = Modifier.weight(1f),
+                    )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = StudyBoard.bigDuration(seconds),
@@ -254,8 +335,10 @@ private fun SlotSection(records: List<FocusRecord>) {
     }
 }
 
+// ── 科目排行 ─────────────────────────────────────────────────────────────
+
 @Composable
-private fun SubjectRankSection(records: List<FocusRecord>) {
+private fun SubjectRankCard(records: List<FocusRecord>) {
     val totals = remember(records) { FocusStats.byTag(records) }
     if (totals.isEmpty()) return
 
@@ -275,13 +358,6 @@ private fun SubjectRankSection(records: List<FocusRecord>) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.width(18.dp),
                         )
-                        Box(
-                            Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
-                        )
-                        Spacer(Modifier.width(6.dp))
                         Text(tag.tagName, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.weight(1f))
                         Text(
@@ -290,24 +366,11 @@ private fun SubjectRankSection(records: List<FocusRecord>) {
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Box(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(4.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    ) {
-                        val ratio = ratioPercent(tag.totals.seconds, totalSeconds) / 100f
-                        if (ratio > 0f) {
-                            Box(
-                                Modifier
-                                    .fillMaxWidth(ratio.coerceIn(0.02f, 1f))
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(MaterialTheme.colorScheme.primary),
-                            )
-                        }
-                    }
+                    Bar(
+                        ratio = ratioPercent(tag.totals.seconds, totalSeconds) / 100f,
+                        height = 4.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                 }
             }
             if (restCount > 0) {
@@ -321,33 +384,69 @@ private fun SubjectRankSection(records: List<FocusRecord>) {
     }
 }
 
+// ── 明细行 ───────────────────────────────────────────────────────────────
+
 @Composable
-private fun OverviewSection(summary: FocusSummary) {
+private fun RecordRow(record: FocusRecord, promptRef: String) {
+    val kind = StudyBoard.recordKind(record, promptRef)
+    // 随机提示音本来就不是番茄，标"中断"会让用户以为自己搞砸了 ——
+    // 这条规则和 TodayTimelineCard 一致
+    val interrupted = !record.completed && kind == RecordKind.POMODORO
+
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("总览", style = MaterialTheme.typography.titleSmall)
-            PeriodRow("今天", summary.today.seconds)
-            PeriodRow("本周", summary.week.seconds)
-            PeriodRow("本月", summary.month.seconds)
-            PeriodRow("今年", summary.year.seconds)
-            PeriodRow("累计", summary.allTime.seconds)
+        Row(
+            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = clockOf(record.startedAt),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(46.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = record.tagName.ifBlank { FocusStats.DEFAULT_SUBJECT },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = FocusStats.humanDuration(record.actualSeconds),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = if (interrupted) "${kind.label} · 中断" else kind.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (interrupted) {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
         }
     }
 }
 
+// ── 共用进度条 ───────────────────────────────────────────────────────────
+
+/** 纯色条：底轨 + 填充。ratio 为 0 时不画填充（避免出现一个 1dp 的点） */
 @Composable
-private fun PeriodRow(label: String, seconds: Int) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = FocusStats.humanDuration(seconds),
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+private fun Bar(ratio: Float, height: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier
+            .height(height)
+            .clip(RoundedCornerShape(height / 2))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        if (ratio > 0f) {
+            Box(
+                Modifier
+                    .fillMaxWidth(ratio.coerceIn(0.02f, 1f))
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(height / 2))
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
     }
 }

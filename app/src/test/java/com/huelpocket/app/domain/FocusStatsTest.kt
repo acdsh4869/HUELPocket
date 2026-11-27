@@ -1,7 +1,9 @@
 package com.huelpocket.app.domain
 
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -180,5 +182,40 @@ class FocusStatsTest {
         assertEquals("25 分钟", FocusStats.humanDuration(25 * 60))
         assertEquals("1 小时", FocusStats.humanDuration(3600))
         assertEquals("1 小时 20 分", FocusStats.humanDuration(80 * 60))
+    }
+
+    // ── 活跃日均 ────────────────────────────────────────────────────────
+
+    @Test
+    fun `活跃天数只数有记录的天`() {
+        val byDay = mapOf(
+            LocalDate.of(2025, 3, 10) to 900,
+            LocalDate.of(2025, 3, 11) to 0, // 有 key 但没时长：不算活跃
+            LocalDate.of(2025, 3, 15) to 1800,
+        )
+        assertEquals(2, FocusStats.activeDays(byDay))
+        assertEquals(0, FocusStats.activeDays(emptyMap()))
+    }
+
+    @Test
+    fun `活跃日均用活跃天数作分母而不是日历天数`() {
+        // 3 天各 1 小时 = 10800 秒；若除以日历 30 天会得到 360 秒（6 分钟），明显不对
+        assertEquals(3600, FocusStats.activeDailyAverage(10800, 3))
+        // 分母为 0 不能抛：新用户第一次进来就是空数据
+        assertEquals(0, FocusStats.activeDailyAverage(10800, 0))
+        assertEquals(0, FocusStats.activeDailyAverage(0, 5))
+    }
+
+    @Test
+    fun `某天明细只取专注记录且升序`() {
+        val records = listOf(
+            focus(seconds = 600, startedAt = at(2025, 3, 10, 21)),
+            breakRecord(seconds = 300, startedAt = at(2025, 3, 10, 20)),
+            focus(seconds = 300, startedAt = at(2025, 3, 10, 19)),
+            focus(seconds = 900, startedAt = at(2025, 3, 11, 9)),
+        )
+        val day = FocusStats.recordsOnDay(records, LocalDate.of(2025, 3, 10), zone)
+        // 休息段不进明细，别的天也不进
+        assertEquals(listOf(19, 21), day.map { LocalTime.ofInstant(Instant.ofEpochMilli(it.startedAt), zone).hour })
     }
 }

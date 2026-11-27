@@ -130,7 +130,7 @@ fun FocusScreen(
                 title = { Text("专注") },
                 actions = {
                     IconButton(onClick = onOpenStats) {
-                        Icon(Icons.Filled.Insights, contentDescription = "学习统计")
+                        Icon(Icons.Filled.Insights, contentDescription = "专注数据")
                     }
                     IconButton(onClick = { showSettings = true }) {
                         Icon(Icons.Filled.Tune, contentDescription = "计时设置")

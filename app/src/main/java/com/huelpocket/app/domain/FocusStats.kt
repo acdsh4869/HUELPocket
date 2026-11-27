@@ -179,6 +179,34 @@ object FocusStats {
         )
     }
 
+    /**
+     * 有专注记录的天数（"活跃天数"）。
+     *
+     * 和 [FocusHeatmap.streak] 是两件事：streak 是**连续**天数，断一天就归零；
+     * 这个是有记录的天数总和。日均时长的分母必须用它 —— 用日历天数会让
+     * 断更几天回来的人看到被稀释到极低的日均，直接劝退。
+     */
+    fun activeDays(secondsByDay: Map<LocalDate, Int>): Int =
+        secondsByDay.count { it.value > 0 }
+
+    /**
+     * 活跃日均：总时长 ÷ 有记录的天数。
+     *
+     * 分母为 0 时返回 0（界面显示 "—"），不要抛异常 —— 新用户第一次进来就是空数据。
+     */
+    fun activeDailyAverage(totalSeconds: Int, activeDays: Int): Int =
+        if (activeDays <= 0 || totalSeconds <= 0) 0 else totalSeconds / activeDays
+
+    /** 某一天的全部专注记录，按开始时间升序（给"点格子看当天明细"用） */
+    fun recordsOnDay(
+        records: List<FocusRecord>,
+        day: LocalDate,
+        zone: ZoneId = zone(),
+    ): List<FocusRecord> =
+        focusRecords(records)
+            .filter { dayKey(it.startedAt, zone) == day }
+            .sortedBy { it.startedAt }
+
     /** 人类可读的时长："1 小时 20 分" / "25 分钟" / "—" */
     fun humanDuration(seconds: Int): String {
         if (seconds <= 0) return "—"
