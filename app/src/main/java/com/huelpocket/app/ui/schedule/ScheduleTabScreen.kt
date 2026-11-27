@@ -36,6 +36,7 @@ fun ScheduleTabScreen(
     onOpenDisplaySettings: () -> Unit,
     onOpenFocus: () -> Unit,
     onOpenPrompt: () -> Unit,
+    onOpenStudyBoard: () -> Unit,
     onOpenDiagnostics: () -> Unit,
 ) {
     val defaultView = if (LocalDate.now().dayOfWeek.value in 1..5) {
@@ -72,6 +73,7 @@ fun ScheduleTabScreen(
                     onOpenSchedule = {},
                     onOpenFocus = onOpenFocus,
                     onOpenPrompt = onOpenPrompt,
+                    onOpenStudyBoard = onOpenStudyBoard,
                     embedded = true,
                 )
                 else -> ScheduleScreen(

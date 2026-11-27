@@ -65,7 +65,7 @@ import com.huelpocket.app.ui.card.CardViewModel
 import com.huelpocket.app.ui.card.EntryIcon
 import com.huelpocket.app.ui.card.LifeCardSection
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import kotlinx.coroutines.launch
 import com.huelpocket.app.ui.web.WebSessionBridge
@@ -687,7 +687,7 @@ fun LifeScreen() {
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
 
-                Spacer(Modifier.height(DOCK_CLEARANCE))
+                Spacer(Modifier.height(LocalDockClearance.current))
             }
         }
     }

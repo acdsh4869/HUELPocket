@@ -30,7 +30,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.library.LibraryScreen
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.web.EasWebViewScreen
 import com.huelpocket.glassui.GlassTheme
 
@@ -93,7 +93,7 @@ fun StudyScreen() {
             EntryRow(Icons.Filled.EventSeat, "预约座位", "直达超星预约页，CAS 会话保持")
         }
 
-        Spacer(Modifier.height(DOCK_CLEARANCE))
+        Spacer(Modifier.height(LocalDockClearance.current))
     }
 }
 

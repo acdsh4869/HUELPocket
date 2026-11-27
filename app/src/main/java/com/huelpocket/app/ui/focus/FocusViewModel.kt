@@ -18,7 +18,7 @@ import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.PromptRuntime
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.StartResult
-import com.huelpocket.app.focus.StandaloneSnapshot
+import com.huelpocket.app.focus.StandaloneUi
 import com.huelpocket.app.focus.TimerUi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -170,8 +170,11 @@ class FocusViewModel : ViewModel() {
     /** 音频保障状态：界面如实显示（准备中 / 运行中 / 暂停 / 已降级 / 出错 / 已停止），不粉饰 */
     val promptGuard: StateFlow<PromptGuard> = promptEngine.state
 
-    /** 独立随机提示音会话的快照（不写专注统计） */
-    val standalonePrompt: StateFlow<StandaloneSnapshot?> = MutableStateFlow(null).asStateFlow()
+    /**
+     * 独立随机提示音会话的实时界面态（剩余时间 / 进度 / 下一条提示）。
+     * 暂停、继续、停止都在引擎里，这里只做转发 —— 界面订阅这一个 Flow 就够。
+     */
+    val standalone: StateFlow<StandaloneUi> = promptEngine.standaloneUi
 
     /** 试听：直接播同一份 raw 素材，和正式提示同一条路径；[soundId] 空则用当前选的 */
     fun previewPromptTone(soundId: String? = null) = promptEngine.preview(soundId)
@@ -194,10 +197,11 @@ class FocusViewModel : ViewModel() {
         durationMinutes: Int,
         config: RandomPromptConfig,
         onConflict: (StartResult.Conflict) -> Unit,
+        onStarted: () -> Unit = {},
     ) = viewModelScope.launch {
         when (val r = promptEngine.startStandalone(durationMinutes * 60, config)) {
             is StartResult.Conflict -> onConflict(r)
-            StartResult.Started -> Unit
+            StartResult.Started -> onStarted()
         }
     }
 

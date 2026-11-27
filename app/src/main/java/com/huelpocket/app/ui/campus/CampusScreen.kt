@@ -66,7 +66,7 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import kotlinx.coroutines.launch
 
 /**
@@ -125,7 +125,7 @@ fun CampusScreen(
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
                 // 悬浮 dock 是覆盖层：垫出尾部余量，末尾条目能完整滚出胶囊
-                .padding(bottom = DOCK_CLEARANCE),
+                .padding(bottom = LocalDockClearance.current),
         ) {
             GroupTitle("账号")
             // 个人信息卡：登录后自动加载（只读 GET xsxxwh_cxCkDgxsxx.html）

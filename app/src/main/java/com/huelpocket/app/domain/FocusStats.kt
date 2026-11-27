@@ -130,6 +130,14 @@ object FocusStats {
 
     const val UNTAGGED = "未分类"
 
+    /**
+     * 没选科目时写进记录的默认名。
+     *
+     * 刻意和 [UNTAGGED] 分开：UNTAGGED 是"历史数据里 tagName 为空"的显示兜底，
+     * 而这个是"用户明确没选"的写入值 —— 混用会让统计里出现一堆看不出区别的空标签。
+     */
+    const val DEFAULT_SUBJECT = "综合学习"
+
     /** 每天的专注秒数（key 是按 4 点分界的那一天） */
     fun secondsByDay(
         records: List<FocusRecord>,

@@ -213,7 +213,12 @@ class TodayTimelineViewModel : ViewModel() {
             endMin = end,
             title = record.tagName.ifBlank { "专注" },
             subtitle = FocusStats.humanDuration(record.actualSeconds) +
-                if (record.completed) "" else " · 中断",
+                when {
+                    record.completed -> ""
+                    // 随机提示音本来就不是番茄，标"中断"会让用户以为自己搞砸了
+                    record.contextRef == com.huelpocket.app.focus.PromptEngine.CONTEXT_REF_PROMPT -> ""
+                    else -> " · 中断"
+                },
         )
     }
 

@@ -14,12 +14,16 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Login
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -36,8 +40,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.domain.FocusStats
+import com.huelpocket.app.focus.StandaloneUi
+import com.huelpocket.app.focus.StandaloneUiFactory
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.focus.PromptStatusViewModel
+import com.huelpocket.app.ui.nav.LocalDockClearance
 
 /**
  * 「今天」课程时间轴。
@@ -53,12 +60,18 @@ fun TodayScreen(
     onOpenSchedule: () -> Unit,
     onOpenFocus: (() -> Unit)? = null,
     onOpenPrompt: () -> Unit = {},
+    onOpenStudyBoard: () -> Unit = {},
     embedded: Boolean = false,
     vm: TodayViewModel = viewModel(),
     timelineVm: TodayTimelineViewModel = viewModel(),
+    promptVm: PromptStatusViewModel = viewModel(),
+    boardVm: StudyBoardViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val timeline by timelineVm.state.collectAsStateWithLifecycle()
+    val prompt by promptVm.ui.collectAsStateWithLifecycle()
+    val boardRecords by boardVm.records.collectAsStateWithLifecycle()
+    val boardTags by boardVm.tags.collectAsStateWithLifecycle()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.onResume()
@@ -66,13 +79,14 @@ fun TodayScreen(
     }
 
     val content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
+        val dockClearance = LocalDockClearance.current
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp)
                 .verticalScroll(rememberScrollState())
-                .padding(bottom = DOCK_CLEARANCE),
+                .padding(bottom = dockClearance),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Spacer(Modifier.height(4.dp))
@@ -88,8 +102,19 @@ fun TodayScreen(
                     focusCount = timeline.focusCount,
                     onOpenFocus = openFocus,
                     onOpenPrompt = onOpenPrompt,
+                    prompt = prompt,
+                    onPausePrompt = promptVm::pause,
+                    onResumePrompt = promptVm::resume,
+                    onStopPrompt = promptVm::stop,
                 )
             }
+
+            // 学情热力图：紧跟专注卡下方 —— 刚专注完就能看到今日格子变深
+            StudyHeatmapCard(
+                records = boardRecords,
+                tags = boardTags,
+                onClick = onOpenStudyBoard,
+            )
 
             // 今天的时间轴：上课 / 已完成的专注
             TodayTimelineCard(
@@ -133,6 +158,10 @@ private fun FocusEntryCard(
     focusCount: Int,
     onOpenFocus: () -> Unit,
     onOpenPrompt: () -> Unit,
+    prompt: StandaloneUi,
+    onPausePrompt: () -> Unit,
+    onResumePrompt: () -> Unit,
+    onStopPrompt: () -> Unit,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -158,13 +187,42 @@ private fun FocusEntryCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.Medium,
             )
-            // 两个并列入口：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
-                    Text("番茄钟")
+            if (prompt.active) {
+                // 运行态：入口按钮让位给剩余时间 + 暂停/停止，掌控感回到主页
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = StandaloneUiFactory.formatHms(prompt.remainingSeconds),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = if (prompt.paused) onResumePrompt else onPausePrompt) {
+                        Icon(
+                            if (prompt.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                            contentDescription = if (prompt.paused) "继续" else "暂停",
+                        )
+                    }
+                    IconButton(onClick = onStopPrompt) {
+                        Icon(Icons.Filled.Stop, contentDescription = "停止")
+                    }
                 }
-                OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
-                    Text("随机提示音")
+                Text(
+                    text = prompt.nextPromptInSeconds?.let {
+                        "随机提示音运行中 · 距离下次约 ${(it + 59) / 60} 分钟"
+                    } ?: "随机提示音运行中 · 本段已无待播放提示",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                // 两个并列入口：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
+                        Text("番茄钟")
+                    }
+                    OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
+                        Text("随机提示音")
+                    }
                 }
             }
         }

@@ -2,6 +2,7 @@ package com.huelpocket.app.focus
 
 import java.util.Random
 import kotlinx.serialization.Serializable
+import com.huelpocket.app.domain.FocusStats
 
 /**
  * 随机提示的配置 —— 设置页改的就是这三个值。
@@ -15,6 +16,9 @@ data class RandomPromptConfig(
     val maxMinutes: Int = 8,
     /** 用哪一款提示音（[FocusPromptSound.stableId]）；未知 id 在读取时回退默认款 */
     val soundId: String = FocusPromptSound.DEFAULT.stableId,
+    /** 本次学习科目（对应 focus_tags）；0 = 还没选，落记录时用 [FocusStats.DEFAULT_SUBJECT] */
+    val tagId: Long = 0L,
+    val tagName: String = "",
 ) {
     /** 1 ≤ min ≤ max 才算合法配置；脏数据一律先 [sanitized] 再生成计划 */
     val valid: Boolean get() = minMinutes in 1..maxMinutes

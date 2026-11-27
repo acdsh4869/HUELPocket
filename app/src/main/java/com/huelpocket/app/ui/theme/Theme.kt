@@ -46,11 +46,9 @@ fun HUELPocketTheme(
                     DarkMode.LIGHT -> GlassThemeMode.Light
                     DarkMode.DARK -> GlassThemeMode.Dark
                 },
-                accentColor = if (preset == ThemePreset.GLASS) {
-                    if (dark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A)
-                } else {
-                    Color.Unspecified
-                },
+                // accent 统一取自 colorScheme.primary：GLASS 预设下 neutralGlassColorScheme
+                // 产出的 primary 与旧硬编码值完全相同，其余预设（含 PURPLE / DYNAMIC）随之生效。
+                accentColor = colorScheme.primary,
             ) {
                 content()
             }

@@ -13,6 +13,7 @@ import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
 import com.huelpocket.app.focus.PromptPlan
 import com.huelpocket.app.focus.RandomPromptConfig
+import com.huelpocket.app.focus.StandaloneSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -219,6 +220,24 @@ class PromptPlanStore(context: Context, private val json: Json) {
 
     suspend fun clear() = store.edit { it.remove(KEY_PLAN) }
 
+    // ── 独立会话快照 ──────────────────────────────────────────────────
+
+    /**
+     * 独立随机提示音会话的快照。
+     *
+     * 计划（[PromptPlan]）只说明"什么时候该响"，快照才说明"这段从什么时候开始、暂停了多久"。
+     * 不落盘的话，进程一被杀倒计时就凭空消失 —— 用户回来看到的是"没跑过"。
+     */
+    suspend fun loadStandalone(): StandaloneSnapshot? = store.data.map { p ->
+        p[KEY_STANDALONE]?.let { runCatching { json.decodeFromString<StandaloneSnapshot>(it) }.getOrNull() }
+    }.first()
+
+    suspend fun saveStandalone(s: StandaloneSnapshot?) = store.edit { p ->
+        if (s == null) p.remove(KEY_STANDALONE) else p[KEY_STANDALONE] = json.encodeToString(s)
+    }
+
+    suspend fun clearStandalone() = store.edit { it.remove(KEY_STANDALONE) }
+
     private suspend fun raw(): PromptPlan? = store.data.map { p ->
         p[KEY_PLAN]?.let { runCatching { json.decodeFromString<PromptPlan>(it) }.getOrNull() }
     }.first()
@@ -227,5 +246,6 @@ class PromptPlanStore(context: Context, private val json: Json) {
         // 与 FocusPrefsStore 共用同一个 DataStore 文件，但键各自声明：
         // 那边的 companion 是 private，跨类看不见
         val KEY_PLAN = stringPreferencesKey("rp_plan")
+        val KEY_STANDALONE = stringPreferencesKey("rp_standalone")
     }
 }

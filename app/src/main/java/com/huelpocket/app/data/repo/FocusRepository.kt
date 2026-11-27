@@ -6,6 +6,7 @@ import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
+import com.huelpocket.app.focus.PromptEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -186,16 +187,30 @@ class FocusRepository(private val db: AppDatabase) {
     suspend fun exists(id: Long): Boolean = sessionDao.exists(id) > 0
 
     /**
+     * 这条记录是不是还在跑（`endedAt == 0`）。
+     *
+     * 恢复会话前必须查一下：`closeUnfinished()` 可能已经把那条记录封了，
+     * 再根据旧快照把倒计时接回来，就会出现"界面上在跑、数据库里已结束"的矛盾。
+     */
+    suspend fun isOpen(id: Long): Boolean =
+        id > 0L && sessionDao.byId(id)?.let { it.endedAt == 0L } == true
+
+    /**
      * 把上一次进程没来得及收尾的记录关掉。
      *
      * 进程被系统杀掉时，进行中的那条记录 endedAt 还是 0。
      * 用"计划时长"封顶，避免出现一条永远在跑的记录污染统计。
      * [exceptId] 用来跳过"快照里还在跑的那一段"—— 它是要接着跑的，不能封掉。
+     *
+     * 随机提示音的记录也跳过：它们的真实时长要扣掉暂停，而这个函数只能用
+     * 墙钟差算（会多算）。交给 [com.huelpocket.app.focus.PromptEngine.restore]
+     * 用快照里的 `pausedTotalMs` 结算才准。
      */
     suspend fun closeUnfinished(now: Long, exceptId: Long = 0L): Int {
         var n = 0
         sessionDao.unfinished().forEach { row ->
             if (row.id == exceptId) return@forEach
+            if (row.contextRef == PromptEngine.CONTEXT_REF_PROMPT) return@forEach
             val elapsed = ((now - row.startedAt) / 1000L).coerceAtLeast(0L).toInt()
             val actual = minOf(elapsed, row.plannedSeconds)
             sessionDao.update(

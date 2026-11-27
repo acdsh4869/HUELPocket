@@ -88,7 +88,7 @@ import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.domain.FocusRecord
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PomodoroClock
@@ -147,7 +147,7 @@ fun FocusScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 // 悬浮 dock 是覆盖层：垫出尾部余量，「今天」统计卡能完整滚出胶囊
-                .padding(bottom = DOCK_CLEARANCE),
+                .padding(bottom = LocalDockClearance.current),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Spacer(Modifier.height(2.dp))
@@ -432,6 +432,12 @@ private fun TagSection(
         if (ui.tagName.isNotBlank()) {
             Text(
                 text = "本次记录会记到「${ui.tagName}」",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = "不选就记到「${FocusStats.DEFAULT_SUBJECT}」",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

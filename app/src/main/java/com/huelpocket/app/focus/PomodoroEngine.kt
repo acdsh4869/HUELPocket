@@ -6,6 +6,7 @@ import androidx.core.content.ContextCompat
 import com.huelpocket.app.data.prefs.FocusPrefs
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.repo.FocusRepository
+import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PhaseEvent
 import com.huelpocket.app.domain.PomodoroClock
@@ -240,14 +241,20 @@ class PomodoroEngine(
     ) {
         val startedAt = now()
         val planned = cachedPrefs.plannedSeconds(phase)
+        // 只有专注段兜底：休息段不进统计，写什么都不影响，保持现状最省事
+        val effectiveName = if (phase == Phase.FOCUS) {
+            tagName.trim().ifBlank { FocusStats.DEFAULT_SUBJECT }
+        } else {
+            tagName
+        }
         // 从课表/日程直接开计时的话只有名字、还没有标签 —— 在这里补建一次，
         // 免得统计里出现一堆"有名字但没标签"的记录。
-        val resolvedTagId = tagId ?: tagName.takeIf { it.isNotBlank() }
+        val resolvedTagId = tagId ?: effectiveName.takeIf { it.isNotBlank() }
             ?.let { repo.ensureTag(it)?.id }
         val sessionId = repo.startSession(
             phase = phase,
             tagId = resolvedTagId,
-            tagName = tagName,
+            tagName = effectiveName,
             plannedSeconds = planned,
             startedAt = startedAt,
             contextRef = contextRef,
@@ -258,7 +265,7 @@ class PomodoroEngine(
             startedAt = startedAt,
             plannedSeconds = planned,
             tagId = resolvedTagId,
-            tagName = tagName,
+            tagName = effectiveName,
             sessionId = sessionId,
             focusRound = round,
             contextRef = contextRef,
@@ -266,8 +273,8 @@ class PomodoroEngine(
         applySnapshot(snapshot)
         prefs.saveSnapshot(snapshot)
         prompt?.onPomodoroPhase(snapshot)
-        if (phase == Phase.FOCUS && tagName.isNotBlank()) {
-            prefs.rememberTag(resolvedTagId, tagName)
+        if (phase == Phase.FOCUS && effectiveName.isNotBlank()) {
+            prefs.rememberTag(resolvedTagId, effectiveName)
         }
         notifier.cancelAlarm()
         startTicker()

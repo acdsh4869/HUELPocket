@@ -57,7 +57,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.FileProvider
 import com.huelpocket.app.domain.Session
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassLevel
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme
@@ -166,7 +166,7 @@ fun ScheduleScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(bottom = DOCK_CLEARANCE),
+                .padding(bottom = LocalDockClearance.current),
         ) {
             // 嵌入模式（课表 Tab）的紧凑顶栏：学期选择 + 刷新 + 设置
             if (embedded) {

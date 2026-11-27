@@ -40,7 +40,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
@@ -189,7 +189,7 @@ fun EasWebViewScreen(
                 }
             }
 
-            Spacer(Modifier.height(DOCK_CLEARANCE))
+            Spacer(Modifier.height(LocalDockClearance.current))
         }
     }
 }

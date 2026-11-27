@@ -7,6 +7,7 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -21,7 +22,9 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,7 +51,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +67,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -77,9 +83,13 @@ import com.huelpocket.app.data.update.UpdateCenter
 import com.huelpocket.app.ui.about.AboutScreen
 import com.huelpocket.app.ui.campus.CampusScreen
 import com.huelpocket.app.ui.diag.DiagnosticsScreen
+import com.huelpocket.app.ui.focus.FocusBoardScreen
 import com.huelpocket.app.ui.focus.FocusScreen
 import com.huelpocket.app.ui.focus.FocusStatsScreen
+import com.huelpocket.app.ui.focus.PromptMiniBar
+import com.huelpocket.app.ui.focus.PromptRunningScreen
 import com.huelpocket.app.ui.focus.PromptStandaloneScreen
+import com.huelpocket.app.ui.focus.PromptStatusViewModel
 import com.huelpocket.app.ui.login.LoginScreen
 import com.huelpocket.app.ui.schedule.BackgroundCropScreen
 import com.huelpocket.app.ui.schedule.CourseOverviewScreen
@@ -239,11 +249,13 @@ private const val ROUTE_DIAGNOSTICS = "diagnostics"
 private const val ROUTE_OVERVIEW = "course_overview"
 private const val ROUTE_DISPLAY = "display_settings"
 private const val ROUTE_FOCUS_STATS = "focus_stats"
+private const val ROUTE_STUDY_BOARD = "study_board"
 private const val ROUTE_BG_CROP = "background_crop"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
 private const val ROUTE_FOCUS = "focus"
 private const val ROUTE_PROMPT = "prompt_standalone"
+private const val ROUTE_PROMPT_RUN = "prompt_running"
 
 /** "重新裁剪"时用这个占位值代替相册 URI */
 private const val CROP_SOURCE_SAVED = "saved"
@@ -303,6 +315,26 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
     val hasUpdate = AppUpdate.shouldShowDot(currentVersion, remoteRelease?.version, mutedVersion)
 
+    // 独立随机提示音会话：迷你条与微光都订阅同一个 Flow
+    val promptVm: PromptStatusViewModel = viewModel()
+    val promptUi by promptVm.ui.collectAsStateWithLifecycle()
+    val miniBarVisible = promptUi.active
+
+    // 提示音响一下 → 四周一次淡光；collect 到就置 1，700ms 后回落，交给 tween 做平滑
+    var glow by remember { mutableStateOf(0f) }
+    LaunchedEffect(Unit) {
+        AppGraph.promptEngine.beats.collect {
+            glow = 1f
+            kotlinx.coroutines.delay(700)
+            glow = 0f
+        }
+    }
+    val glowAlpha by animateFloatAsState(
+        targetValue = glow,
+        animationSpec = tween(600),
+        label = "promptGlow",
+    )
+
     Box(
         Modifier
             .fillMaxSize()
@@ -335,11 +367,19 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 // ⚠️ 嵌入式 Tab 页面没有自己的 Surface，LocalContentColor 会保持默认黑色，
                 // 暗色模式下所有未显式指定颜色的文字/图标都不可见（第七轮实测缺陷）。
                 // 这里统一注入 onSurface 语义色；背景保持透明不破坏课表壁纸。
-                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
-                    NavHost(
-                    navController = navController,
-                    startDestination = Destination.SCHEDULE.route,
+                CompositionLocalProvider(
+                    LocalContentColor provides MaterialTheme.colorScheme.onSurface,
+                    // 迷你条出现时页面内容区要多避让一截，否则最后一张卡片会被它压住
+                    LocalDockClearance provides if (miniBarVisible) {
+                        DOCK_CLEARANCE + MINI_BAR_CLEARANCE
+                    } else {
+                        DOCK_CLEARANCE
+                    },
                 ) {
+                    NavHost(
+                        navController = navController,
+                        startDestination = Destination.SCHEDULE.route,
+                    ) {
                     composable(
                         route = Destination.SCHEDULE.route,
                         // tab↔tab：按 dock 顺序做方向滑动；与二级页之间返回 null，沿用 NavHost 默认淡入淡出
@@ -356,6 +396,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
                             onOpenFocus = { navController.navigate(ROUTE_FOCUS) },
                             onOpenPrompt = { navController.navigate(ROUTE_PROMPT) },
+                            onOpenStudyBoard = { navController.navigate(ROUTE_STUDY_BOARD) },
                             onOpenDiagnostics = { navController.navigate(ROUTE_DIAGNOSTICS) },
                         )
                     }
@@ -399,7 +440,21 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                         FocusScreen(onOpenStats = { navController.navigate(ROUTE_FOCUS_STATS) })
                     }
                     composable(route = ROUTE_PROMPT) {
-                        PromptStandaloneScreen(onBack = { navController.popBackStack() })
+                        PromptStandaloneScreen(
+                            onBack = { navController.popBackStack() },
+                            onOpenRunning = {
+                                navController.navigate(ROUTE_PROMPT_RUN) {
+                                    // 用运行页替换表单页：从运行页返回应回到「今天」，而不是又看到表单
+                                    popUpTo(ROUTE_PROMPT) { inclusive = true }
+                                }
+                            },
+                        )
+                    }
+                    composable(ROUTE_PROMPT_RUN) {
+                        PromptRunningScreen(
+                            onBack = { navController.popBackStack() },
+                            onFinished = { navController.popBackStack() },
+                        )
                     }
                     composable(ROUTE_APPEARANCE) {
                         AppearanceScreen(onBack = { navController.popBackStack() })
@@ -427,6 +482,9 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     }
                     composable(ROUTE_FOCUS_STATS) {
                         FocusStatsScreen(onBack = { navController.popBackStack() })
+                    }
+                    composable(ROUTE_STUDY_BOARD) {
+                        FocusBoardScreen(onBack = { navController.popBackStack() })
                     }
                     composable(ROUTE_LOGIN) {
                         LoginScreen(
@@ -459,7 +517,24 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 }
 
                 if (showBottomBar) {
-                    Box(Modifier.align(Alignment.BottomCenter)) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        if (miniBarVisible) {
+                            PromptMiniBar(
+                                ui = promptUi,
+                                onOpen = {
+                                    navController.navigate(ROUTE_PROMPT_RUN) { launchSingleTop = true }
+                                },
+                                onPause = promptVm::pause,
+                                onResume = promptVm::resume,
+                                onStop = promptVm::stop,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
                         GlassSurface(
                             shape = GlassTheme.shapes.capsule,
                             level = GlassLevel.Chrome,
@@ -557,6 +632,18 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 } // CompositionLocalProvider（onSurface 语义色，覆盖 NavHost 与 Dock）
             }
         }
+
+        // 提示音响一下：四周一圈淡光。叠在 Scaffold 之上且不加 clickable，不挡任何交互。
+        if (glowAlpha > 0.01f) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .border(
+                        width = 3.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f * glowAlpha),
+                    ),
+            )
+        }
     }
 }
 
@@ -564,3 +651,14 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
  * 悬浮 dock 为「滚动内容」预留下的底部余量：胶囊 56 + 上下边距 16 = 72，再加 16 呼吸。
  */
 val DOCK_CLEARANCE = 88.dp
+
+/**
+ * 悬浮 dock（+ 可能存在的迷你条）需要为滚动内容预留的底部余量。
+ *
+ * 页面一律读这个 CompositionLocal，不直接读 [DOCK_CLEARANCE] —— 迷你条出现时它会长高 48dp，
+ * 固定值会让最后一张卡片被压住。
+ */
+val LocalDockClearance = androidx.compose.runtime.staticCompositionLocalOf { DOCK_CLEARANCE }
+
+/** 迷你胶囊 40 + 与 dock 的 4 间距，再给 4 呼吸 */
+private val MINI_BAR_CLEARANCE = 48.dp

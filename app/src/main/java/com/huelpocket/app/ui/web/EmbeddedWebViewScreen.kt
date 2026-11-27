@@ -38,7 +38,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
+import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
@@ -626,7 +626,7 @@ fun EmbeddedWebViewScreen(
             }
 
             // Dock 是悬浮覆盖层，WebView 也不能被它永久压住内容
-            Spacer(Modifier.height(DOCK_CLEARANCE))
+            Spacer(Modifier.height(LocalDockClearance.current))
         }
     }
 }

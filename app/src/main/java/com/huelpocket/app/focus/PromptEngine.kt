@@ -13,15 +13,23 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.PromptPlanStore
+import com.huelpocket.app.data.repo.FocusRepository
+import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.PomodoroClock
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -58,6 +66,13 @@ data class StandaloneSnapshot(
     val pausedAt: Long = 0L,
     val running: Boolean = false,
     val config: RandomPromptConfig = RandomPromptConfig(),
+    /**
+     * 对应 `focus_sessions.id` 的行；0 = 这条会话还没写进统计（或写完已收尾）。
+     *
+     * 刻意和 [sessionId] 分开：sessionId 是提示引擎内部的会话号（= 开始时刻的毫秒），
+     * 直接当数据库主键会和番茄钟的记录撞车。
+     */
+    val focusSessionId: Long = 0L,
 ) {
     val idle: Boolean get() = sessionId <= 0L
 
@@ -81,6 +96,8 @@ class PromptEngine(
     private val prefs: FocusPrefsStore,
     private val plans: PromptPlanStore,
     private val notifier: PomodoroNotifications,
+    /** 写专注记录用。null = 不记账（单元测试与纯逻辑场景），生产环境由 AppGraph 注入 */
+    private val repo: FocusRepository? = null,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
 
@@ -89,12 +106,36 @@ class PromptEngine(
     @Volatile
     private var plan: PromptPlan? = null
 
-    /** 独立会话的墙钟快照（番茄钟跟随模式的快照由 PomodoroEngine 自管） */
-    @Volatile
-    private var standalone: StandaloneSnapshot? = null
+    /**
+     * 独立会话的墙钟快照（番茄钟跟随模式的快照由 PomodoroEngine 自管）。
+     *
+     * 底层是 StateFlow：界面要能订阅它才会随暂停/恢复/停止立刻刷新 ——
+     * 之前这里是普通字段，Compose 拿不到变更，于是「退出页面就失去掌控感」。
+     */
+    private val _standalone = MutableStateFlow<StandaloneSnapshot?>(null)
+    val standaloneSnapshot: StateFlow<StandaloneSnapshot?> = _standalone.asStateFlow()
+
+    private var standalone: StandaloneSnapshot?
+        get() = _standalone.value
+        set(value) {
+            _standalone.value = value
+        }
 
     private val _state = MutableStateFlow(PromptGuard.OFF)
     val state: StateFlow<PromptGuard> = _state.asStateFlow()
+
+    /** 独立会话的界面态（剩余时间 / 进度 / 下一条提示），全 App 共用这一份 */
+    private val _standaloneUi = MutableStateFlow(StandaloneUi())
+    val standaloneUi: StateFlow<StandaloneUi> = _standaloneUi.asStateFlow()
+
+    /** 每响一条提示音就 +1；界面据此做一次微交互（边缘微光） */
+    private val _beats = MutableSharedFlow<Int>(extraBufferCapacity = 4)
+    val beats: SharedFlow<Int> = _beats.asSharedFlow()
+
+    private var standaloneTicker: Job? = null
+
+    @Volatile
+    private var restored = false
 
     var lastError: String? = null
         private set
@@ -105,7 +146,8 @@ class PromptEngine(
     // ── 独立会话 ────────────────────────────────────────────────────────
 
     /**
-     * 独立开启一段随机提示。不写 Pomodoro Session、不进专注统计。
+     * 独立开启一段随机提示。不写 Pomodoro Session，但**会写一条 focus_sessions**——
+     * 否则随机提示音产生的专注时间在热力图里根本不存在。
      * 冲突时不静默覆盖：返回 [StartResult.Conflict]，由界面让用户选择。
      */
     suspend fun startStandalone(
@@ -125,8 +167,10 @@ class PromptEngine(
         if (s.running.not() || s.pausedAt > 0) return
         val paused = s.copy(running = false, pausedAt = now())
         standalone = paused
+        persistStandalone(paused)
         sendToMedia(FocusMediaService.ACTION_PAUSE)
         _state.value = PromptGuard.PAUSED
+        publishStandaloneUi()
     }
 
     fun resumeStandalone() {
@@ -135,17 +179,23 @@ class PromptEngine(
         val extra = (now() - s.pausedAt).coerceAtLeast(0L)
         val resumed = s.copy(running = true, pausedTotalMs = s.pausedTotalMs + extra, pausedAt = 0L)
         standalone = resumed
+        persistStandalone(resumed)
         val elapsed = resumed.elapsedMs(now())
         sendToMediaSeek(elapsed)
         sendToMedia(FocusMediaService.ACTION_RESUME)
+        // 不在这里自称为 RUNNING：真在播由播放器回报（init 里已接上 PromptRuntime.guard）
+        publishStandaloneUi()
     }
 
     fun stopStandalone() {
-        scope.launch { hardStop() }
+        // 用户点了停止就该立刻从界面上消失，不等 hardStop 的异步清理
+        val s = standalone
+        // 不能丢专注记录：这里要按实际走了多久结算，让 abandon 删了就没得结算了
+        abandonStandalone(dropFocusRecord = false)
+        settleFocusRecord(s, naturalEnd = false)
         _state.value = PromptGuard.STOPPED
+        scope.launch { hardStop() }
     }
-
-    val standaloneState: StandaloneSnapshot? get() = standalone
 
     // ── 番茄钟跟随 ──────────────────────────────────────────────────────
 
@@ -236,7 +286,20 @@ class PromptEngine(
         plans.save(newPlan)
 
         if (owner == PromptOwner.STANDALONE) {
-            standalone = StandaloneSnapshot(
+            // 随机提示音也进专注统计：没有这条记录，首页热力图永远不会因为提示音变亮
+            val tag = clean.tagName.trim()
+            val focusId = runCatching {
+                repo?.startSession(
+                    phase = Phase.FOCUS,
+                    tagId = clean.tagId.takeIf { it > 0L },
+                    tagName = tag.ifBlank { FocusStats.DEFAULT_SUBJECT },
+                    plannedSeconds = durationSeconds,
+                    startedAt = now() - elapsedMs,
+                    contextRef = CONTEXT_REF_PROMPT,
+                )
+            }.getOrNull() ?: 0L
+
+            val snapshot = StandaloneSnapshot(
                 owner = owner,
                 sessionId = sessionId,
                 generationToken = bumpToken,
@@ -244,13 +307,27 @@ class PromptEngine(
                 plannedSeconds = durationSeconds,
                 running = true,
                 config = clean,
+                focusSessionId = focusId,
             )
+            standalone = snapshot
+            plans.saveStandalone(snapshot)
+            // 独立会话没有番茄钟的 ticker 替它记账，只能自己起一个
+            startStandaloneTicker()
+        } else if (standalone?.idle == false) {
+            // 番茄钟接管了：独立会话的倒计时已经没有意义，立即收掉，
+            // 否则界面上会同时出现两个倒计时。
+            // 但已经走的那段时间是真学了的，要结算进记录，不能连记录一起删。
+            val old = standalone
+            abandonStandalone(dropFocusRecord = false)
+            settleFocusRecord(old, naturalEnd = false)
         }
 
         if (offsets.isEmpty()) {
             android.util.Log.i(TAG, "offsets EMPTY: dur=$durationSeconds min=${clean.minMinutes} max=${clean.maxMinutes} seed=$seed")
             _state.value = PromptGuard.STOPPED
             notifier.noteNoRoomForPrompts()
+            // 独立会话没有提示可响就不该留一个空转的倒计时给用户
+            if (owner == PromptOwner.STANDALONE) abandonStandalone()
             return
         }
 
@@ -259,6 +336,7 @@ class PromptEngine(
             lastError = "素材时长读取失败：${sound.label}"
             _state.value = PromptGuard.ERROR
             notifier.promptTrackFailed()
+            if (owner == PromptOwner.STANDALONE) abandonStandalone()
             return
         }
         android.util.Log.i(TAG, "offsets=$offsets sound=${sound.stableId} durationMs=$durationMs")
@@ -285,6 +363,7 @@ class PromptEngine(
 
         // 兜底闹钟照常排（正常媒体在播时它只校正不发声）
         scheduleNextAlarm(newPlan, elapsedMs)
+        publishStandaloneUi()
     }
 
     /**
@@ -300,6 +379,8 @@ class PromptEngine(
         scope.launch { plans.save(outcome.plan) }
         if (outcome.soundNow) notifier.postFallbackChime()
         if (outcome.skipped > 0) notifier.noteSkippedPrompts(outcome.skipped)
+        // 至少有一条提示被消费了：让界面做一次微交互
+        _beats.tryEmit(outcome.plan.nextPromptIndex)
     }
 
     /** 播放器报错 / 被系统停掉：如实降级并立刻排兜底闹钟 */
@@ -340,6 +421,11 @@ class PromptEngine(
 
     /** 进程恢复：计划还在、会话还活着就把媒体链路拉回来 */
     suspend fun restore() {
+        // 番茄钟启动时会调一次、App 启动时又调一次，只该真正做一次
+        if (restored) return
+        restored = true
+        // 先接独立会话：它自己带墙钟起点，不需要媒体链路也能算准剩余时间
+        restoreStandalone()
         val p = plans.load()
         if (p.sessionId <= 0) {
             _state.value = PromptGuard.OFF
@@ -381,10 +467,26 @@ class PromptEngine(
             _state.value = PromptGuard.DEGRADED
         }
         scheduleNextAlarm(p, elapsedMs)
+        // 独立会话的倒计时也跟着状态变化刷新（例如准备中 → 运行中）
+        publishStandaloneUi()
     }
 
     init {
         PromptEngineHolder.engine = this
+        // 音频保障的真相在播放器那头（[PromptRuntime]），引擎自己只知道"我下了什么指令"。
+        // 不把这层桥接起来，界面就会一直停在"准备中"—— 用户看到的必须是播放器的真实状态。
+        scope.launch {
+            PromptRuntime.guard.collect { g ->
+                val cur = _state.value
+                // 播放器只对"准备中/运行中/暂停/出错/降级"有发言权：
+                // OFF 是引擎的"没有会话"，STOPPED 是引擎自己的收尾，都不该被它覆盖
+                if (cur == PromptGuard.OFF || g == PromptGuard.STOPPED) return@collect
+                if (g != cur) {
+                    _state.value = g
+                    if (standalone?.idle == false) publishStandaloneUi()
+                }
+            }
+        }
     }
 
     /**
@@ -471,8 +573,178 @@ class PromptEngine(
         alarms().cancelNext()
         sendToMedia(FocusMediaService.ACTION_STOP)
         plans.clear()
+        plans.clearStandalone()
         plan = null
         standalone = null
+        standaloneTicker?.cancel()
+        standaloneTicker = null
+        _standaloneUi.value = StandaloneUi()
+    }
+
+    // ── 独立会话的心跳与界面态 ──────────────────────────────────────────
+
+    /**
+     * 独立会话的 1 秒心跳：推进计划游标 + 刷新界面态 + 时长走完自动收尾。
+     * 与 [PomodoroEngine] 的 ticker 同一种写法（CoroutineScope + delay），不用 Handler。
+     */
+    private fun startStandaloneTicker() {
+        if (standaloneTicker?.isActive == true) return
+        standaloneTicker = scope.launch {
+            while (isActive) {
+                val s = standalone
+                if (s == null || s.idle) break
+                // 计划已被别的会话（番茄钟跟随）接管：本段的倒计时已经没有意义了，
+                // 但不能去动那份计划 —— 游标是共用的
+                if (plan?.sessionId != s.sessionId) {
+                    // 已经走过的那段要结算进记录，不能白学
+                    abandonStandalone(dropFocusRecord = false)
+                    settleFocusRecord(s, naturalEnd = false)
+                    break
+                }
+                val nowMs = now()
+                val elapsedSec = (s.elapsedMs(nowMs) / 1000L).toInt()
+                // 暂停时时间不推进，也就不该消费提示
+                if (s.running) onTick(elapsedSec)
+                publishStandaloneUi()
+                if (elapsedSec >= s.plannedSeconds) {
+                    finishStandalone()
+                    break
+                }
+                delay(STANDALONE_TICK_MS)
+            }
+            standaloneTicker = null
+        }
+    }
+
+    private fun publishStandaloneUi() {
+        val s = standalone
+        if (s == null || s.idle) {
+            _standaloneUi.value = StandaloneUi()
+            return
+        }
+        // 媒体真的在播时不该继续显示"准备中"：界面说的是事实，不是刚发出的指令
+        val guard = if (_state.value == PromptGuard.PREPARING && mediaPlaying()) {
+            PromptGuard.RUNNING
+        } else {
+            _state.value
+        }
+        _standaloneUi.value = StandaloneUiFactory.of(s, plan, now()).copy(guard = guard)
+    }
+
+    /** 计划时长走完：语义等同用户点停止，只是由时间触发 */
+    private fun finishStandalone() {
+        val s = standalone
+        // 调用方就是 ticker 自己：这里不 cancel 它，循环随后 break 并清空句柄
+        standalone = null
+        _standaloneUi.value = StandaloneUi()
+        _state.value = PromptGuard.STOPPED
+        settleFocusRecord(s, naturalEnd = true)
+        scope.launch { hardStop() }
+    }
+
+    /**
+     * 把独立会话结算成一条已完成的专注记录。
+     *
+     * `completed` 恒为 false：这个字段只被 [FocusStats.totals] 用来数"番茄个数"，
+     * 随机提示音不是番茄，标成完成会让首页的"N 个番茄"虚高。
+     * 但 `actualSeconds` 照记 —— 时长才是热力图和科目分布要的东西。
+     *
+     * 具体该记多少秒由 [StandaloneUiFactory.settle] 算，口径见那里。
+     */
+    private fun settleFocusRecord(s: StandaloneSnapshot?, naturalEnd: Boolean) {
+        val id = s?.focusSessionId ?: 0L
+        if (id <= 0L) return
+        val endMs = now()
+        when (val settle = StandaloneUiFactory.settle(s, endMs)) {
+            // 一秒都没走完就结束（点错了 / 素材坏了）：不留记录
+            StandaloneSettle.Drop -> scope.launch { runCatching { repo?.deleteSession(id) } }
+            is StandaloneSettle.Close -> scope.launch {
+                runCatching { repo?.finishSession(id, endMs, settle.actualSeconds, completed = false) }
+            }
+        }
+    }
+    private fun persistStandalone(snapshot: StandaloneSnapshot?) {
+        scope.launch { plans.saveStandalone(snapshot) }
+    }
+
+    /** 会话没能真正跑起来（无提示可响 / 素材坏了）：清掉快照，别留空转的倒计时 */
+    private fun abandonStandalone(dropFocusRecord: Boolean = true) {
+        val abandonedId = standalone?.sessionId ?: 0L
+        val focusId = standalone?.focusSessionId ?: 0L
+        standaloneTicker?.cancel()
+        standaloneTicker = null
+        standalone = null
+        _standaloneUi.value = StandaloneUi()
+        scope.launch {
+            plans.clearStandalone()
+            // 刚建的那条专注记录如果一秒都没走，直接删掉 —— 留着就是一条永远"进行中"的僵尸。
+            // 但用户主动停止时不能删：那条记录正是马上要按实际时长结算的那条。
+            if (dropFocusRecord && focusId > 0L) runCatching { repo?.deleteSession(focusId) }
+            // 计划也属于这段会话的话一并清掉：留着它，下次启动 restore()
+            // 会为一个已经不存在的会话重建媒体序列
+            if (abandonedId > 0L && plan?.sessionId == abandonedId) {
+                plan = null
+                plans.clear()
+            }
+        }
+    }
+
+    /** 进程重启后把独立会话接回来；早就走完的直接清掉，不复活 */
+    private suspend fun restoreStandalone() {
+        val saved = runCatching { plans.loadStandalone() }.getOrNull() ?: return
+        // 番茄钟快照还在 = 那个会话才是当前主角，独立会话让位
+        if (runCatching { prefs.snapshot() }.getOrNull()?.idle == false) {
+            plans.clearStandalone()
+            return
+        }
+        if (saved.owner != PromptOwner.STANDALONE || saved.idle) {
+            plans.clearStandalone()
+            return
+        }
+        if (saved.elapsedMs(now()) >= saved.plannedSeconds * 1000L) {
+            // 进程被杀期间已经走完：补上结算，不然这段专注就从统计里蒸发了
+            runCatching {
+                val id = saved.focusSessionId
+                if (id > 0L) {
+                    repo?.finishSession(
+                        id = id,
+                        endedAt = saved.startedAt + saved.plannedSeconds * 1000L,
+                        actualSeconds = saved.plannedSeconds,
+                        completed = false,
+                    )
+                }
+            }
+            plans.clearStandalone()
+            return
+        }
+        // 计划没了只剩倒计时 = 不会响也不该留：宁可当成没跑过
+        val savedPlan = runCatching { plans.load() }.getOrNull()
+        if (savedPlan == null || savedPlan.sessionId != saved.sessionId) {
+            // 同理：已经走过的那段时长别丢，按实际结算
+            runCatching {
+                val id = saved.focusSessionId
+                val actual = (saved.elapsedMs(now()) / 1000L).toInt()
+                    .coerceIn(0, saved.plannedSeconds)
+                if (id > 0L && actual > 0) {
+                    repo?.finishSession(id, now(), actual, completed = false)
+                } else if (id > 0L) {
+                    repo?.deleteSession(id)
+                }
+            }
+            plans.clearStandalone()
+            return
+        }
+        // 记录已经被 closeUnfinished() 封了（进程被杀时番茄钟先一步 restore 了）：
+        // 这时不能把倒计时接回来 —— 否则界面上在跑、统计里已经结束，两边对不上
+        val stillOpen = runCatching { repo?.isOpen(saved.focusSessionId) ?: true }.getOrDefault(true)
+        if (!stillOpen) {
+            plans.clearStandalone()
+            return
+        }
+        plan = savedPlan
+        standalone = saved
+        publishStandaloneUi()
+        startStandaloneTicker()
     }
 
     private suspend fun scheduleNextAlarm(p: PromptPlan, elapsedMs: Long) {
@@ -512,6 +784,12 @@ class PromptEngine(
 
     companion object {
         const val TAG = "PromptEngine"
+
+        /** 独立提示音会话写进 focus_sessions 时打的标记，界面据此区分"不是番茄" */
+        const val CONTEXT_REF_PROMPT = "prompt_standalone"
+
+        /** 独立会话的心跳间隔；与 PomodoroEngine 的 500ms 不同：这里只需要秒级精度 */
+        private const val STANDALONE_TICK_MS = 1_000L
     }
 }
 

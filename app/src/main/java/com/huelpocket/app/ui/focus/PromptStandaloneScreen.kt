@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.material.icons.Icons
@@ -62,10 +63,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 @Composable
 fun PromptStandaloneScreen(
     onBack: () -> Unit = {},
+    onOpenRunning: () -> Unit = {},
     vm: FocusViewModel = viewModel(),
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val guard by vm.promptGuard.collectAsStateWithLifecycle()
+    val standalone by vm.standalone.collectAsStateWithLifecycle()
     val rp = ui.prefs.randomPrompts
 
     var duration by remember { mutableStateOf("90") }
@@ -75,10 +78,24 @@ fun PromptStandaloneScreen(
     var helpOpen by remember { mutableStateOf(false) }
     var conflict by remember { mutableStateOf<StartResult.Conflict?>(null) }
     var invalid by remember { mutableStateOf(false) }
+    // 非 null = 用户点了开始、等着选科目；值是要开始的时长（分钟）
+    var pickerFor by remember { mutableStateOf<Int?>(null) }
+    // 选完科目后真正要用的配置（科目属于本次会话，不是全局设置）
+    var pendingConfig by remember { mutableStateOf<RandomPromptConfig?>(null) }
     val uriHandler = LocalUriHandler.current
 
     val running = guard == PromptGuard.RUNNING || guard == PromptGuard.PREPARING || guard == PromptGuard.PAUSED
 
+    // 点「开始」后会话真的跑起来了就跳到全屏倒计时页。
+    // 只在"本页开始时还没跑"的情况下跳：从主页再进来时应该看到表单 + 「查看进行中」，不抢焦点。
+    val activeAtEntry = remember { standalone.active }
+    var jumped by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(standalone.active) {
+        if (standalone.active && !activeAtEntry && !jumped) {
+            jumped = true
+            onOpenRunning()
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -165,22 +182,19 @@ fun PromptStandaloneScreen(
                                         soundId = sound.stableId,
                                     )
                                     vm.saveRandomPrompts(config)
-                                    vm.startStandalone(dur, config, onConflict = { conflict = it })
+                                    // 先选科目再真的开始：科目是每段会话的选择，不是全局设置
+                                    pendingConfig = config
+                                    pickerFor = dur
                                 },
                                 modifier = Modifier.weight(1f),
                             ) { Text("开始") }
                         } else {
-                            if (guard == PromptGuard.PAUSED) {
-                                Button(
-                                    onClick = { vm.resumeStandalonePrompt() },
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("继续") }
-                            } else {
-                                Button(
-                                    onClick = { vm.pauseStandalonePrompt() },
-                                    modifier = Modifier.weight(1f),
-                                ) { Text("暂停") }
-                            }
+                            // 会话在跑（用户是回头进来的，不是刚点的开始）：先去全屏页看倒计时，
+                            // 暂停/停止那里也有；这里保留按钮是因为它就是这个页面原本的操作区
+                            Button(
+                                onClick = onOpenRunning,
+                                modifier = Modifier.weight(1f),
+                            ) { Text("查看进行中") }
                             OutlinedButton(
                                 onClick = { vm.stopStandalonePrompt() },
                                 modifier = Modifier.weight(1f),
@@ -189,7 +203,8 @@ fun PromptStandaloneScreen(
                     }
 
                     Text(
-                        "提示音会话独立于番茄钟运行，不写专注记录、不计入统计。",
+                        "提示音会话会记一条专注记录，计入首页热力图和科目统计。" +
+                            "停止时按实际走了多久记，暂停的时间不算。",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -252,19 +267,47 @@ fun PromptStandaloneScreen(
                 TextButton(onClick = {
                     vm.stopStandalonePrompt()
                     conflict = null
-                    // 替换后重试一次开始
-                    val dur = duration.toIntOrNull() ?: 90
-                    val config = RandomPromptConfig(
+                    // 替换后重新走一次"选科目 → 开始"，科目不能被静默丢掉
+                    pickerFor = duration.toIntOrNull() ?: 90
+                    pendingConfig = RandomPromptConfig(
                         enabled = true,
                         minMinutes = rpMin.toIntOrNull() ?: 3,
                         maxMinutes = rpMax.toIntOrNull() ?: 8,
                         soundId = sound.stableId,
                     )
-                    vm.startStandalone(dur, config, onConflict = { conflict = it })
                 }) { Text("替换并开始") }
             },
             dismissButton = {
                 TextButton(onClick = { conflict = null }) { Text("保持原样") }
+            },
+        )
+    }
+
+    // 选科目 → 带科目开始。抽屉关掉后状态立刻清空，避免旋转屏幕重复弹
+    val pickerMinutes = pickerFor
+    val pickerCfg = pendingConfig
+    if (pickerMinutes != null && pickerCfg != null) {
+        SubjectPickerSheet(
+            initialTagId = rp.tagId.takeIf { it > 0L },
+            initialTagName = rp.tagName,
+            onDismiss = {
+                pickerFor = null
+                pendingConfig = null
+            },
+            onConfirm = { tagId, tagName ->
+                val cfg = pickerCfg.copy(
+                    tagId = tagId ?: 0L,
+                    tagName = tagName,
+                )
+                pickerFor = null
+                pendingConfig = null
+                vm.saveRandomPrompts(cfg)
+                vm.startStandalone(
+                    durationMinutes = pickerMinutes,
+                    config = cfg,
+                    onConflict = { conflict = it },
+                    onStarted = { /* 跳转由上面的 activeAtEntry 逻辑负责 */ },
+                )
             },
         )
     }

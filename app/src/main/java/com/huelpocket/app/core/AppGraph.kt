@@ -142,6 +142,7 @@ object AppGraph {
             prefs = focusPrefsStore,
             plans = promptPlanStore,
             notifier = pomodoroNotifications,
+            repo = focusRepository,   // 随机提示音也要进专注统计
         )
     }
 
