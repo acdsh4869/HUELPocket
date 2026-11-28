@@ -60,16 +60,31 @@ class PromptTimeline(
 
     private val hasStartClip: Boolean get() = startClipMs > 0 && offsetsMs.isNotEmpty()
 
-    /** 条目 [index] 是不是真正的提示音素材（而不是静音或启动音） */
-    fun isClipItem(index: Int): Boolean {
-        if (index < startShift) return false
-        if (index >= itemCount - 1) return false
-        return (index - startShift) % 2 == 1
+    /**
+     * 条目 [index] 的种类。
+     *
+     * 以前这里靠「下标奇偶 + startShift 平移」隐式推导，结果启动音被当成静音
+     * （`index < startShift` 直接返回 false，于是落到静音分支），点「开始」响的
+     * 其实是 679ms 空白 —— 监听器里 `isPlaying=true`、`items` 也对得上，但没声音。
+     * 所以改成显式枚举：谁能出声、谁不能，一眼可见，不用心算平移。
+     */
+    fun itemKindAt(index: Int): PromptItemKind = when {
+        index < 0 || index >= itemCount -> PromptItemKind.SILENCE
+        // 启动音在最前面，它是真素材（要出声），不是静音
+        hasStartClip && index == 0 -> PromptItemKind.START_CLIP
+        // 收尾静音：最后一条，补到 totalMs
+        index == itemCount - 1 -> PromptItemKind.SILENCE
+        (index - startShift) % 2 == 0 -> PromptItemKind.SILENCE
+        else -> PromptItemKind.CLIP
     }
+
+    /** 条目 [index] 是否要出声（启动音或计划内提示音） */
+    fun isClipItem(index: Int): Boolean = itemKindAt(index) != PromptItemKind.SILENCE
 
     /**
      * 条目 [index] 对应的提示音序号（0 起，即 [offsetsMs] 的下标）。
-     * 只有 [isClipItem] 为 true 的条目才有意义。
+     * 只有 [itemKindAt] 为 [PromptItemKind.CLIP] 的条目才有意义；
+     * [PromptItemKind.START_CLIP] 不属于任何计划内的提示音。
      */
     fun clipIndexAt(index: Int): Int = (index - startShift) / 2
 
@@ -140,8 +155,8 @@ class PromptTimeline(
     /** 某个全局时刻是否正落在提示音条目里（用于判断"这一声该不该响"） */
     fun isInsideClip(elapsedMs: Long): Boolean {
         val (index, _) = locate(elapsedMs)
-        if (index < startShift) return false
-        return (index - startShift) % 2 == 1
+        // 启动音也算"在响"：它确实出声，不该被当成静音
+        return itemKindAt(index) != PromptItemKind.SILENCE
     }
 
     /** 某个全局时刻是否正落在启动音里 */
@@ -165,4 +180,21 @@ class PromptTimeline(
             startClipMs = startClipMs,
         )
     }
+}
+
+/**
+ * 时间轴条目的种类。
+ *
+ * 存在这个枚举的理由：三种条目在播放列表里的处理**互不相同**，
+ * 靠下标算术隐式区分出过一次真实事故（启动音被当成静音，点开始没声音）。
+ */
+enum class PromptItemKind {
+    /** 静音段（含收尾静音）：不进音频源，或进 SilenceMediaSource */
+    SILENCE,
+
+    /** 会话开头那一声「已启动」，用第二声音色 */
+    START_CLIP,
+
+    /** 计划内的提示音（第一声 / 第二声交替） */
+    CLIP,
 }

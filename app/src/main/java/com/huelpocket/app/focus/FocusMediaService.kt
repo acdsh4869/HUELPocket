@@ -101,6 +101,25 @@ class FocusMediaService : MediaSessionService() {
                     PromptRuntime.setGuard(PromptGuard.ERROR)
                     PromptEngineHolder.reportFailure(error.errorCodeName)
                 }
+
+                /**
+                 * 条目切换日志：这是「到底有没有真的在放素材」的唯一可靠证据。
+                 *
+                 * 之前的排查里，`isPlaying=true` + `items` 对得上，却被当成“在出声”——
+                 * 实际上那个条目是个 SilenceMediaSource。所以这里把条目序号和
+                 * 是否落在素材上一起打出来，静音条目与素材条目一眼可辨。
+                 */
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    val idx = exo.currentMediaItemIndex
+                    val tl = timeline
+                    val kind = tl?.itemKindAt(idx)?.name ?: "?"
+                    android.util.Log.i(
+                        "FocusMedia",
+                        "transition → item=$idx/${
+                            (exo.mediaItemCount - 1).coerceAtLeast(0)
+                        } kind=$kind reason=$reason playing=${exo.isPlaying}",
+                    )
+                }
             },
         )
         player = exo
@@ -167,9 +186,13 @@ class FocusMediaService : MediaSessionService() {
                 // 启动音：用「第二声」的音色（清亮、提示“已开始”），
                 // 不传或为 0 时（恢复会话）不插启动音
                 val startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L)
-                val sources = buildMediaSources(tl) { clipIndex ->
-                    if (clipIndex % 2 == 0) firstFactory() else secondFactory()
-                }
+                android.util.Log.i(
+                    TAG,
+                    "ACTION_START resFirst=$resId resSecond=$resIdSecond offsets=${offsets.size} " +
+                        "startClip=${startClipMs}ms total=${totalSeconds}s elapsed=${startElapsedMs}ms " +
+                        "mediaVolume=${mediaVolumePercent()}%",
+                )
+                val sources = buildMediaSources(tl, firstFactory, secondFactory)
 
                 // 交替的静音与素材条目：只有 clip 是真的，静音是合成 MediaSource
                 exo.setMediaSources(sources)
@@ -267,37 +290,79 @@ class FocusMediaService : MediaSessionService() {
     private fun clipMediaSourceFactory(resId: Int): () -> ProgressiveMediaSource {
         val dataSourceFactory = DefaultDataSource.Factory(this)
         val uri = RawResourceDataSource.buildRawResourceUri(resId)
+        android.util.Log.i(TAG, "clipMediaSource resId=$resId uri=$uri")
         return {
             ProgressiveMediaSource.Factory(dataSourceFactory)
                 .createMediaSource(MediaItem.fromUri(uri))
         }
     }
 
+    /** 当前媒体音量百分比；日志用，拿不到就当 100 不干扰判定 */
+    private fun mediaVolumePercent(): Int = runCatching {
+        val am = getSystemService(android.content.Context.AUDIO_SERVICE) as? android.media.AudioManager
+            ?: return 100
+        val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+        val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+        if (max > 0) cur * 100 / max else 100
+    }.getOrDefault(100)
+
     /**
      * 交替条目：静音段 → 素材 → 静音段 → 素材 → … → 收尾静音。
      * 每段静音长度由 [PromptTimeline] 算好，保证素材起点严格落在随机时刻上。
      *
-     * [clipFactory] 的参数是**提示音序号**（0 起），不是时间轴条目序号。
-     * 时间轴条目里偶数位是静音、奇数位是提示音，所以序号 = i / 2。
-     * 序号奇偶对应「一组两声」里的第几声：偶数第一声、奇数第二声。
+     * 三种条目分开处理（[PromptItemKind]）：
+     * - `SILENCE` → `SilenceMediaSource`（时长为 0 的不进列表，否则会卡住播放器）
+     * - `START_CLIP` → **启动音素材**（第二声音色）
+     * - `CLIP` → 按序号奇偶取第一声/第二声
      *
-     * 有启动音时，条目 0 就是它，后续奇偶性整体平移 —— 平移由
-     * [PromptTimeline.itemDurationMs] 负责，这里只跟着“时长 > 0 就是真素材”走。
+     * 以前这里用 `isClipItem` 二分，启动音被归到“非素材”一侧、当静音播掉了，
+     * 于是点「开始」只有 679ms 空白：监听器上 `isPlaying=true`、`items` 也加了一条，
+     * 唯独没声音。三种类型必须显式区分。
      */
     private fun buildMediaSources(
         tl: PromptTimeline,
-        clipFactory: (Int) -> MediaSource,
+        firstFactory: () -> MediaSource,
+        secondFactory: () -> MediaSource,
     ): List<MediaSource> {
         val sources = ArrayList<MediaSource>(tl.itemCount)
         for (i in 0 until tl.itemCount) {
             val dur = tl.itemDurationMs(i)
-            if (tl.isClipItem(i)) {
-                sources += clipFactory(tl.clipIndexAt(i))
-            } else if (dur > 0) {
-                // SilenceMediaSource 的参数单位是微秒，dur 本身是毫秒
-                sources += SilenceMediaSource(dur * 1000L)
+            when (tl.itemKindAt(i)) {
+                PromptItemKind.START_CLIP -> {
+                    // 启动音用第二声的音色（清亮，不像“该休息了”的提示）
+                    sources += secondFactory()
+                    android.util.Log.i(
+                        TAG,
+                        "source[$i]=START_CLIP dur=${dur}ms → second sound",
+                    )
+                }
+
+                PromptItemKind.CLIP -> {
+                    val clipIndex = tl.clipIndexAt(i)
+                    val isFirst = clipIndex % 2 == 0
+                    sources += if (isFirst) firstFactory() else secondFactory()
+                    if (clipIndex < LOG_SOURCE_DETAIL_LIMIT) {
+                        android.util.Log.i(
+                            TAG,
+                            "source[$i]=CLIP#$clipIndex dur=${dur}ms → ${if (isFirst) "first" else "second"}",
+                        )
+                    }
+                }
+
+                PromptItemKind.SILENCE -> {
+                    // 0 时长静音不进列表：SilenceMediaSource(0) 是空条目，只会把播放器卡住
+                    if (dur > 0) {
+                        // SilenceMediaSource 的参数单位是微秒，dur 本身是毫秒
+                        sources += SilenceMediaSource(dur * 1000L)
+                    }
+                }
             }
         }
+        android.util.Log.i(
+            TAG,
+            "playlist built: timelineItems=${tl.itemCount} playlistItems=${sources.size} " +
+                "startClip=${tl.startClipMs}ms",
+        )
         return sources
     }
 
@@ -331,6 +396,11 @@ class FocusMediaService : MediaSessionService() {
     }
 
     companion object {
+        private const val TAG = "FocusMedia"
+
+        /** 播放列表逐条日志只打前几条，避免 58 行刷屏 */
+        private const val LOG_SOURCE_DETAIL_LIMIT = 4
+
         const val ACTION_START = "com.huelpocket.app.focus.MEDIA_START"
         const val ACTION_RESUME = "com.huelpocket.app.focus.MEDIA_RESUME"
         const val ACTION_PAUSE = "com.huelpocket.app.focus.MEDIA_PAUSE"

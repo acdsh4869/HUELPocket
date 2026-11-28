@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.provider.Settings
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -35,57 +35,80 @@ import androidx.compose.ui.unit.dp
 /**
  * 「媒体音量过低」提醒。
  *
- * ## 为什么需要它
+ * ## 为什么阈值要克制
  *
- * 实测机型（vivo PD2307，15 档音量）第 5 档的线性幅度只有约 2%（-33dB）。
- * 提示音本身只有 0.25–1.65 秒、峰值 -2.4~-7.6dB，叠在 2% 上几乎听不见，
- * 用户很容易判定成「功能坏了」—— 而实际代码、解码、播放链路全都正常。
+ * 早先阈值定在 60%，结果适得其反：提示音确实需要一点音量才听得清，
+ * 用户照提示把媒体音量拉满，**切去看网课/视频就炸耳**。
+ * 这等于把「听不清提示音」的小问题，换成了「戴耳机被吓一跳」的大问题。
  *
- * 所以这里不是「锦上添花的提示」，而是把「没声音」这件事从
- * **无从判断的沉默** 变成 **一眼能看懂的原因**。
+ * 现在的分级：
  *
- * ## 判定阈值
+ * | 媒体音量 | 表现 |
+ * | --- | --- |
+ * | `== 0%` | 明确的静音警告：这时**一定**听不到，必须说 |
+ * | `1% ~ 15%` | 轻量提示：确实偏低，但不必渲染成故障 |
+ * | `> 15%` | 不提示。素材峰值已归一到约 -2.5dB，正常音量下足够清楚 |
  *
- * 低于 [LOW_VOLUME_PERCENT] 才提示。取 60% 而不是 50%：
- * 15 档下的第 9 档是 60%，再低（第 8 档 = 8.9% 幅度）提示音在户外基本听不清。
+ * 15% 这个界取自实测：15 档机型第 3 档是 20%，第 2 档是 13% —— 从第 2 档起
+ * 就该提醒，第 3 档（20%）已经是「小声但能听清」的区间，不必再劝。
  */
 @Composable
-fun LowMediaVolumeHint(
-    modifier: Modifier = Modifier,
-    /** 低于这个百分比就显示提醒 */
-    thresholdPercent: Int = LOW_VOLUME_PERCENT,
-) {
+fun LowMediaVolumeHint(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val percent = rememberMediaVolumePercent(context)
+    val percent = rememberMediaVolumePercent(context) ?: return
 
-    if (percent == null || percent >= thresholdPercent) return
+    val level = MediaVolumeLevel.of(percent)
+    if (level == MediaVolumeLevel.OK) return
+
+    val muted = level == MediaVolumeLevel.MUTED
 
     Card(
         modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            containerColor = if (muted) {
+                // 静音是真的听不到，用 error 容器把这件事说清楚
+                MaterialTheme.colorScheme.errorContainer
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            },
         ),
     ) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    Icons.Filled.VolumeOff,
+                    imageVector = if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp),
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    tint = if (muted) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "媒体音量仅 $percent%",
+                    text = if (muted) "媒体音量已静音" else "媒体音量偏低（$percent%）",
                     style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                    color = if (muted) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
                 )
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "提示音很轻，这个音量下可能几乎听不见。请按音量键调高「媒体」音量，或点下方试听确认。",
+                text = if (muted) {
+                    "当前媒体音量为 0，提示音完全听不到。请调高「媒体」音量后再开始。"
+                } else {
+                    "提示音可能偏轻。调到能听清即可，不必拉满 —— 拉太高会让网课和视频很吵。"
+                },
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                color = if (muted) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onSecondaryContainer
+                },
             )
             TextButton(
                 onClick = { runCatching { context.openVolumeSettings() } },
@@ -94,8 +117,40 @@ fun LowMediaVolumeHint(
                     vertical = 4.dp,
                 ),
             ) {
-                Text("去调音量", style = MaterialTheme.typography.labelMedium)
+                Text(
+                    text = "去调音量",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (muted) {
+                        MaterialTheme.colorScheme.onErrorContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                )
             }
+        }
+    }
+}
+
+/** 媒体音量的三档分级；纯函数，方便单测钉住阈值 */
+enum class MediaVolumeLevel {
+    /** 0%：一定听不到 */
+    MUTED,
+
+    /** 1%–15%：偏低，轻量提示 */
+    LOW,
+
+    /** >15%：不提示 */
+    OK,
+    ;
+
+    companion object {
+        /** 低于等于这个百分比算「偏低」 */
+        const val LOW_MAX_PERCENT = 15
+
+        fun of(percent: Int): MediaVolumeLevel = when {
+            percent <= 0 -> MUTED
+            percent <= LOW_MAX_PERCENT -> LOW
+            else -> OK
         }
     }
 }
@@ -103,8 +158,7 @@ fun LowMediaVolumeHint(
 /**
  * 订阅媒体音量百分比（0–100），随系统音量变化实时更新。
  *
- * 用 [AudioManager] 的 `VOLUME_CHANGED_ACTION` 广播而不是轮询：
- * 用户按音量键时能立刻反映到界面上，不用等下一次重组。
+ * 用音量变化广播而不是轮询：用户按音量键时能立刻反映到界面上，不用等下一次重组。
  */
 @Composable
 private fun rememberMediaVolumePercent(context: Context): Int? {
@@ -129,7 +183,6 @@ private fun rememberMediaVolumePercent(context: Context): Int? {
             }
         }
         val filter = android.content.IntentFilter(VOLUME_CHANGED_ACTION)
-        // Android 14+ 对未注册的 receiver 要求显式导出标志
         androidx.core.content.ContextCompat.registerReceiver(
             context,
             receiver,
@@ -156,9 +209,6 @@ private fun Context.openVolumeSettings() {
         )
     }
 }
-
-/** 低于这个百分比就认为提示音可能听不清 */
-const val LOW_VOLUME_PERCENT = 60
 
 /**
  * 音量变化广播。
