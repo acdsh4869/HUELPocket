@@ -31,6 +31,7 @@ import java.io.File
  * 搅在一起会变成既不能单测也不能独立降级的巨型服务。
  * 资源保持只用播放器自己的 `WAKE_MODE_LOCAL`，**不额外申请 PARTIAL_WAKE_LOCK**。
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class FocusMediaService : MediaSessionService() {
 
     private var player: ExoPlayer? = null
@@ -466,8 +467,12 @@ class FocusMediaService : MediaSessionService() {
         val elapsed = elapsedForNotif(now)
         val breakLeft = timeline?.microBreakRemainingMs(elapsed)
         runCatching {
-            androidx.core.app.NotificationManagerCompat.from(this)
-                .notify(PROMPT_NOTIF_ID, buildSteadyNotification())
+            // 没有通知权限时 notify() 会抛 SecurityException（Android 13+ 需运行时授权）。
+            // 这里每秒都会被调到（微休息倒计时），不先判权限会让一次拒绝变成连环崩溃。
+            if (androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+                androidx.core.app.NotificationManagerCompat.from(this)
+                    .notify(PROMPT_NOTIF_ID, buildSteadyNotification())
+            }
         }
         cancelNotifTick()
         // 只有微休息的秒级倒数需要刷；等待阶段是 SystemUI 自己走表，不再唤醒进程

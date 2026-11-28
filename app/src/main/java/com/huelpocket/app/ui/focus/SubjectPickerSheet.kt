@@ -60,9 +60,12 @@ fun SubjectPickerSheet(
     val scope = rememberCoroutineScope()
 
     // 数据自己取：FocusViewModel 是番茄钟的 VM，塞进去会互相干扰
-    val tags by remember { AppGraph.focusRepository.observeTags() }
-        .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
-        .collectAsStateWithLifecycle()
+    // stateIn 必须也在 remember 里：只记住 flow 会让每次重组都新建一个 StateFlow，
+    // 旧的收集器泄漏着不停跑（lint: FlowOperatorInvokedInComposition）
+    val tags by remember(scope) {
+        AppGraph.focusRepository.observeTags()
+            .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    }.collectAsStateWithLifecycle()
 
     // 预选中：优先按 id 命中，退一步按名字命中（id 可能来自别的设备的旧记录）
     var selectedId by remember(initialTagId, initialTagName) { mutableStateOf(initialTagId ?: 0L) }
