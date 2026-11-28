@@ -350,10 +350,19 @@ class PromptEngine(
         }
         // 展开后的 offsets 是成对的：偶数下标第一声、奇数下标第二声
         val clipDurations = LongArray(offsets.size) { if (it % 2 == 0) firstMs else secondMs }
+
+        // ── 启动音：点「开始」立即响一声，让用户当场确认音量够不够 ──
+        // 只有“真正新开的会话”才响：从磁盘恢复（进程重建/开机）时 elapsedMs 已是正数，
+        // 那时用户不在期待“已启动”的反馈，再响一声反而是莫名其妙的噪音。
+        // 用第二声的音色（清亮、不像“该休息了”的提示）。
+        val startClipMs = if (owner == PromptOwner.STANDALONE && elapsedMs == 0L) secondMs else 0L
+
         android.util.Log.i(
             TAG,
-            "offsets=$offsets first=${sound.stableId}/${firstMs}ms second=${soundSecond.stableId}/${secondMs}ms",
+            "offsets=$offsets first=${sound.stableId}/${firstMs}ms second=${soundSecond.stableId}/${secondMs}ms " +
+                "startClip=${startClipMs}ms",
         )
+        logMediaVolumeHint("beginSession")
 
         _state.value = PromptGuard.PREPARING
         lastError = null
@@ -366,6 +375,7 @@ class PromptEngine(
             .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(offsets))
             .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
             .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, durationSeconds)
+            .putExtra(FocusMediaService.EXTRA_START_CLIP_MS, startClipMs)
             .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
             .putExtra(FocusMediaService.EXTRA_PLAY, true)
         try {
@@ -532,8 +542,13 @@ class PromptEngine(
      */
     fun preview(soundId: String) {
         val which = FocusPromptSound.of(soundId)
+        logMediaVolumeHint("preview(${which.stableId})")
         scope.launch {
-            val id = obtainPreviewSoundId(which) ?: return@launch
+            val id = obtainPreviewSoundId(which)
+            if (id == null) {
+                android.util.Log.w(TAG, "preview ${which.stableId} 加载失败，无声")
+                return@launch
+            }
             withContext(Dispatchers.Main) {
                 val pool = previewPool ?: return@withContext
                 // 先停掉上一个：连点两个音色时不应该听到两个音叠在一起
@@ -541,6 +556,10 @@ class PromptEngine(
                 previewStreamId = runCatching {
                     pool.play(id, PREVIEW_VOLUME, PREVIEW_VOLUME, 1, 0, 1f)
                 }.getOrNull()?.takeIf { it != 0 }
+                // play() 返回 0 表示没播（流数超限/参数非法），别当成功
+                if (previewStreamId == null) {
+                    android.util.Log.w(TAG, "preview ${which.stableId} play() 返回 0，未出声")
+                }
             }
         }
     }
@@ -638,6 +657,30 @@ class PromptEngine(
     private fun nextStandaloneId(): Long = now()  // 时间戳做 id，够唯一
 
     private fun mediaPlaying(): Boolean = PromptRuntime.mediaActive && FocusMediaService.isAlive
+
+    /**
+     * 把当前媒体音量打进日志。
+     *
+     * 排查「没声音」时最费时间的一步是分不清「代码没播」还是「音量太小」。
+     * 实测 15 档音量下第 5 档只有约 2% 的线性幅度（-33dB）—— 提示音本身又短，
+     * 很容易被当成 Bug。所以每次开始会话/试听都把档位和百分比记一笔。
+     */
+    private fun logMediaVolumeHint(tag: String) {
+        runCatching {
+            val am = context.getSystemService(android.content.Context.AUDIO_SERVICE)
+                as? android.media.AudioManager ?: return@runCatching
+            val cur = am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
+            val max = am.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
+            val pct = if (max > 0) cur * 100 / max else 0
+            android.util.Log.i(TAG, "$tag mediaVolume=$cur/$max (${pct}%)")
+            if (pct < VOLUME_LOW_WARN_PERCENT) {
+                android.util.Log.w(
+                    TAG,
+                    "媒体音量仅 $pct%：提示音可能小到听不见，请按音量键调高媒体音量",
+                )
+            }
+        }
+    }
 
     /** 读取素材时长（毫秒）并缓存；失败返回 null（不静默） */
     private suspend fun clipDurationOf(sound: FocusPromptSound): Long? {
@@ -891,6 +934,9 @@ class PromptEngine(
          */
         private const val PREVIEW_MAX_STREAMS = 1
         private const val PREVIEW_VOLUME = 1.0f
+
+        /** 媒体音量低于这个百分比就在日志里告警（15 档下约第 9 档） */
+        private const val VOLUME_LOW_WARN_PERCENT = 60
     }
 }
 

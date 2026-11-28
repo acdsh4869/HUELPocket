@@ -45,6 +45,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.huelpocket.app.ui.components.LowMediaVolumeHint
 import com.huelpocket.app.ui.components.PromptHelpCard
 import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
@@ -425,6 +426,12 @@ fun PromptStandaloneScreen(
 
                         // 状态与主按钮之间 12dp：一个是「读数」一个是「操作」，贴太近按钮会像状态的一部分
                         Spacer(Modifier.height(12.dp))
+
+                        // 媒体音量过低时提前告知：不然用户会以为是提示音坏了
+                        if (!running) {
+                            LowMediaVolumeHint()
+                            Spacer(Modifier.height(12.dp))
+                        }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (!running) {

@@ -13,10 +13,19 @@ class PromptTimeline(
     val clipDurationsMs: List<Long>,
     /** 会话总时长（毫秒）；最后一条收尾静音补到这里 */
     val totalMs: Long,
+    /**
+     * 启动音：会话一开始就响的那一声，不占用 [offsetsMs] 的位置。
+     *
+     * 0 = 无启动音（恢复会话时传 0：用户不是刚点的开始，不该再响一次）。
+     * 它放在时间轴**最前面**、占满 [offsetMs] 之前的那段空白，所以不会挤掉任何
+     * 计划内的提示音，也不会让原有提示音的绝对时刻发生位移。
+     */
+    val startClipMs: Long = 0L,
 ) {
     init {
         require(offsetsMs.size == clipDurationsMs.size) { "offsets/clips 长度不一致" }
         require(totalMs > 0) { "totalMs 必须为正" }
+        require(startClipMs >= 0) { "startClipMs 不能为负" }
         for (i in offsetsMs.indices) {
             require(clipDurationsMs[i] > 0) { "提示音时长必须为正" }
             if (i > 0) {
@@ -25,22 +34,53 @@ class PromptTimeline(
                 }
             }
         }
+        // 启动音必须塞得进第一段静音里，否则会和第一个提示音重叠
+        if (startClipMs > 0 && offsetsMs.isNotEmpty()) {
+            require(startClipMs <= offsetsMs[0]) {
+                "启动音（${startClipMs}ms）比第一段静音（${offsetsMs[0]}ms）还长，会压到第一个提示音"
+            }
+        }
     }
 
-    /** 播放列表条目数 = 静音与提示音交替，最后多一条收尾静音 */
-    val itemCount: Int get() = offsetsMs.size * 2 + 1
+    /** 播放列表条目数 = 静音与提示音交替，最后多一条收尾静音；有启动音时最前面再多一条 */
+    val itemCount: Int get() = startShift + offsetsMs.size * 2 + 1
 
     /** 第 [index] 个条目的时长（毫秒）；偶数下标 = 静音，奇数下标 = 提示音 */
     fun itemDurationMs(index: Int): Long = when {
         index < 0 || index >= itemCount -> 0L
+        hasStartClip && index == 0 -> startClipMs
         index == itemCount - 1 -> tailSilenceMs()
-        index % 2 == 0 -> silenceDurationMs(index / 2)
-        else -> clipDurationsMs[index / 2]
+        // 有启动音时，真正的条目从下标 1 起算，奇偶性整体平移
+        (index - startShift) % 2 == 0 -> silenceDurationMs((index - startShift) / 2)
+        else -> clipDurationsMs[(index - startShift) / 2]
     }
+
+    /** 启动音条目占掉的位置数（0 或 1） */
+    private val startShift: Int get() = if (hasStartClip) 1 else 0
+
+    private val hasStartClip: Boolean get() = startClipMs > 0 && offsetsMs.isNotEmpty()
+
+    /** 条目 [index] 是不是真正的提示音素材（而不是静音或启动音） */
+    fun isClipItem(index: Int): Boolean {
+        if (index < startShift) return false
+        if (index >= itemCount - 1) return false
+        return (index - startShift) % 2 == 1
+    }
+
+    /**
+     * 条目 [index] 对应的提示音序号（0 起，即 [offsetsMs] 的下标）。
+     * 只有 [isClipItem] 为 true 的条目才有意义。
+     */
+    fun clipIndexAt(index: Int): Int = (index - startShift) / 2
 
     /** 第 [silenceIndex] 段静音（0 起）的时长 */
     private fun silenceDurationMs(silenceIndex: Int): Long {
-        val start = if (silenceIndex == 0) 0L else offsetsMs[silenceIndex - 1] + clipDurationsMs[silenceIndex - 1]
+        val start = if (silenceIndex == 0) {
+            // 启动音吃掉了开头的一部分静音，剩余静音从它结束处算
+            startClipMs
+        } else {
+            offsetsMs[silenceIndex - 1] + clipDurationsMs[silenceIndex - 1]
+        }
         return (offsetsMs[silenceIndex] - start).coerceAtLeast(0L)
     }
 
@@ -49,6 +89,22 @@ class PromptTimeline(
         if (last == 0) return totalMs
         val afterLastClip = offsetsMs[last - 1] + clipDurationsMs[last - 1]
         return (totalMs - afterLastClip).coerceAtLeast(0L)
+    }
+
+    /**
+     * 时间轴条目下标 → **播放列表**下标。
+     *
+     * 两者不一定相等：时长为 0 的静音条目不会进播放列表（`SilenceMediaSource(0)` 是空条目，
+     * 只会把播放器卡住），而 [locate] / [itemStartMs] 是按时间轴下标算的。
+     * 启动音刚好占满第一段静音（或两条提示音首尾相接）时就会出现这种 0 时长静音，
+     * 不换算就会 seek 到错位置 —— 表现为“恢复后提示音提前/推迟响”。
+     */
+    fun playlistIndexAt(index: Int): Int {
+        var n = 0
+        for (i in 0 until index.coerceIn(0, itemCount)) {
+            if (itemDurationMs(i) > 0) n++
+        }
+        return n
     }
 
     /** 条目起点（在全局时间轴上的毫秒偏移） */
@@ -83,9 +139,14 @@ class PromptTimeline(
 
     /** 某个全局时刻是否正落在提示音条目里（用于判断"这一声该不该响"） */
     fun isInsideClip(elapsedMs: Long): Boolean {
-        val (index, pos) = locate(elapsedMs)
-        return index % 2 == 1
+        val (index, _) = locate(elapsedMs)
+        if (index < startShift) return false
+        return (index - startShift) % 2 == 1
     }
+
+    /** 某个全局时刻是否正落在启动音里 */
+    fun isInsideStartClip(elapsedMs: Long): Boolean =
+        hasStartClip && elapsedMs >= 0 && elapsedMs < startClipMs
 
     companion object {
         /**
@@ -96,10 +157,12 @@ class PromptTimeline(
             offsetsSeconds: List<Int>,
             clipDurationsMs: List<Long>,
             totalSeconds: Int,
+            startClipMs: Long = 0L,
         ): PromptTimeline = PromptTimeline(
             offsetsMs = offsetsSeconds.map { it * 1000L },
             clipDurationsMs = clipDurationsMs,
             totalMs = totalSeconds * 1000L,
+            startClipMs = startClipMs,
         )
     }
 }

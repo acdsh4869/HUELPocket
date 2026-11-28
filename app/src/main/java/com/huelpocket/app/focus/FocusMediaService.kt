@@ -158,10 +158,15 @@ class FocusMediaService : MediaSessionService() {
                     offsetsMs = offsets.map { it.toLong() * 1000L },
                     clipDurationsMs = clipDurations.toList(),
                     totalMs = totalSeconds.toLong() * 1000L,
+                    // 启动音塞在第一段静音里：不占用计划提示的位置，也不让后续时刻位移
+                    startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L),
                 )
                 timeline = tl
                 val firstFactory = clipMediaSourceFactory(resId)
                 val secondFactory = clipMediaSourceFactory(resIdSecond)
+                // 启动音：用「第二声」的音色（清亮、提示“已开始”），
+                // 不传或为 0 时（恢复会话）不插启动音
+                val startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L)
                 val sources = buildMediaSources(tl) { clipIndex ->
                     if (clipIndex % 2 == 0) firstFactory() else secondFactory()
                 }
@@ -275,6 +280,9 @@ class FocusMediaService : MediaSessionService() {
      * [clipFactory] 的参数是**提示音序号**（0 起），不是时间轴条目序号。
      * 时间轴条目里偶数位是静音、奇数位是提示音，所以序号 = i / 2。
      * 序号奇偶对应「一组两声」里的第几声：偶数第一声、奇数第二声。
+     *
+     * 有启动音时，条目 0 就是它，后续奇偶性整体平移 —— 平移由
+     * [PromptTimeline.itemDurationMs] 负责，这里只跟着“时长 > 0 就是真素材”走。
      */
     private fun buildMediaSources(
         tl: PromptTimeline,
@@ -283,13 +291,11 @@ class FocusMediaService : MediaSessionService() {
         val sources = ArrayList<MediaSource>(tl.itemCount)
         for (i in 0 until tl.itemCount) {
             val dur = tl.itemDurationMs(i)
-            if (i % 2 == 0) {
+            if (tl.isClipItem(i)) {
+                sources += clipFactory(tl.clipIndexAt(i))
+            } else if (dur > 0) {
                 // SilenceMediaSource 的参数单位是微秒，dur 本身是毫秒
-                if (dur > 0) {
-                    sources += SilenceMediaSource(dur * 1000L)
-                }
-            } else {
-                sources += clipFactory(i / 2)
+                sources += SilenceMediaSource(dur * 1000L)
             }
         }
         return sources
@@ -298,7 +304,8 @@ class FocusMediaService : MediaSessionService() {
     /** 墙钟 elapsed → (条目下标, 条目内位置)，跳过已经过去的提示不重播 */
     private fun seekToElapsed(exo: ExoPlayer, tl: PromptTimeline, elapsedMs: Long) {
         val (index, pos) = tl.locate(elapsedMs)
-        exo.seekTo(index, pos)
+        // 0 时长静音不进播放列表，下标要换算，否则 seek 会偏到别的条目
+        exo.seekTo(tl.playlistIndexAt(index), pos)
     }
 
     /** 常驻说明：告诉用户"随机提示保障在跑"，也满足 FGS 必须有通知的硬性要求 */
@@ -341,6 +348,9 @@ class FocusMediaService : MediaSessionService() {
         @Volatile
         var isAlive: Boolean = false
             private set
+
+        /** 启动音时长（ms）；>0 时在时间轴最前面插一声“会话已开始” */
+        const val EXTRA_START_CLIP_MS = "start_clip_ms"
 
         /** 手动前台通知的 ID：刻意避开番茄钟倒计时（1001）等既有 ID */
         const val PROMPT_NOTIF_ID = 1010
