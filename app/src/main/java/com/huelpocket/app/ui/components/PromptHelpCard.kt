@@ -31,18 +31,20 @@ import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
  * - 「原理」与「使用方法」之间用**分割线 + 16dp** 彻底隔开 ——
  *   这两部分是「为什么」和「怎么做」，读者通常只关心其中一个，
  *   整块文字连成一片会让人放弃阅读；
- * - 每组内部条目间距 10dp，靠间距差（16 vs 10）建立层级，不用再加小标题层级；
- * - 正文统一 `bodyMedium` **14sp**、行高 22sp（1.57×），符合全局字号层级；
+ * - 每组内部条目间距 **12dp**，靠间距差（16 vs 12）建立层级；
+ * - 正文统一 `bodyMedium` **14sp**、行高 21sp（**1.5×**）—— 长段中文密度高，
+ *   1.5 倍行高读起来最舒服，也正好是全局五级字号规范里 bodyMedium 的自然值；
  * - 原理条目「名称加粗 + 说明」在同一个 Text 里用 AnnotatedString 拼，
  *   这样换行时名称和说明是一个段落，不会各占一行。
  */
 @Composable
 fun PromptHelpCard(modifier: Modifier = Modifier) {
     // 每组内部条目间距
-    val itemGap = 10.dp
+    val itemGap = 12.dp
     // 两个大段之间的间距
     val sectionGap = 16.dp
-    val bodyLineHeight = 22.sp
+    // 1.5 倍行高（14sp × 1.5 = 21sp）
+    val bodyLineHeight = 21.sp
 
     GlassCard(modifier.fillMaxWidth()) {
         Column(Modifier.padding(20.dp)) {

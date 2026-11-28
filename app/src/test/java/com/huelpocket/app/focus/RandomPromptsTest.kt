@@ -2,6 +2,8 @@ package com.huelpocket.app.focus
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -58,6 +60,39 @@ class RandomPromptsTest {
     }
 
     // ── 边界与脏配置 ────────────────────────────────────────────────────
+
+    // ── 微休息秒数（restSeconds）────────────────────────────────────
+
+    @Test
+    fun `微休息默认 10 秒，与旧常量一致`() {
+        // 旧版本没存过这项，升级后行为必须不变
+        assertEquals(10, RandomPromptConfig().restSeconds)
+        assertEquals(10, RandomPrompts.MICRO_BREAK_SECONDS)
+    }
+
+    @Test
+    fun `微休息从配置生效，组内间隔跟着变`() {
+        val c = RandomPromptConfig(enabled = true, minMinutes = 5, maxMinutes = 5, restSeconds = 25)
+        val offsets = RandomPrompts.offsets(seed = 7L, focusSeconds = 30 * 60, config = c)
+        assertEquals(listOf(300, 325, 625, 650, 950, 975, 1275, 1300, 1600, 1625), offsets)
+    }
+
+    @Test
+    fun `微休息秒数被归一化到 1 到 300`() {
+        assertEquals(1, RandomPromptConfig(restSeconds = 0).sanitized().restSeconds)
+        assertEquals(1, RandomPromptConfig(restSeconds = -30).sanitized().restSeconds)
+        assertEquals(300, RandomPromptConfig(restSeconds = 9999).sanitized().restSeconds)
+        assertEquals(45, RandomPromptConfig(restSeconds = 45).sanitized().restSeconds)
+    }
+
+    @Test
+    fun `微休息变长会少响几组但不越界`() {
+        val focus = 30 * 60
+        val short = RandomPrompts.offsets(1L, focus, RandomPromptConfig(minMinutes = 3, maxMinutes = 3, restSeconds = 5))
+        val long = RandomPrompts.offsets(1L, focus, RandomPromptConfig(minMinutes = 3, maxMinutes = 3, restSeconds = 60))
+        assertTrue("微休息越长，同样的专注时长里能放下的组数越少", long.size < short.size)
+        long.forEach { at -> assertTrue("at=$at", at + RandomPrompts.PROMPT_SECONDS <= focus) }
+    }
 
     @Test
     fun `末尾提示连同音长不越过专注结束`() {
@@ -196,12 +231,12 @@ class RandomPromptsTest {
     // ── 音源选择 ────────────────────────────────────────────────────────
 
     @Test
-    fun `五款音源都能按 stableId 取回`() {
+    fun `七款音源都能按 stableId 取回`() {
         FocusPromptSound.entries.forEach { sound ->
             assertEquals(sound, FocusPromptSound.of(sound.stableId))
         }
-        // 默认是柔和双铃；未知 / 空 / 旧版本遗留 id 一律回退，绝不崩
-        assertEquals(FocusPromptSound.DING_DONG, FocusPromptSound.DEFAULT)
+        // 默认是空灵；未知 / 空 / null 一律回退，绝不崩
+        assertEquals(FocusPromptSound.KONGLING, FocusPromptSound.DEFAULT)
         assertEquals(FocusPromptSound.DEFAULT, FocusPromptSound.of("no_such_sound"))
         assertEquals(FocusPromptSound.DEFAULT, FocusPromptSound.of(""))
         assertEquals(FocusPromptSound.DEFAULT, FocusPromptSound.of(null))
@@ -227,15 +262,44 @@ class RandomPromptsTest {
     }
 
     @Test
-    fun `本轮固定低音单铃配清亮 Chime`() {
-        // 默认配置就是双声配对：第一声低沉、第二声清亮
+    fun `默认搭配是舒缓经典，且与预设常量一致`() {
+        // 默认配置必须落在某个预设上，否则用户一进来就看到「自定义」很困惑
         val d = RandomPromptConfig()
-        assertEquals(FocusPromptSound.LOW_DING.stableId, d.soundId)
-        assertEquals(FocusPromptSound.CHIME.stableId, d.soundIdSecond)
-        // 集中常量与默认值必须一致，否则后期放开时会两处打架
-        assertEquals(FocusPromptSound.LOW_DING, RandomPrompts.FIXED_FIRST_SOUND)
-        assertEquals(FocusPromptSound.CHIME, RandomPrompts.FIXED_SECOND_SOUND)
-        // 五款素材一个都不能少（本轮不选，但不能删）
-        assertEquals(5, FocusPromptSound.entries.size)
+        assertEquals(PromptPairPreset.CLASSIC.first.stableId, d.soundId)
+        assertEquals(PromptPairPreset.CLASSIC.second.stableId, d.soundIdSecond)
+        assertEquals(PromptPairPreset.CLASSIC, PromptPairPreset.of(d.soundId, d.soundIdSecond))
+        // 集中常量与默认值必须一致，否则两处会打架
+        assertEquals(PromptPairPreset.CLASSIC.first, RandomPrompts.FIXED_FIRST_SOUND)
+        assertEquals(PromptPairPreset.CLASSIC.second, RandomPrompts.FIXED_SECOND_SOUND)
+        // 七款素材一个都不能少（本轮 UI 全部可选）
+        assertEquals(7, FocusPromptSound.entries.size)
+    }
+
+    @Test
+    fun `预设组的两声必须音色不同`() {
+        // 用户闭着眼靠音色分辨「该歇」还是「该干活」，两声相同就失去意义
+        PromptPairPreset.entries.forEach { p ->
+            assertTrue("${p.label} 的两声不能相同", p.first != p.second)
+        }
+    }
+
+    @Test
+    fun `手动改任一声后不再命中任何预设`() {
+        val c = PromptPairPreset.CLASSIC
+        assertEquals(c, PromptPairPreset.of(c.first.stableId, c.second.stableId))
+        // 只改第一声
+        assertNull(PromptPairPreset.of(FocusPromptSound.MAOPAO.stableId, c.second.stableId))
+        // 只改第二声
+        assertNull(PromptPairPreset.of(c.first.stableId, FocusPromptSound.FENGQIN.stableId))
+    }
+
+    @Test
+    fun `旧配置的 legacy 音源 id 被映射到新素材`() {
+        // 升级后不能因为老 id 不存在就崩，也不能退化成默认值
+        assertNotNull(FocusPromptSound.of("ding_dong"))
+        assertNotNull(FocusPromptSound.of("chime"))
+        // 未知 id 才回退默认
+        assertEquals(FocusPromptSound.DEFAULT, FocusPromptSound.of("nonexistent"))
+        assertEquals(FocusPromptSound.DEFAULT, FocusPromptSound.of(null))
     }
 }

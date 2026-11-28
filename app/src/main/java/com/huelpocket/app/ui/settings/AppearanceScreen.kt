@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.rememberIsResumed
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -108,6 +109,11 @@ fun AppearanceScreen(
 ) {
     val prefs by vm.state.collectAsStateWithLifecycle()
 
+    // 退场淡出期间本页仍在组合树里且绘制在上层，点击会打到早已看不见的行上
+    // （实测：返回后立刻点一下，会命中本页的配色行把主题改掉）。
+    // 所以只有在 RESUMED（用户真的在看这一页）时才允许改主题。
+    val isResumed = rememberIsResumed()
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -137,7 +143,8 @@ fun AppearanceScreen(
                 DarkMode.entries.forEach { mode ->
                     FilterChip(
                         selected = prefs.darkMode == mode,
-                        onClick = { vm.setDarkMode(mode) },
+                        onClick = { if (isResumed) vm.setDarkMode(mode) },
+                        enabled = isResumed,
                         label = { Text(mode.label()) },
                     )
                 }
@@ -152,6 +159,7 @@ fun AppearanceScreen(
                             preset = preset,
                             selected = prefs.themePreset == preset,
                             dark = prefs.darkMode == DarkMode.DARK,
+                            enabled = isResumed,
                             onClick = { vm.setPreset(preset) },
                         )
                     }
@@ -182,13 +190,14 @@ private fun PresetRow(
     preset: ThemePreset,
     selected: Boolean,
     dark: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit,
 ) {
     val swatches = rememberPresetSwatches(preset, dark)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),

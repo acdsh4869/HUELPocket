@@ -69,6 +69,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.abs
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -119,10 +121,21 @@ enum class Destination(
 /**
  * tab 切换过渡的时长与曲线。
  *
- * 只在「两端都是 tab」时生效；任一端是二级页（登录/外观/专注/裁剪…）时返回 null，
- * 由 NavHost 用它自己的默认过渡（fadeIn/fadeOut 700ms），与改动前完全一致。
+ * 只在「两端都是 tab」时生效；任一端是二级页（登录/外观/专注/裁剪…）时走 [SECONDARY_ANIM_MS]。
  */
 private const val TAB_ANIM_MS = 240
+
+/**
+ * 二级页进/出时长。
+ *
+ * 之前这里没有显式声明，二级页用的是 NavHost 默认的 `fadeIn/fadeOut` **700ms**。
+ * 700ms 在真机上就是「点进去要等一下」「退出也要等一下」，
+ * 而 tab 切换特意调到了 240ms —— 两者放一起对比，拖沓感特别明显。
+ *
+ * 280ms：与 tab 的 240ms 同一量级（差 40ms，看不出不一致），
+ * 又足够长到不显得“硬切”（低于 200ms 淡入淡出会像闪一下）。
+ */
+private const val SECONDARY_ANIM_MS = 280
 
 /** 端点是 tab 时返回其在 dock 里的序号，否则 -1 */
 private fun tabIndexOf(entry: NavBackStackEntry): Int {
@@ -210,6 +223,23 @@ private fun tabShift(initial: NavBackStackEntry, target: NavBackStackEntry): Int
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.useHorizontalTabSlide(): Boolean =
     initialState.destination.route == Destination.SCHEDULE.route ||
         targetState.destination.route == Destination.SCHEDULE.route
+
+/**
+ * 二级页（任一端不是 tab）的入场：淡入 + 极轻微的上浮。
+ *
+ * 不用 `return null` 交给 NavHost 默认过渡 —— 那样就是 700ms 淡入淡出，太拖。
+ * 轻微上浮（屏高 4%）让“进入了新页面”这件事有方向感，而不是单纯的透明度变化。
+ */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.secondaryEnter(): EnterTransition =
+    fadeIn(tween(SECONDARY_ANIM_MS, easing = FastOutSlowInEasing)) +
+        slideInVertically(
+            animationSpec = tween(SECONDARY_ANIM_MS, easing = FastOutSlowInEasing),
+            initialOffsetY = { height -> height / 25 },
+        )
+
+/** 二级页出场：淡出，不位移 —— 退场还带位移会让人觉得页面在“跑”，反而慢 */
+private fun AnimatedContentTransitionScope<NavBackStackEntry>.secondaryExit(): ExitTransition =
+    fadeOut(tween(SECONDARY_ANIM_MS, easing = FastOutSlowInEasing))
 
 /** 新页入场：总览按 dock 方向横滑，其他 tab 从下方滑入，避免与课表网格手势冲突。 */
 private fun AnimatedContentTransitionScope<NavBackStackEntry>.tabEnter(): EnterTransition? {
@@ -316,8 +346,23 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
 
     // 独立随机提示音会话：迷你条与微光都订阅同一个 Flow
     val promptVm: PromptStatusViewModel = viewModel()
-    val promptUi by promptVm.ui.collectAsStateWithLifecycle()
-    val miniBarVisible = promptUi.active
+    // 顶层只关心“迷你条要不要出现”这一个布尔值。
+    //
+    // 之前直接订阅 `promptVm.ui`（整份 StandaloneUi，每秒随心跳刷新一次），
+    // 而它是在 AppNav 的 composable 作用域里被读取的 —— 于是会话运行期间
+    // **整个导航骨架每秒重组一次**（连带 CompositionLocalProvider、NavHost 重新执行），
+    // 只为了算一个 `active`。
+    //
+    // map + distinctUntilChanged 把每秒变化挡在门外：只有 active 真的翻转时才发一次，
+    // 其余每秒的 remainingSeconds / progress 变化不会触发顶层重组。
+    val miniBarVisible by remember(promptVm) {
+        promptVm.ui
+            .map { it.active }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+
+    // 迷你条本身的 UI（剩余时间 / 进度）不在这里订阅 —— 见 [PromptMiniBarSlot]，
+    // 否则每秒变化仍会把这个作用域标记为脏。
 
     // 提示音响一下 → 四周一次淡光；collect 到就置 1，700ms 后回落，交给 tween 做平滑
     var glow by remember { mutableStateOf(0f) }
@@ -378,6 +423,15 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                     NavHost(
                         navController = navController,
                         startDestination = Destination.SCHEDULE.route,
+                        // 二级页的默认过渡：280ms 淡入 + 极轻上浮。
+                        // 放在 NavHost 层而不是逐个 composable 写：
+                        // ① 二级页有十几个，逐个写必然漏；
+                        // ② tab 的 tabEnter()/tabExit() 在“任一端不是 tab”时返回 null，
+                        //    正好回退到这里 —— 一处定义就同时覆盖了「进二级页」和「从二级页返回」。
+                        enterTransition = { secondaryEnter() },
+                        exitTransition = { secondaryExit() },
+                        popEnterTransition = { secondaryEnter() },
+                        popExitTransition = { secondaryExit() },
                     ) {
                     composable(
                         route = Destination.SCHEDULE.route,
@@ -520,14 +574,13 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         if (miniBarVisible) {
-                            PromptMiniBar(
-                                ui = promptUi,
+                            // 把订阅关在独立 composable 里：promptUi 每秒变化只重组 PromptMiniBar 自身，
+                            // 不会连带重组外层 Column（dock）与 NavHost。
+                            PromptMiniBarSlot(
+                                vm = promptVm,
                                 onOpen = {
                                     navController.navigate(ROUTE_PROMPT_RUN) { launchSingleTop = true }
                                 },
-                                onPause = promptVm::pause,
-                                onResume = promptVm::resume,
-                                onStop = promptVm::stop,
                             )
                             Spacer(Modifier.height(4.dp))
                         }
@@ -666,3 +719,27 @@ val LocalDockClearance = androidx.compose.runtime.staticCompositionLocalOf { DOC
 
 /** 迷你胶囊 40 + 与 dock 的 4 间距，再给 4 呼吸 */
 private val MINI_BAR_CLEARANCE = 48.dp
+
+/**
+ * 迷你条的订阅隔离层。
+ *
+ * 单独抽一个 composable 是为了把「每秒一次的 StandaloneUi 变化」关在里面：
+ * 如果在 AppNav 里直接 `collectAsStateWithLifecycle` 再传 `ui` 给 PromptMiniBar，
+ * 那个 State 的读取点就在 AppNav 作用域，每秒都会让整个导航骨架重组。
+ *
+ * 现在读取点在这一层内部，重组范围只有它自己 + PromptMiniBar。
+ */
+@Composable
+private fun PromptMiniBarSlot(
+    vm: PromptStatusViewModel,
+    onOpen: () -> Unit,
+) {
+    val ui by vm.ui.collectAsStateWithLifecycle()
+    PromptMiniBar(
+        ui = ui,
+        onOpen = onOpen,
+        onPause = vm::pause,
+        onResume = vm::resume,
+        onStop = vm::stop,
+    )
+}

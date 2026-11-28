@@ -6,12 +6,14 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.data.prefs.FocusPrefs
 import com.huelpocket.app.data.prefs.FocusPrefsStore
+import com.huelpocket.app.data.prefs.PromptForm
 import com.huelpocket.app.data.prefs.TimerPreset
 import com.huelpocket.app.data.repo.FocusRepository
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.FocusSummary
 import com.huelpocket.app.domain.Phase
+import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PomodoroEngine
 import com.huelpocket.app.focus.PromptEngine
 import com.huelpocket.app.focus.PromptGuard
@@ -20,11 +22,15 @@ import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.focus.StandaloneUi
 import com.huelpocket.app.focus.TimerUi
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -43,6 +49,17 @@ data class FocusUiState(
     val displayTotalSeconds: Int
         get() = if (timer.idle) prefs.plannedSeconds(timer.phase) else timer.snapshot.plannedSeconds
 }
+
+/**
+ * 只依赖“记录”的那部分汇总。
+ *
+ * 单独一个类型是为了把重计算隔离在 [FocusViewModel.statsFlow] 里：
+ * 计时器 tick、偏好变化都不会碰它。
+ */
+data class FocusStatsBundle(
+    val summary: FocusSummary = FocusSummary(),
+    val todayRecords: List<FocusRecord> = emptyList(),
+)
 
 class FocusViewModel : ViewModel() {
 
@@ -64,24 +81,57 @@ class FocusViewModel : ViewModel() {
 
     private val records = repo.observeRecords(recordsSince)
 
+    /**
+     * 提示音设置页的轻量流：只含本次时长 + 随机提示配置 + 注意事项已读。
+     *
+     * 那一页用不到番茄钟快照、标签列表、400 天统计，没理由让它挂在下面那个 5 路 [state] 上 ——
+     * 否则番茄钟每 500ms 跳一次，一个静止的设置页也跟着重组、重算。
+     */
+    val promptForm: StateFlow<PromptForm> = prefsStore.promptFormFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PromptForm())
+
+    /**
+     * 全量界面态。
+     *
+     * ## 为什么拆成两段
+     *
+     * 统计（[FocusStats.summarize] / [FocusStats.inRange]）每次要遍历 400 天的记录，
+     * 而它们的输入只有 `allRecords` 与“现在几点”。以前它们和 `engine.state` 写在同一个
+     * [combine] 里，于是番茄钟 500ms 一次的 tick 会顺带重算全部历史统计。
+     *
+     * 现在把“只依赖记录”的那部分单独算好（并 [flowOn] 到 Default 线程），
+     * 再和计时器、偏好这些轻量值合成 —— tick 只重建一个 data class，不再遍历历史。
+     */
+    private val statsFlow: Flow<FocusStatsBundle> = records
+        .map { allRecords ->
+            val now = System.currentTimeMillis()
+            FocusStatsBundle(
+                summary = FocusStats.summarize(allRecords, now),
+                todayRecords = FocusStats.inRange(
+                    allRecords,
+                    FocusStats.dayStart(FocusStats.dayKey(now)),
+                    FocusStats.dayEnd(FocusStats.dayKey(now)),
+                ),
+            )
+        }
+        // 记录集没变就不重算；DB 的 observe 偶尔会因无关写操作重新发射同一个列表
+        .distinctUntilChanged()
+        // 遍历 400 天记录是纯 CPU 活，不该占主线程。放在 Default，下游合成仍在 Main。
+        .flowOn(Dispatchers.Default)
+
     val state: StateFlow<FocusUiState> = combine(
         engine.state,
         prefsStore.flow,
         repo.observeTags(),
-        records,
+        statsFlow,
         scheduleRepo.observeCourseNames(),
-    ) { timer, prefs, tags, allRecords, names ->
-        val now = System.currentTimeMillis()
+    ) { timer, prefs, tags, stats, names ->
         FocusUiState(
             timer = timer,
             prefs = prefs,
             tags = tags.filter { !it.archived },
-            summary = FocusStats.summarize(allRecords, now),
-            todayRecords = FocusStats.inRange(
-                allRecords,
-                FocusStats.dayStart(FocusStats.dayKey(now)),
-                FocusStats.dayEnd(FocusStats.dayKey(now)),
-            ),
+            summary = stats.summary,
+            todayRecords = stats.todayRecords,
             courseCandidates = semesterCourseNames.value +
                 names.filterNot { it in semesterCourseNames.value },
         )
@@ -177,11 +227,32 @@ class FocusViewModel : ViewModel() {
     val standalone: StateFlow<StandaloneUi> = promptEngine.standaloneUi
 
     /** 试听：直接播同一份 raw 素材，和正式提示同一条路径；[soundId] 空则用当前选的 */
+    /** 试听单个提示音。传 stableId 或枚举都行，null = 当前配置的第一声 */
+    fun previewPromptTone(sound: FocusPromptSound) = promptEngine.preview(sound.stableId)
+
     fun previewPromptTone(soundId: String? = null) = promptEngine.preview(soundId)
 
     fun saveRandomPrompts(config: RandomPromptConfig) = viewModelScope.launch {
         prefsStore.setRandomPrompts(config)
     }
+
+    /**
+     * 只保存输入框里的三个数字（本次时长 / 随机间隔 / 微休息）。
+     *
+     * 与 [saveRandomPrompts] 的区别：不碰 enabled 与两个音色。用户在调参数不等于想开启提示音，
+     * 若一并写 enabled=true，改个数字就静默把提示音打开了 —— 那是“故意打断”，不能这样替用户决定。
+     */
+    fun savePromptInputs(
+        sessionMinutes: Int,
+        minMinutes: Int,
+        maxMinutes: Int,
+        restSeconds: Int,
+    ) = viewModelScope.launch {
+        prefsStore.setPromptInputs(sessionMinutes, minMinutes, maxMinutes, restSeconds)
+    }
+
+    /** 试听结束/离开页面时释放 SoundPool，避免一直占着解码后的 PCM 与一个音频输出 */
+    fun releasePromptPreview() = promptEngine.releasePreview()
 
     fun setPromptFollowPomodoro(follow: Boolean) = viewModelScope.launch {
         prefsStore.setPromptFollowPomodoro(follow)

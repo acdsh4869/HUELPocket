@@ -11,11 +11,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Route
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,14 +28,16 @@ import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.StudyBoard
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.focus.FocusHeatmap
+import com.huelpocket.app.ui.focus.HeatmapLegend
 import java.time.LocalDate
 
 /**
- * 首页「学情热力图」卡片：三个大数字 + 近 13 周热力格 + 科目分布条 + 趣味文案。
+ * 首页「专注足迹」卡片：三个大数字 + 近 13 周热力格 + 科目分布条 + 趣味文案。
  *
  * 整卡可点（走 [GlassCard] 自带的 onClick，不另包 clickable，否则会和玻璃的按压反馈打架）。
- * 空数据时**不整卡消失** —— 那样首页会跳版，改成显示 0 分钟 / — / 全灰格子。
+ * 空数据时不**整卡消失** —— 那样首页会跳版，改成显示 0 分钟 / — / 全灰格子。
  */
 @Composable
 fun StudyHeatmapCard(
@@ -43,7 +46,10 @@ fun StudyHeatmapCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val today = remember { LocalDate.now() }
+    // 跨零点要自己跟着走：以前这里是 `remember { LocalDate.now() }`（无 key），
+    // 进程不重启就永远停在首次组合那天的日期 —— 过了零点，「今天」的格子、连续天数
+    // 全都还指着昨天。现在由 [rememberToday] 在零点自动推进。
+    val today by rememberToday()
     val summary = remember(records) { FocusStats.summarize(records, System.currentTimeMillis()) }
     val secondsByDay = remember(records) { FocusStats.secondsByDay(records) }
     val streak = remember(secondsByDay, today) { FocusHeatmap.streak(secondsByDay, today) }
@@ -63,13 +69,14 @@ fun StudyHeatmapCard(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Filled.LocalFireDepartment,
+                    // 「足迹」用路线图标：火焰是「连续打卡/热度」的语汇，与「足迹」的语义对不上
+                    imageVector = Icons.Filled.Route,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.size(8.dp))
-                Text("学情热力图", style = MaterialTheme.typography.titleMedium)
+                Text("专注足迹", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -107,6 +114,9 @@ fun StudyHeatmapCard(
                 today = today,
                 weeks = StudyBoard.HOME_WEEKS,
             )
+
+            // 图例：色阶与「1 格 ≈ 半小时」两端对齐，与详情页同一份组件
+            HeatmapLegend()
 
             SubjectDistributionBar(slices = slices)
 

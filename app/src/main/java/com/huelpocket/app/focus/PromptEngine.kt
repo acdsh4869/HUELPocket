@@ -3,13 +3,12 @@ package com.huelpocket.app.focus
 import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
+import android.media.AudioAttributes as SoundPoolAudioAttributes
+import android.media.AudioManager
 import android.media.MediaMetadataRetriever
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
-import androidx.media3.common.Player
-import androidx.media3.datasource.RawResourceDataSource
-import androidx.media3.exoplayer.ExoPlayer
+import android.media.SoundPool
+import android.os.Handler
+import android.os.Looper
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.PromptPlanStore
@@ -31,7 +30,11 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /** 谁拥有当前的提示会话：独立使用，还是跟着番茄钟 */
 enum class PromptOwner { STANDALONE, POMODORO }
@@ -272,7 +275,7 @@ class PromptEngine(
         val sound = FocusPromptSound.of(clean.soundId)
         val soundSecond = FocusPromptSound.of(clean.soundIdSecond)
         val seed = RandomPrompts.newSeed(sessionId, bumpToken)
-        val offsets = RandomPrompts.offsets(seed, durationSeconds, clean)
+        val offsets = RandomPrompts.offsets(seed, durationSeconds, clean, microBreakSeconds = clean.restSeconds)
         val newPlan = PromptPlan(
             sessionId = sessionId,
             generationToken = bumpToken,
@@ -509,37 +512,110 @@ class PromptEngine(
     }
 
     /**
-     * 试听：直接播同一份 res/raw 素材 —— 和正式提示完全同一条播放路径，
-     * 听到的就是专注时会响的那个声（不重采样、不衰减）。
-     * 用临时播放器放完就释放，不碰正式媒体会话、不建计划。
+     * 试听：直接播同一份 res/raw 素材 —— 和正式提示完全同一条声源，
+     * 听到的就是专注时会响的那个音（不重采样、不衰减）。
+     *
+     * ## 为什么不用 ExoPlayer
+     *
+     * 试听素材只有 0.25–1.65 秒。而 `ExoPlayer.Builder().build()` + `prepare()` 要建
+     * 渲染器、解封装、准备解码器 —— 几十毫秒的同步开销。之前这里放在 `Dispatchers.Main` 上，
+     * 又恰好是「下拉选中音色就立即试听」的触发点，于是每次选音色都掉一次帧（实测 99th 53ms）。
+     *
+     * SoundPool 专为短音效设计：加载时解码一次，播放只是把已解码的 PCM 提交给音频输出，
+     * 调用本身是异步的，不阻塞主线程；也天然支持「换音效时停掉上一个」。
+     *
+     * ## 线程与并发
+     *
+     * - [scope] 是 IO，加载与加载完成回调都在它上面跑；
+     * - 真正的 `play()` 回到主线程（SoundPool 并不强制要求，但和 UI 触发同一条线更好排错）；
+     * - 全部读写在 [previewLock] 内 —— 下拉里快速连点会并发进来，
+     *   否则可能同一个 soundId 被 `play()` 两次（叠成双声）或重复 `load()`。
+     *
+     * @param soundId 不传则用当前计划的第一声（与正式提示一致）
      */
     fun preview(soundId: String? = null) {
         val which = FocusPromptSound.of(soundId ?: prefsSnapshotSoundId())
         scope.launch {
+            val id = obtainPreviewSoundId(which) ?: return@launch
             withContext(Dispatchers.Main) {
-                previewPlayer?.release()
-                val p = ExoPlayer.Builder(context).build()
-                p.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(C.USAGE_MEDIA)
-                        .setContentType(C.AUDIO_CONTENT_TYPE_SONIFICATION)
-                        .build(),
-                    true,
-                )
-                p.addListener(
-                    object : Player.Listener {
-                        override fun onPlaybackStateChanged(state: Int) {
-                            if (state == Player.STATE_ENDED) runCatching { p.release() }
-                        }
-                    },
-                )
-                val uri = RawResourceDataSource.buildRawResourceUri(which.res)
-                p.setMediaItem(MediaItem.fromUri(uri))
-                p.prepare()
-                p.play()
-                previewPlayer = p
+                val pool = previewPool ?: return@withContext
+                // 先停掉上一个：连点两个音色时不应该听到两个音叠在一起
+                previewStreamId?.let { runCatching { pool.stop(it) } }
+                previewStreamId = runCatching {
+                    pool.play(id, PREVIEW_VOLUME, PREVIEW_VOLUME, 1, 0, 1f)
+                }.getOrNull()?.takeIf { it != 0 }
             }
         }
+    }
+
+    /**
+     * 取（必要时加载）某款素材在 SoundPool 里的 soundId；加载失败返回 null（不静默报错）。
+     *
+     * 加载完成前不播 —— 宁可不响也不要播个半成品。同一素材只加载一次：
+     * 七款素材共 88KB，全部缓存也就几百 KB 的解码后内存，比反复 load 便宜。
+     */
+    private suspend fun obtainPreviewSoundId(sound: FocusPromptSound): Int? =
+        previewLock.withLock {
+            previewLoaded[sound.stableId]?.let { return@withLock it }
+            val pool = ensurePreviewPool() ?: return@withLock null
+            // load 是异步的：这里同步等它的完成回调，避免「刚点就播但还没解码好」
+            val loaded = suspendCancellableCoroutine<Int?> { cont ->
+                val ok = runCatching {
+                    pool.load(context, sound.res, 1)
+                }.getOrDefault(0)
+                if (ok == 0) {
+                    cont.resume(null)
+                    return@suspendCancellableCoroutine
+                }
+                // 回调可能在 load 返回前就到达，用标记防止 resume 两次
+                var resumed = false
+                previewLoadCallbacks[ok] = callback@{ success ->
+                    if (resumed) return@callback
+                    resumed = true
+                    previewLoadCallbacks.remove(ok)
+                    cont.resume(if (success) ok else null)
+                }
+            }
+            if (loaded != null) previewLoaded[sound.stableId] = loaded
+            loaded
+        }
+
+    /** 惰性建 SoundPool；只在主线程碰它（[releasePreview] 与这里都在 Main） */
+    private fun ensurePreviewPool(): SoundPool? {
+        previewPool?.let { return it }
+        val pool = runCatching {
+            SoundPool.Builder()
+                .setMaxStreams(PREVIEW_MAX_STREAMS)
+                .setAudioAttributes(
+                    SoundPoolAudioAttributes.Builder()
+                        // USAGE_MEDIA + SONIFICATION：与正式提示同一套音频属性，
+                        // 走媒体音量而不是铃声/通知音量 —— 用户按音量键调的就是它
+                        .setUsage(SoundPoolAudioAttributes.USAGE_MEDIA)
+                        .setContentType(SoundPoolAudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                .build()
+        }.getOrNull() ?: return null
+        pool.setOnLoadCompleteListener { _, sampleId, status ->
+            previewLoadCallbacks[sampleId]?.invoke(status == 0)
+        }
+        previewPool = pool
+        return pool
+    }
+
+    /**
+     * 释放试听资源。由界面在离开时调用（[PromptEngine.preview] 的对称操作），
+     * 不释放会一直占着解码后的 PCM 与一个音频输出。
+     */
+    fun releasePreview() {
+        previewPool?.let { pool ->
+            runCatching { pool.autoPause() }
+            runCatching { pool.release() }
+        }
+        previewPool = null
+        previewLoaded.clear()
+        previewStreamId = null
+        previewLoadCallbacks.clear()
     }
 
     private fun prefsSnapshotSoundId(): String {
@@ -549,7 +625,12 @@ class PromptEngine(
 
     // ── 内部 ────────────────────────────────────────────────────────────
 
-    private var previewPlayer: ExoPlayer? = null
+    // 试听专用：与正式播放链路（FocusMediaService）完全分开，互不干扰
+    private var previewPool: SoundPool? = null
+    private var previewStreamId: Int? = null
+    private val previewLoaded = HashMap<String, Int>()
+    private val previewLoadCallbacks = HashMap<Int, (Boolean) -> Unit>()
+    private val previewLock = Mutex()
 
     private suspend fun currentElapsedMs(p: PromptPlan): Long = when (ownerOf(p)) {
         PromptOwner.STANDALONE -> (standalone?.elapsedMs(now()) ?: 0L)
@@ -809,6 +890,15 @@ class PromptEngine(
 
         /** 独立会话的心跳间隔；与 PomodoroEngine 的 500ms 不同：这里只需要秒级精度 */
         private const val STANDALONE_TICK_MS = 1_000L
+
+        /**
+         * 试听用的 SoundPool 参数。
+         *
+         * maxStreams = 1：试听永远只听一个音，多开的流只会在连点时叠成双声；
+         * 音量 1.0f：不额外衰减，听到的就是正式提示的音量（用户按音量键调媒体音量）。
+         */
+        private const val PREVIEW_MAX_STREAMS = 1
+        private const val PREVIEW_VOLUME = 1.0f
     }
 }
 

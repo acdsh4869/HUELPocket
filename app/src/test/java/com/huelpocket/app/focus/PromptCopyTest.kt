@@ -34,9 +34,13 @@ class PromptCopyTest {
     }
 
     @Test
-    fun `第一步写明默认间隔是 3 到 8 分钟`() {
-        // 默认值改了这里必须跟着改，否则用户按文案设定会拿到意外间隔
-        assertTrue(PROMPT_USAGE_TEXT[0].contains("3–8 分钟"))
+    fun `第一步把三个参数都点名`() {
+        // 设置页能改的恰好是这三项（时长 / 微休息 / 随机间隔）；
+        // 默认值本身不再写进文案 —— 输入框里就显示着，文案写死反而会与默认值脱节。
+        val step1 = PROMPT_USAGE_TEXT[0]
+        assertTrue("缺专注时长: $step1", step1.contains("专注时长"))
+        assertTrue("缺微休息: $step1", step1.contains("微休息"))
+        assertTrue("缺随机间隔: $step1", step1.contains("随机间隔"))
     }
 
     @Test
@@ -45,9 +49,10 @@ class PromptCopyTest {
     }
 
     @Test
-    fun `第三步写明音频保障运行中再息屏`() {
-        // 这条是引擎真正拿到播放器的时刻，早于此息屏可能被系统掐掉媒体链路
-        assertTrue(PROMPT_USAGE_TEXT[2].contains("音频保障运行中"))
+    fun `第三步要求状态变为运行中后再息屏`() {
+        // 这条是引擎真正拿到播放器的时刻，早于此息屏可能被系统掐掉媒体链路。
+        // 文案可以换词（“音频保障运行中”→“运行中”），但「等真跑起来再息屏」这个顺序不能丢。
+        assertTrue(PROMPT_USAGE_TEXT[2].contains("运行中"))
         assertTrue(PROMPT_USAGE_TEXT[2].contains("息屏"))
     }
 

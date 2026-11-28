@@ -14,10 +14,18 @@ data class RandomPromptConfig(
     val enabled: Boolean = false,
     val minMinutes: Int = 3,
     val maxMinutes: Int = 8,
-    /** 第一声：本轮固定「低音单铃」，后期放开选择时改这里 */
-    val soundId: String = FocusPromptSound.LOW_DING.stableId,
-    /** 第二声：本轮固定「清亮 Chime」，和第一声形成「低沉 → 清亮」的对比 */
-    val soundIdSecond: String = FocusPromptSound.CHIME.stableId,
+    /**
+     * 微休息：第一声与第二声之间的间隔秒数（默认 10）。
+     *
+     * 以前这是 [RandomPrompts.MICRO_BREAK_SECONDS] 一个写死的常量，
+     * 设置页上写的是「10 秒后第二声」—— 用户能改时长和间隔，唯独改不了它，
+     * 而它恰好是「歇多久」这件事本身。现在接到配置里，设置页可直接调。
+     */
+    val restSeconds: Int = RandomPrompts.MICRO_BREAK_SECONDS,
+    /** 第一声（提示闭眼微休息）。默认跟随 [PromptPairPreset.CLASSIC] */
+    val soundId: String = PromptPairPreset.CLASSIC.first.stableId,
+    /** 第二声（提示睁眼继续）。默认跟随 [PromptPairPreset.CLASSIC] */
+    val soundIdSecond: String = PromptPairPreset.CLASSIC.second.stableId,
     /** 本次学习科目（对应 focus_tags）；0 = 还没选，落记录时用 [FocusStats.DEFAULT_SUBJECT] */
     val tagId: Long = 0L,
     val tagName: String = "",
@@ -28,11 +36,18 @@ data class RandomPromptConfig(
     fun sanitized(): RandomPromptConfig {
         val lo = minMinutes.coerceIn(1, MAX_MINUTES)
         val hi = maxMinutes.coerceIn(lo, MAX_MINUTES)
-        return copy(minMinutes = lo, maxMinutes = hi)
+        return copy(
+            minMinutes = lo,
+            maxMinutes = hi,
+            // 微休息留出 1–300 秒：0 秒等于两声叠在一起，听上去就是一声双音，失去「歇一下」的意义
+            restSeconds = restSeconds.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS),
+        )
     }
 
     companion object {
         const val MAX_MINUTES = 240
+        const val MIN_REST_SECONDS = 1
+        const val MAX_REST_SECONDS = 300
     }
 }
 
@@ -58,12 +73,12 @@ data class PromptPlan(
     /** 下一个还没消费的提示下标；等于 size 表示本段已经没有提示可响 */
     val nextPromptIndex: Int = 0,
     /** 本次会话第一声用哪款提示音（[FocusPromptSound.stableId]）；重建后仍是同款 */
-    val soundId: String = FocusPromptSound.LOW_DING.stableId,
+    val soundId: String = PromptPairPreset.CLASSIC.first.stableId,
     /**
      * 第二声音源。**不能省** —— [PromptEngine.restore] 只读 [PromptPlan]、不读 config，
      * 少了这个字段，进程被杀后恢复会静默退化成「全程只响第一声」。
      */
-    val soundIdSecond: String = FocusPromptSound.CHIME.stableId,
+    val soundIdSecond: String = PromptPairPreset.CLASSIC.second.stableId,
     // 旧版本的音轨字段已废弃：trackName/trackBytes/trackDurationSeconds 不再使用。
     // 保留默认值以兼容反序列化旧数据，读到也不崩。
     val trackName: String = "",
@@ -94,12 +109,12 @@ object RandomPrompts {
     /** 单条提示音占用的时长：末尾那条必须连它一起留在专注结束之前 */
     const val PROMPT_SECONDS = 2
 
-    /** 两声之间的微休息：第一声提示歇一下，10 秒后第二声提示歇完 */
+    /** 微休息的**默认值**：配置里没写时用它（[RandomPromptConfig.restSeconds] 才是真相） */
     const val MICRO_BREAK_SECONDS = 10
 
-    /** 本轮固定的一组两声：低沉 → 清亮。后期放开选择时，删掉这两行并恢复 UI 即可 */
-    val FIXED_FIRST_SOUND: FocusPromptSound = FocusPromptSound.LOW_DING
-    val FIXED_SECOND_SOUND: FocusPromptSound = FocusPromptSound.CHIME
+    /** 默认搭配（新建配置时用）；具体用哪两声以 [RandomPromptConfig.soundId] 为准 */
+    val FIXED_FIRST_SOUND: FocusPromptSound = PromptPairPreset.CLASSIC.first
+    val FIXED_SECOND_SOUND: FocusPromptSound = PromptPairPreset.CLASSIC.second
 
     /** 迟到这里算"过期"：明确跳过，不再补响（响一个 20 分钟前的提示毫无意义） */
     const val STALE_SECONDS = 5 * 60
@@ -119,7 +134,8 @@ object RandomPrompts {
         focusSeconds: Int,
         config: RandomPromptConfig,
         promptSeconds: Int = PROMPT_SECONDS,
-        microBreakSeconds: Int = MICRO_BREAK_SECONDS,
+        // 微休息从配置里读，参数保留只为单测能直接指定（默认值跟配置一致）
+        microBreakSeconds: Int = config.sanitized().restSeconds,
     ): List<Int> {
         val c = config.sanitized()
         val lo = c.minMinutes * 60

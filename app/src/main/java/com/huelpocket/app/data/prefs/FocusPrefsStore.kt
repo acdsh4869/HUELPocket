@@ -12,8 +12,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
 import com.huelpocket.app.focus.FocusPromptSound
+import com.huelpocket.app.focus.PromptPairPreset
 import com.huelpocket.app.focus.PromptPlan
 import com.huelpocket.app.focus.RandomPromptConfig
+import com.huelpocket.app.focus.RandomPrompts
 import com.huelpocket.app.focus.StandaloneSnapshot
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -78,6 +80,24 @@ data class FocusPrefs(
     }
 }
 
+/**
+ * 提示音设置页要的那一小撮偏好。
+ *
+ * 单独一个类型而不是复用 [FocusPrefs]：这一页只用到「本次时长 / 随机提示配置 / 注意事项已读」，
+ * 拿整份 [FocusPrefs] 会让订阅面变大 —— 页面上任何无关偏好变化都会触发它重组。
+ */
+data class PromptForm(
+    /** 「本次时长」，独立会话自己的时长，和番茄钟的 focusMinutes 不是一回事 */
+    val sessionMinutes: Int = DEFAULT_SESSION_MINUTES,
+    val config: RandomPromptConfig = RandomPromptConfig(),
+    val noticeSeen: Boolean = false,
+) {
+    companion object {
+        /** 90 分钟：独立提示音最常用的单段时长，也是改动前写死的那个值 */
+        const val DEFAULT_SESSION_MINUTES = 90
+    }
+}
+
 private val Context.focusPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "focus_prefs")
 
 /**
@@ -100,17 +120,41 @@ class FocusPrefsStore(context: Context, private val json: Json) {
             autoStartFocus = p[KEY_AUTO_FOCUS] ?: false,
             lastTagId = p[KEY_LAST_TAG_ID],
             lastTagName = p[KEY_LAST_TAG_NAME].orEmpty(),
-            randomPrompts = RandomPromptConfig(
-                enabled = p[KEY_RP_ENABLED] ?: false,
-                minMinutes = p[KEY_RP_MIN] ?: 3,
-                maxMinutes = p[KEY_RP_MAX] ?: 8,
-                soundId = p[KEY_RP_SOUND] ?: FocusPromptSound.LOW_DING.stableId,
-                soundIdSecond = p[KEY_RP_SOUND_2] ?: FocusPromptSound.CHIME.stableId,
-            ),
+            randomPrompts = p.toRandomPromptConfig(),
             randomPromptsNoticeSeen = p[KEY_RP_SEEN] ?: false,
             promptFollowPomodoro = p[KEY_RP_FOLLOW] ?: false,
         )
     }
+
+    /**
+     * 提示音设置页的轻量流：只读它真正用到的那几项。
+     *
+     * 和 [flow] 的区别不只是少 map 几个字段 —— 订阅 [flow] 意味着番茄钟快照、
+     * 时长预设等无关偏好一变，这一页就跟着重组；而这个页面一个都用不到。
+     */
+    val promptFormFlow: Flow<PromptForm> = store.data.map { p ->
+        PromptForm(
+            sessionMinutes = p[KEY_RP_SESSION_MINUTES] ?: PromptForm.DEFAULT_SESSION_MINUTES,
+            config = p.toRandomPromptConfig(),
+            noticeSeen = p[KEY_RP_SEEN] ?: false,
+        )
+    }
+
+    /**
+     * 随机提示配置的唯一解析口径。
+     *
+     * [flow] 与 [promptFormFlow] 都走它 —— 分开写两份，迟早有一处忘了加默认值，
+     * 于是「设置页显示 10 秒、引擎按别的值跑」这类漂移又回来了。
+     */
+    private fun Preferences.toRandomPromptConfig(): RandomPromptConfig = RandomPromptConfig(
+        enabled = this[KEY_RP_ENABLED] ?: false,
+        minMinutes = this[KEY_RP_MIN] ?: 3,
+        maxMinutes = this[KEY_RP_MAX] ?: 8,
+        // 旧版本没存过这项，默认 10 秒（与以前写死的常量一致，升级后行为不变）
+        restSeconds = this[KEY_RP_REST] ?: RandomPrompts.MICRO_BREAK_SECONDS,
+        soundId = this[KEY_RP_SOUND] ?: PromptPairPreset.CLASSIC.first.stableId,
+        soundIdSecond = this[KEY_RP_SOUND_2] ?: PromptPairPreset.CLASSIC.second.stableId,
+    )
 
     val snapshotFlow: Flow<TimerSnapshot> = store.data.map { p ->
         p[KEY_SNAPSHOT]?.let { raw ->
@@ -168,8 +212,33 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         p[KEY_RP_ENABLED] = clean.enabled
         p[KEY_RP_MIN] = clean.minMinutes
         p[KEY_RP_MAX] = clean.maxMinutes
+        p[KEY_RP_REST] = clean.restSeconds
         p[KEY_RP_SOUND] = clean.soundId
         p[KEY_RP_SOUND_2] = clean.soundIdSecond
+    }
+
+    /**
+     * 只写输入框那几项（本次时长 / 随机间隔 / 微休息）。
+     *
+     * 单独一个入口是给输入框防抖落盘用的：**用户在调参数不等于开启了提示音**，
+     * 所以这里刻意不碰 enabled 与两个音色 —— 否则改个数字就把提示音悄悄打开了。
+     * 越界值在这里夹一次，界面永远读不到脏数据。
+     */
+    suspend fun setPromptInputs(
+        sessionMinutes: Int,
+        minMinutes: Int,
+        maxMinutes: Int,
+        restSeconds: Int,
+    ) = store.edit { p ->
+        val lo = minMinutes.coerceIn(1, RandomPromptConfig.MAX_MINUTES)
+        val hi = maxMinutes.coerceIn(lo, RandomPromptConfig.MAX_MINUTES)
+        p[KEY_RP_SESSION_MINUTES] = sessionMinutes.coerceIn(1, RandomPromptConfig.MAX_MINUTES)
+        p[KEY_RP_MIN] = lo
+        p[KEY_RP_MAX] = hi
+        p[KEY_RP_REST] = restSeconds.coerceIn(
+            RandomPromptConfig.MIN_REST_SECONDS,
+            RandomPromptConfig.MAX_REST_SECONDS,
+        )
     }
 
     suspend fun setPromptFollowPomodoro(follow: Boolean) = store.edit { it[KEY_RP_FOLLOW] = follow }
@@ -200,6 +269,10 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         val KEY_RP_SEEN = booleanPreferencesKey("rp_notice_seen")
         val KEY_RP_SOUND = stringPreferencesKey("rp_sound_id")
         val KEY_RP_SOUND_2 = stringPreferencesKey("rp_sound_id_second")
+
+        /** 微休息秒数（两声之间的间隔）。没存过时读默认 10 秒。 */
+        val KEY_RP_REST = intPreferencesKey("rp_rest_seconds")
+        val KEY_RP_SESSION_MINUTES = intPreferencesKey("rp_session_minutes")
         val KEY_RP_FOLLOW = booleanPreferencesKey("rp_follow_pomodoro")
         val KEY_RP_PLAN = stringPreferencesKey("rp_plan")
     }

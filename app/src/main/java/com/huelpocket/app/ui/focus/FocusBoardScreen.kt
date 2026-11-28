@@ -122,8 +122,12 @@ fun FocusBoardScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(
-                top = 4.dp,
-                bottom = LocalDockClearance.current + 16.dp,
+                // 首卡与 TopAppBar 之间留出呼吸：4dp 时卡片圆角与标题下沿几乎相切，
+                // 滚动到顶时看起来像「卡里的字被顶部裁了一半」
+                top = 12.dp,
+                // dock 是覆盖层：底部余量不够时，最后一张卡片会被胶囊压住，
+                // 而紧跟在它下面的切换条就会看起来像「挡住了上面那张卡」
+                bottom = LocalDockClearance.current + 24.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -219,7 +223,7 @@ private fun KpiCard(
     activeDays: Int,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             val allTime = StudyBoard.bigDurationParts(summary.allTime.seconds)
             val week = StudyBoard.bigDurationParts(summary.week.seconds)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -259,6 +263,9 @@ private fun KpiCell(
     Column(modifier) {
         // 数字与单位分两个 Text 靠 alignByBaseline 对齐：
         // AnnotatedString 混排时小字号 span 是顶对齐、会飘上去，且带不了 tnum。
+        //
+        // ⚠️ 外层 Row 不能带固定高度：alignByBaseline 算出的高度是「基线上方最高 + 基线下方最深」，
+        // 比单行 lineHeight 还高，一旦被外层限高（或被同层 Box 对齐拉齐），字的上下就会各被切掉一截。
         Row(verticalAlignment = Alignment.Bottom) {
             Text(
                 text = value,
@@ -271,7 +278,9 @@ private fun KpiCell(
             )
             // 单位小一号、跟着数字的基线走；空单位（例如 "—"）不占位
             if (unit.isNotEmpty()) {
-                Spacer(Modifier.width(2.dp))
+                // 4dp 而不是 2dp：30sp 的数字与 13sp 的单位在 2dp 下看着是连在一起的
+                // （真机上「0分钟」几乎成了一个词），留出一点呼吸感
+                Spacer(Modifier.width(4.dp))
                 Text(
                     text = unit,
                     style = MaterialTheme.typography.labelMedium,
@@ -287,6 +296,8 @@ private fun KpiCell(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }
@@ -304,7 +315,7 @@ private fun HeatmapCard(
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("专注热力图", style = MaterialTheme.typography.titleSmall)
+            Text("专注足迹", style = MaterialTheme.typography.titleSmall)
             GlassSegmentedControl(
                 options = listOf("近 3 个月", "近 1 年"),
                 selectedIndex = rangeIndex,
@@ -330,37 +341,49 @@ private fun SlotCard(records: List<FocusRecord>) {
     val slots = remember(records) { StudyBoard.bySlot(records) }
     val max = slots.values.maxOrNull() ?: 0
     val busiest = remember(records) { StudyBoard.busiestSlot(records) }
+    // 总专注秒数：所有时段之和（与 busiest 同为 0 时表示这条记录集里没有专注时长）
+    val totalSeconds = remember(slots) { slots.values.sum() }
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("时段分布", style = MaterialTheme.typography.titleSmall)
-            DaySlot.entries.forEach { slot ->
-                val seconds = slots[slot] ?: 0
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = slot.label,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.width(44.dp),
-                    )
-                    Bar(
-                        ratio = if (max <= 0) 0f else seconds.toFloat() / max,
-                        height = 8.dp,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = StudyBoard.bigDuration(seconds),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            busiest?.let {
+            // 0 记录时三行都是 0 分钟，没有任何信息量 —— 直接换成一句说明，
+            // 避免「三条空条 + 一句『你最常在上午专注』」这种自相矛盾的画面
+            if (totalSeconds <= 0) {
                 Text(
-                    text = "你最常在${it.label}专注",
+                    text = "暂无专注记录",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else {
+                DaySlot.entries.forEach { slot ->
+                    val seconds = slots[slot] ?: 0
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = slot.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.width(44.dp),
+                        )
+                        Bar(
+                            ratio = if (max <= 0) 0f else seconds.toFloat() / max,
+                            height = 8.dp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = StudyBoard.bigDuration(seconds),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                busiest?.let {
+                    Text(
+                        text = "你最常在${it.label}专注",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         }
     }
@@ -433,8 +456,12 @@ private fun RecordRow(record: FocusRecord, promptRef: String) {
                 text = clockOf(record.startedAt),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(46.dp),
+                // 不能用固定宽度：字体放大到 1.3× 时 "08:22" 会超出 46dp 撞到右边的科目名上。
+                // 所有行都是同一种 "HH:mm" 格式，自然宽度本来就一致，不需要写死。
+                maxLines = 1,
+                softWrap = false,
             )
+            Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = record.tagName.ifBlank { FocusStats.DEFAULT_SUBJECT },

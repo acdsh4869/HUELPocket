@@ -192,10 +192,10 @@ class StandaloneUiTest {
         val now = 1_700_000_000_000L
         val s = snapshot(plannedSeconds = 600, startedAt = now).copy(
             config = cfg.copy(
-                soundId = FocusPromptSound.LOW_DING.stableId,
-                soundIdSecond = FocusPromptSound.CHIME.stableId,
+                soundId = FocusPromptSound.MAOPAO.stableId,
+                soundIdSecond = FocusPromptSound.MAOPAO_DING.stableId,
             ),
         )
-        assertEquals("低音单铃 → 清亮 Chime", StandaloneUiFactory.of(s, null, now).soundLabel)
+        assertEquals("冒泡 → 冒泡叮", StandaloneUiFactory.of(s, null, now).soundLabel)
     }
 }

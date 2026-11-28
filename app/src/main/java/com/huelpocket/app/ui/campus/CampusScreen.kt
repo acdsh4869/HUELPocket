@@ -205,7 +205,7 @@ fun CampusScreen(
                     "查看 13 节作息，确认教学周起点",
                     onOpenDisplaySettings,
                 )
-                Entry(Icons.Filled.Palette, "主题与深色模式", "灰玻璃黑白默认，其他配色可选", onOpenAppearance)
+                Entry(Icons.Filled.Palette, "主题", "灰玻璃黑白默认，其他配色可选", onOpenAppearance)
             }
 
             GroupTitle("系统")

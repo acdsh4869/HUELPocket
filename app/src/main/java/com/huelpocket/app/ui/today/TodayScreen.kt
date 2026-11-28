@@ -30,6 +30,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.focus.StandaloneUi
 import com.huelpocket.app.focus.StandaloneUiFactory
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.focus.PromptStatusViewModel
 import com.huelpocket.app.ui.nav.LocalDockClearance
 
@@ -77,6 +79,15 @@ fun TodayScreen(
         vm.onResume()
         timelineVm.reload()
     }
+
+    // 跨零点也要重载：时间轴的「今天」「现在那条线」「今日专注」都是按当天算的，
+    // 而 ON_RESUME 只在真正切回前台时才发 —— App 一直开着熬夜到零点，卡片就会停在昨天。
+    // rememberToday() 在零点自动推进，跟着它 reload 一次即可。
+    //
+    // 必须用 `by` 解包成 LocalDate：直接拿 State 对象当 key 永远不相等（同一实例），
+    // effect 只会跑一次，跨零点依旧不会刷新。
+    val today by rememberToday()
+    LaunchedEffect(today) { timelineVm.reload() }
 
     val content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
         val dockClearance = LocalDockClearance.current

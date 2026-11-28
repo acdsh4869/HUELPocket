@@ -32,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -240,7 +242,10 @@ class TodayTimelineViewModel : ViewModel() {
     }
 
     private companion object {
-        val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M 月 d 日 EEEE", Locale.CHINA)
+        // 短格式「11/28 周六」：标题行右侧只有约 210dp（见下方注释），
+        // 「11 月 28 日 星期六」在 1.3× 字号就要占 ~157dp、1.6× 逼近 194dp，
+        // 再加箭头图标就会被挤成两行。短格式 1.0× 只有 ~70dp，任何字号都放得下。
+        val DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M/d EEE", Locale.CHINA)
     }
 }
 
@@ -278,21 +283,24 @@ fun TodayTimelineCard(
                     modifier = Modifier.size(20.dp),
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("今天", style = MaterialTheme.typography.titleMedium)
-                if (state.weekLabel.isNotEmpty()) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = state.weekLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                Text(
+                    text = "今天",
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                // 学期状态不再挤在标题行：它与日期都是「可长可短」的文案，并排时
+                // 任一侧变长就把另一侧挤成两行（真机「未设置开学日期 / 11 月 28 日 星期六」
+                // 双双折行就是这么来的）。日期独占右端、只许一行，状态下沉成第二行小字。
                 Spacer(Modifier.weight(1f))
                 if (state.dateText.isNotEmpty()) {
                     Text(
                         text = state.dateText,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
                 if (onOpenSchedule != null) {
@@ -302,6 +310,17 @@ fun TodayTimelineCard(
                         tint = MaterialTheme.colorScheme.outline,
                     )
                 }
+            }
+
+            if (state.weekLabel.isNotEmpty()) {
+                Text(
+                    text = state.weekLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
 
             if (state.focusSeconds > 0) {
@@ -374,8 +393,17 @@ private fun TimelineList(state: TodayTimelineUi) {
     }
 }
 
-/** 左栏宽度：容纳 "19:24–19:25" 11 个字符（labelSmall 12sp） */
-private val TIME_COL_WIDTH = 84.dp
+/**
+ * 左栏宽度：容纳 "19:24–19:25" 11 个字符（labelSmall 12sp → 84dp）。
+ *
+ * ⚠️ 不能写成常量：时间栏是**每行各自一个** Row 里的固定宽度，用来让各行时间右对齐。
+ * 字体放大到 1.3× 后 11 个字符就不止 84dp 了，会被直接裁成 "08:22–09:5"。
+ * 按字号等比缩放（12sp → 84dp 即 7×）才能在任何字号下都不截断。
+ */
+@Composable
+private fun timeColWidth(): Dp = with(LocalDensity.current) {
+    (MaterialTheme.typography.labelSmall.fontSize.toDp() * 7f).coerceAtLeast(84.dp)
+}
 
 /** 时间栏与内容列的间距：8 + 竖轴 16 + 8，改宽度时两处必须同步 */
 private val TIME_GUTTER = 32.dp
@@ -389,7 +417,7 @@ private fun NowRow(nowMin: Int) {
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.error,
             maxLines = 1,
-            modifier = Modifier.width(TIME_COL_WIDTH),
+            modifier = Modifier.width(timeColWidth()),
         )
         Spacer(Modifier.width(TIME_GUTTER))
         Text(
@@ -420,7 +448,7 @@ private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         // 左：时间栏（一行区间，比上下两行省一半高度；1 分钟事件不再比 30 分钟事件更占地方）
         Column(
-            modifier = Modifier.width(TIME_COL_WIDTH).padding(top = 2.dp),
+            modifier = Modifier.width(timeColWidth()).padding(top = 2.dp),
             horizontalAlignment = Alignment.End,
         ) {
             Text(
