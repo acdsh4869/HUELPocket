@@ -39,6 +39,21 @@ class FocusMediaService : MediaSessionService() {
     private var playWhenReady: Boolean = true
     private var foregroundPromoted: Boolean = false
 
+    /**
+     * 通知里「已专注」的墙钟基准（epoch ms）。
+     *
+     * 不从播放器位置反算是有意的：播放位置会被 seek 校正、会被 0 时长条目换算打偏，
+     * 而这个基准只随暂停/恢复平移，永远等于真实专注时长。
+     */
+    private var chronoBaseMs: Long = 0L
+
+    /** 暂停时刻；>0 表示正在暂停，恢复时用它平移 [chronoBaseMs] */
+    private var pausedAtMs: Long = 0L
+
+    /** 通知刷新的延后任务（微休息倒计时 + 恢复后回到走表） */
+    private var notifTick: Runnable? = null
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     override fun onCreate() {
         super.onCreate()
         isAlive = true
@@ -119,6 +134,8 @@ class FocusMediaService : MediaSessionService() {
                             (exo.mediaItemCount - 1).coerceAtLeast(0)
                         } kind=$kind reason=$reason playing=${exo.isPlaying}",
                     )
+                    // 条目一变就刷新常驻通知：它决定「已专注」还是「微休息中」
+                    refreshPromptNotification()
                 }
             },
         )
@@ -181,6 +198,10 @@ class FocusMediaService : MediaSessionService() {
                     startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L),
                 )
                 timeline = tl
+                // 通知的走表基准：从「已专注 elapsed」倒推墙钟起点，
+                // 这样即便从磁盘恢复（elapsed>0）通知也显示真实时长
+                chronoBaseMs = System.currentTimeMillis() - startElapsedMs
+                pausedAtMs = if (playWhenReady) 0L else System.currentTimeMillis()
                 val firstFactory = clipMediaSourceFactory(resId)
                 val secondFactory = clipMediaSourceFactory(resIdSecond)
                 // 启动音：用「第二声」的音色（清亮、提示“已开始”），
@@ -209,13 +230,21 @@ class FocusMediaService : MediaSessionService() {
             ACTION_RESUME -> {
                 playWhenReady = true
                 exo.playWhenReady = true
+                // 暂停期间的时间不算专注：把基准往后平移
+                if (pausedAtMs > 0L) {
+                    chronoBaseMs += (System.currentTimeMillis() - pausedAtMs).coerceAtLeast(0L)
+                    pausedAtMs = 0L
+                }
+                refreshPromptNotification()
             }
 
             ACTION_PAUSE -> {
                 playWhenReady = false
                 exo.playWhenReady = false
+                if (pausedAtMs <= 0L) pausedAtMs = System.currentTimeMillis()
                 PromptRuntime.mediaActive = false
                 PromptRuntime.setGuard(PromptGuard.PAUSED)
+                refreshPromptNotification()
             }
 
             ACTION_SEEK -> {
@@ -227,6 +256,7 @@ class FocusMediaService : MediaSessionService() {
                 exo.stop()
                 exo.clearMediaItems()
                 timeline = null
+                cancelNotifTick()
                 PromptRuntime.mediaActive = false
                 PromptRuntime.setGuard(PromptGuard.STOPPED)
                 stopSelf()
@@ -269,6 +299,7 @@ class FocusMediaService : MediaSessionService() {
     override fun onDestroy() {
         isAlive = false
         foregroundPromoted = false
+        cancelNotifTick()
         PromptRuntime.mediaActive = false
         mediaSession?.run {
             release()
@@ -373,7 +404,15 @@ class FocusMediaService : MediaSessionService() {
         exo.seekTo(tl.playlistIndexAt(index), pos)
     }
 
-    /** 常驻说明：告诉用户"随机提示保障在跑"，也满足 FGS 必须有通知的硬性要求 */
+    /**
+     * 常驻通知：等待阶段让系统自己走表（已专注多久），微休息阶段切成秒级倒数。
+     *
+     * 旧版写的是「到点会响两声；暂停或停止会同步停音」—— 那是一句说明书，
+     * 用户看一遍就再也不会读第二遍，之后每次下拉都占着一行却不提供任何信息。
+     * 换成计时后，下拉就能知道“这段已经走了多久”，不用点进 App。
+     *
+     * 刻意**不显示下一条提示的倒计时**：那是随机的，摆出来就会被盯着等。
+     */
     private fun buildSteadyNotification(): android.app.Notification {
         val openApp = PendingIntent.getActivity(
             this,
@@ -381,18 +420,67 @@ class FocusMediaService : MediaSessionService() {
             Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val now = System.currentTimeMillis()
+        val elapsed = elapsedForNotif(now)
+        val content = PromptNotifContent.of(
+            elapsedMs = elapsed,
+            microBreakRemainingMs = timeline?.microBreakRemainingMs(elapsed),
+            paused = pausedAtMs > 0L,
+            nowMs = now,
+        )
         return androidx.core.app.NotificationCompat.Builder(
             this,
             com.huelpocket.app.focus.PomodoroNotifications.CHANNEL_TIMER,
         )
             .setSmallIcon(com.huelpocket.app.R.drawable.ic_stat_focus)
-            .setContentTitle("随机提示运行中")
-            .setContentText("到点会响两声；暂停或停止会同步停音")
+            .setContentTitle(content.title)
+            .setContentText(content.text)
             .setOngoing(true)
+            // 静默更新：内容变了也不响铃、不震动、不弹横幅
             .setSilent(true)
-            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STOPWATCH)
+            .setShowWhen(content.usesChronometer)
+            .setWhen(content.whenMs)
+            .setUsesChronometer(content.usesChronometer)
             .setContentIntent(openApp)
             .build()
+    }
+
+    /** 已专注毫秒数（暂停不推进）；没有时间轴时返回 0 */
+    private fun elapsedForNotif(nowMs: Long): Long {
+        if (timeline == null) return 0L
+        val base = if (pausedAtMs > 0L) pausedAtMs else nowMs
+        return (base - chronoBaseMs).coerceAtLeast(0L)
+    }
+
+    /**
+     * 重算并重发常驻通知，同时安排好下一次刷新。
+     *
+     * 只有「微休息倒计时」需要每秒一次 —— 等待阶段是系统自己在走表，不需要刷。
+     * 微休息结束（第二声响起）后播放器会发 transition 回调，那时再刷一次回到走表状态。
+     */
+    private fun refreshPromptNotification() {
+        if (!foregroundPromoted) return
+        val now = System.currentTimeMillis()
+        val elapsed = elapsedForNotif(now)
+        val breakLeft = timeline?.microBreakRemainingMs(elapsed)
+        runCatching {
+            androidx.core.app.NotificationManagerCompat.from(this)
+                .notify(PROMPT_NOTIF_ID, buildSteadyNotification())
+        }
+        cancelNotifTick()
+        // 只有微休息的秒级倒数需要刷；等待阶段是 SystemUI 自己走表，不再唤醒进程
+        if (breakLeft != null && pausedAtMs <= 0L) {
+            val r = Runnable { refreshPromptNotification() }
+            notifTick = r
+            mainHandler.postDelayed(r, 1_000L)
+        }
+    }
+
+    private fun cancelNotifTick() {
+        notifTick?.let { mainHandler.removeCallbacks(it) }
+        notifTick = null
     }
 
     companion object {

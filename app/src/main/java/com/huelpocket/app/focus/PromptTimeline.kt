@@ -122,6 +122,42 @@ class PromptTimeline(
         return n
     }
 
+    /**
+     * [playlistIndexAt] 的反向换算：播放列表下标 → 时间轴条目下标。
+     *
+     * 播放器只知道自己在第几个**播放列表**条目里，而 [locate] / [elapsedAt]
+     * 用的是**时间轴**下标。0 时长条目被跳过时两者不等，所以进度换算必须走这里，
+     * 否则通知里的「已专注时长」会跳一段。
+     */
+    fun timelineIndexAt(playlistIndex: Int): Int {
+        var n = 0
+        for (i in 0 until itemCount) {
+            if (itemDurationMs(i) > 0) {
+                if (n == playlistIndex) return i
+                n++
+            }
+        }
+        return (itemCount - 1).coerceAtLeast(0)
+    }
+
+    /**
+     * 微休息窗口（第一声之后、第二声之前的静音）还剩多少毫秒；不在窗口内返回 null。
+     *
+     * 常驻通知靠它把标题切成「微休息中」。窗口的边界刻意用**素材结束**算起点，
+     * 而不是用第一声的起点 —— 第一声还在响的时候不该说「微休息中」。
+     */
+    fun microBreakRemainingMs(elapsedMs: Long): Long? {
+        var i = 0
+        // offsets 是成对的：偶数下标第一声、奇数下标第二声，微休息夹在同一组两声之间
+        while (i + 1 < offsetsMs.size) {
+            val start = offsetsMs[i] + clipDurationsMs[i]
+            val end = offsetsMs[i + 1]
+            if (end > start && elapsedMs >= start && elapsedMs < end) return end - elapsedMs
+            i += 2
+        }
+        return null
+    }
+
     /** 条目起点（在全局时间轴上的毫秒偏移） */
     fun itemStartMs(index: Int): Long {
         var acc = 0L
