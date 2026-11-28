@@ -12,12 +12,10 @@ import com.huelpocket.app.data.repo.FocusRepository
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.FocusSummary
-import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PomodoroEngine
 import com.huelpocket.app.focus.PromptEngine
 import com.huelpocket.app.focus.PromptGuard
-import com.huelpocket.app.focus.PromptRuntime
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.focus.StandaloneUi
@@ -226,11 +224,8 @@ class FocusViewModel : ViewModel() {
      */
     val standalone: StateFlow<StandaloneUi> = promptEngine.standaloneUi
 
-    /** 试听：直接播同一份 raw 素材，和正式提示同一条路径；[soundId] 空则用当前选的 */
-    /** 试听单个提示音。传 stableId 或枚举都行，null = 当前配置的第一声 */
+    /** 试听单个提示音：传枚举，内部转成 stableId 再交给引擎 */
     fun previewPromptTone(sound: FocusPromptSound) = promptEngine.preview(sound.stableId)
-
-    fun previewPromptTone(soundId: String? = null) = promptEngine.preview(soundId)
 
     fun saveRandomPrompts(config: RandomPromptConfig) = viewModelScope.launch {
         prefsStore.setRandomPrompts(config)

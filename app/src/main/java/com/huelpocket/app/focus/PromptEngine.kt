@@ -4,11 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import android.media.AudioAttributes as SoundPoolAudioAttributes
-import android.media.AudioManager
 import android.media.MediaMetadataRetriever
 import android.media.SoundPool
-import android.os.Handler
-import android.os.Looper
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.PromptPlanStore
@@ -531,10 +528,10 @@ class PromptEngine(
      * - 全部读写在 [previewLock] 内 —— 下拉里快速连点会并发进来，
      *   否则可能同一个 soundId 被 `play()` 两次（叠成双声）或重复 `load()`。
      *
-     * @param soundId 不传则用当前计划的第一声（与正式提示一致）
+     * @param soundId 要试听的素材 stableId（调用方从枚举取，不传空）
      */
-    fun preview(soundId: String? = null) {
-        val which = FocusPromptSound.of(soundId ?: prefsSnapshotSoundId())
+    fun preview(soundId: String) {
+        val which = FocusPromptSound.of(soundId)
         scope.launch {
             val id = obtainPreviewSoundId(which) ?: return@launch
             withContext(Dispatchers.Main) {
@@ -618,11 +615,6 @@ class PromptEngine(
         previewLoadCallbacks.clear()
     }
 
-    private fun prefsSnapshotSoundId(): String {
-        val p = plan
-        return p?.config?.soundId ?: FocusPromptSound.DEFAULT.stableId
-    }
-
     // ── 内部 ────────────────────────────────────────────────────────────
 
     // 试听专用：与正式播放链路（FocusMediaService）完全分开，互不干扰
@@ -685,7 +677,7 @@ class PromptEngine(
 
     /**
      * 独立会话的 1 秒心跳：推进计划游标 + 刷新界面态 + 时长走完自动收尾。
-     * 与 [PomodoroEngine] 的 ticker 同一种写法（CoroutineScope + delay），不用 Handler。
+     * 与 [PomodoroEngine] 的 ticker 同一种写法（CoroutineScope + delay）。
      */
     private fun startStandaloneTicker() {
         if (standaloneTicker?.isActive == true) return

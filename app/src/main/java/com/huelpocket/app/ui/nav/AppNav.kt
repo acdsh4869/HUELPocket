@@ -19,7 +19,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +37,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -100,7 +98,6 @@ import com.huelpocket.app.ui.schedule.ScheduleTabScreen
 import com.huelpocket.app.ui.settings.AppearanceScreen
 import com.huelpocket.app.ui.schedule.WallpaperLayers
 import com.huelpocket.app.ui.schedule.rememberScheduleBackground
-import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import com.huelpocket.glassui.GlassLevel
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme

@@ -13,10 +13,10 @@ import com.huelpocket.app.R
  *
  * 只需要两步，**不用改这里以外的任何代码**：
  * 1. 把新文件放进 `app/src/main/res/raw/`，文件名全小写（只允许 `a-z0-9_`）；
- * 2. 把对应枚举项的 `res` 指向新文件（或改 [AUDIO_RES] 映射表）。
+ * 2. 把对应枚举项的 `res` 指向新文件。
  *
  * 硬性要求：时长 0.2–2.0 秒（超过 2 秒会被排期挤掉末尾提示）、无前导静音、
- * 响度约 -16 dB。详见 `docs/licenses/随机提示音素材.md`。
+ * 响度约 -16 dB。
  */
 enum class FocusPromptSound(
     val stableId: String,
@@ -64,13 +64,3 @@ enum class FocusPromptSound(
                 ?: DEFAULT
     }
 }
-
-/**
- * 音频资源映射表：`stableId` → `res/raw` 资源。
- *
- * 这张表是为了「直接替换音频文件」而留的单一改动点：
- * 想让「空灵」换成别的文件，只改这一行，不必碰枚举或 UI。
- *
- * 表里没有的 id 会回退到 [FocusPromptSound.of] 的 `res`，所以两者不会打架。
- */
-val AUDIO_RES: Map<String, Int> = FocusPromptSound.entries.associate { it.stableId to it.res }
