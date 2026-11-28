@@ -112,6 +112,52 @@ object AppUpdate {
             compareVersions(latest, current) > 0 &&
             (muted == null || compareVersions(latest, muted) != 0)
 
+    /**
+     * 把 release 正文（markdown）压成弹窗里能看的纯文本。
+     *
+     * 弹窗只有一个 `Text()`，不做 markdown 渲染，所以原样丢进去就会把
+     * `##` `-` `**` 全当成正文显示。另外发布说明里有些东西**不该出现在弹窗**：
+     *
+     *  · 下载段落（附件名、镜像链接、访问密码）—— 弹窗自己就有两个下载按钮，
+     *    再列一遍地址只是噪音；密码尤其不该弹在用户面前；
+     *  · 质量段落（测试条数、Lint、R8）—— 那是给开发者看的，不是“这次更新对我有什么用”。
+     *
+     * 纯函数，有单测（[AppUpdateTest]）。
+     */
+    fun summarizeNotes(raw: String, maxLines: Int = 12): String {
+        if (raw.isBlank()) return ""
+        val out = mutableListOf<String>()
+        var skipSection = false
+        for (line in raw.lines()) {
+            val t = line.trim()
+            if (t.isEmpty()) continue
+            if (t.startsWith("#")) {
+                val title = t.trimStart('#').trim()
+                // 下载/安装段之后全不要：里面是附件名、镜像地址和访问密码
+                if (Regex("下载|安装|Download|Install").containsMatchIn(title)) break
+                // 质量/测试段整段跳过
+                skipSection = Regex("质量|测试|构建|Lint|Quality|Test")
+                    .containsMatchIn(title)
+                if (!skipSection) out += title
+                continue
+            }
+            if (skipSection) continue
+            // 密码、提取码：绝不进弹窗
+            if (Regex("密码|提取码|password|pwd", RegexOption.IGNORE_CASE)
+                    .containsMatchIn(t)
+            ) {
+                continue
+            }
+            // 链接：弹窗已有下载按钮，裸地址只占地方
+            if (Regex("https?://").containsMatchIn(t)) continue
+            val isBullet = t.startsWith("-") || t.startsWith("*")
+            val body = t.removePrefix("-").removePrefix("*").replace("**", "").trim()
+            if (body.isEmpty()) continue
+            out += if (isBullet) "• $body" else body
+        }
+        return out.take(maxLines).joinToString("\n")
+    }
+
     /** 本机 versionName；读不到（理论不可能）返回空串，红点判定的所有比较都按「最旧」处理 */
     fun localVersion(context: Context): String =
         runCatching {

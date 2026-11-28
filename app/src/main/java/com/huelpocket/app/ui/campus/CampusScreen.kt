@@ -392,8 +392,8 @@ private fun UpdateCheckDialog(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = r.notes.takeIf { it.isNotBlank() }
-                                ?: "（这次 release 没写更新说明）",
+                            text = AppUpdate.summarizeNotes(r.notes)
+                                .ifBlank { "（这次 release 没写更新说明）" },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Spacer(Modifier.height(12.dp))

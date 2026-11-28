@@ -104,4 +104,69 @@ class AppUpdateTest {
         // 半截地址比空着更糟：空着只是少一个按钮，写坏了会误导用户
         assertTrue(LANZOU_MIRROR_URL.isBlank() || AppUpdate.mirrorUrl() != null)
     }
+
+    // ── summarizeNotes：弹窗只放“对我有什么用”，不放地址/密码/测试数字 ──
+
+    private val realBody = """
+        ## 更新内容
+
+        ### 修复：点「开始」后启动音不响（重要）
+        - 根因：启动音被误判成静音条目
+        - 现在用显式条目类型区分
+
+        ### 质量
+        - 单元测试 333 条通过
+        - Lint 0 error
+
+        ## 下载
+
+        - 本页附件 `app-release-0.15.22.apk`（覆盖安装，数据不丢）
+        - 国内镜像：https://huelpocket.lanzoue.com/b01i5ze71i （访问密码：hn09）
+    """.trimIndent()
+
+    @Test
+    fun `摘要_去掉密码与下载段`() {
+        val s = AppUpdate.summarizeNotes(realBody)
+        assertFalse("密码绝不能出现在弹窗", s.contains("hn09"))
+        assertFalse(s.contains("密码"))
+        assertFalse("下载段之后整段不要", s.contains("app-release"))
+        assertFalse("裸链接不占地方", s.contains("https://"))
+    }
+
+    @Test
+    fun `摘要_去掉质量段`() {
+        val s = AppUpdate.summarizeNotes(realBody)
+        assertFalse("测试条数是给开发者看的", s.contains("333"))
+        assertFalse(s.contains("Lint"))
+    }
+
+    @Test
+    fun `摘要_保留标题与条目并去掉 markdown 记号`() {
+        val s = AppUpdate.summarizeNotes(realBody)
+        assertTrue(s.contains("更新内容"))
+        assertTrue(s.contains("启动音不响"))
+        assertTrue("列表项要变成圆点", s.contains("• "))
+        assertFalse("不该残留井号", s.contains("#"))
+        assertFalse("不该残留星号", s.contains("**"))
+    }
+
+    @Test
+    fun `摘要_限制行数`() {
+        val long = (1..40).joinToString("\n") { "- 第 $it 条" }
+        val s = AppUpdate.summarizeNotes(long, maxLines = 5)
+        assertEquals(5, s.lines().size)
+    }
+
+    @Test
+    fun `摘要_空正文返回空串`() {
+        assertEquals("", AppUpdate.summarizeNotes(""))
+        assertEquals("", AppUpdate.summarizeNotes("   \n  "))
+    }
+
+    @Test
+    fun `摘要_只有下载段时返回空串`() {
+        // 弹窗会用「（这次 release 没写更新说明）」兜底，不能把附件名当说明显示
+        val s = AppUpdate.summarizeNotes("## 下载\n- app-release.apk\n- 访问密码：x")
+        assertEquals("", s)
+    }
 }
