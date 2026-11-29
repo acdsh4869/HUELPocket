@@ -169,4 +169,24 @@ class AppUpdateTest {
         val s = AppUpdate.summarizeNotes("## 下载\n- app-release.apk\n- 访问密码：x")
         assertEquals("", s)
     }
+
+    @Test
+    fun `摘要_卸载重装提示不能被当成下载段截掉`() {
+        // 回归：「## 重要：本次需要卸载重装一次」含「安装」二字，
+        // 早期用「下载|安装」做截断关键词，把整篇说明都截没了
+        val body = """
+            ## ⚠️ 重要：本次需要卸载重装一次
+            - 旧版用户需先卸载
+
+            ## 本次更新
+            - 修复启动音不响
+
+            ## 下载
+            - 附件 `app-release.apk`
+        """.trimIndent()
+        val s = AppUpdate.summarizeNotes(body)
+        assertTrue("升级提示必须保留", s.contains("卸载重装"))
+        assertTrue(s.contains("修复启动音不响"))
+        assertFalse("下载段仍要截掉", s.contains("app-release"))
+    }
 }

@@ -133,8 +133,14 @@ object AppUpdate {
             if (t.isEmpty()) continue
             if (t.startsWith("#")) {
                 val title = t.trimStart('#').trim()
-                // 下载/安装段之后全不要：里面是附件名、镜像地址和访问密码
-                if (Regex("下载|安装|Download|Install").containsMatchIn(title)) break
+                // 下载段之后全不要：里面是附件名、镜像地址和访问密码。
+                // 只认「下载/Download」作标题开头，不能把「安装」也算进来 ——
+                // 像「本次需要卸载重装一次」这种升级提示本就该给用户看。
+                if (Regex("^(下载|Download)", RegexOption.IGNORE_CASE)
+                        .containsMatchIn(title)
+                ) {
+                    break
+                }
                 // 质量/测试段整段跳过
                 skipSection = Regex("质量|测试|构建|Lint|Quality|Test")
                     .containsMatchIn(title)
