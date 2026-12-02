@@ -9,6 +9,7 @@ import com.huelpocket.app.data.db.AppDatabase
 import com.huelpocket.app.data.eas.ZhengFangEasClient
 // HUEL 版本：校园卡功能已隐藏
 import com.huelpocket.app.data.prefs.CardBalanceStore
+import com.huelpocket.app.data.prefs.CourseNoteStore
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.LoginPrefsStore
 import com.huelpocket.app.data.prefs.PeriodSettingsStore
@@ -84,6 +85,9 @@ object AppGraph {
     val tokenStore: TokenStore by lazy { TokenStore(appContext) }
 
     val uiPrefsStore: UiPrefsStore by lazy { UiPrefsStore(appContext) }
+
+    /** 课程备注存储（周课表与日时间轴共用） */
+    val courseNoteStore: CourseNoteStore by lazy { CourseNoteStore(appContext) }
 
     /** 节次作息唯一活跃数据源：设置页 / 课表 / 今天 / 小组件共用 */
     val periodSettingsStore: PeriodSettingsStore by lazy { PeriodSettingsStore(appContext) }

@@ -5,8 +5,8 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -20,6 +20,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,6 +51,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,13 +60,14 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -138,74 +141,6 @@ private const val SECONDARY_ANIM_MS = 280
 private fun tabIndexOf(entry: NavBackStackEntry): Int {
     val route = entry.destination.route
     return Destination.entries.indexOfFirst { it.route == route }
-}
-
-/**
- * 横滑切 tab 的公共手势逻辑（松手判定版）。
- *
- * 页面层与 dock 两处调用，仅阈值不同：页面区手势容易划满整屏，用 80dp/800dp·s⁻¹；
- * dock 贴近屏幕底边、实际可滑行程短，用更灵敏的 40dp/500dp·s⁻¹。
- * onDrag 里 change.consume()：dock 手势消费后不再穿透到页面层，避免一次滑动双触发连切两格。
- */
-private suspend fun PointerInputScope.tabSwipeGesture(
-    currentRoute: String?,
-    dragThreshold: Dp,
-    flingVelocity: Dp,
-    switchTab: (String) -> Unit,
-) {
-    // 守门：非四个 tab 根页不消费手势，二级页横滑无任何反应
-    if (currentRoute == null ||
-        Destination.entries.none { it.route == currentRoute }
-    ) {
-        return
-    }
-
-    val dragThresholdPx = dragThreshold.toPx()
-    val flingVelocityPxPerSec = flingVelocity.toPx()
-    val tracker = VelocityTracker()
-    var totalDrag = 0f
-
-    detectHorizontalDragGestures(
-        onDragStart = {
-            tracker.resetTracking()
-            totalDrag = 0f
-        },
-        onDragEnd = {
-            val velocity = tracker.calculateVelocity().x
-            // 方向优先取累计位移符号；位移为零再看速度符号
-            val direction = when {
-                totalDrag > 0f -> 1
-                totalDrag < 0f -> -1
-                velocity > 0f -> 1
-                velocity < 0f -> -1
-                else -> 0
-            }
-            val triggered = abs(totalDrag) > dragThresholdPx ||
-                abs(velocity) > flingVelocityPxPerSec
-            if (triggered && direction != 0) {
-                val index = Destination.entries
-                    .indexOfFirst { it.route == currentRoute }
-                if (index >= 0) {
-                    // 右滑 → 左邻 tab；左滑 → 右邻 tab。
-                    // 越界不动、不跳多格、不循环，一次手势只切一格。
-                    val target = index + if (direction > 0) -1 else 1
-                    if (target in Destination.entries.indices) {
-                        switchTab(Destination.entries[target].route)
-                    }
-                }
-            }
-            tracker.resetTracking()
-            totalDrag = 0f
-        },
-        onDragCancel = {
-            tracker.resetTracking()
-            totalDrag = 0f
-        },
-    ) { change, dragAmount ->
-        change.consume()
-        tracker.addPosition(change.uptimeMillis, change.position)
-        totalDrag += dragAmount
-    }
 }
 
 /** 目标在右侧 = +1，目标在左侧 = -1；任一端不是 tab 或同一 tab = null */
@@ -392,18 +327,7 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
             Box(
                 Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
-                    // 横滑切 tab（松手判定版）：只在四个 tab 根页注册；二级页横滑无任何反应。
-                    // pointerInput 以 currentRoute 为 key —— 离开 tab 根页时本块整体重建并直接返回。
-                    // 总览周视图网格自带 horizontalScroll：在网格上起手的横滑由子级手势优先消费，不切 tab。
-                    .pointerInput(currentRoute) {
-                        tabSwipeGesture(
-                            currentRoute = currentRoute,
-                            dragThreshold = 80.dp,
-                            flingVelocity = 800.dp,
-                            switchTab = ::switchTab,
-                        )
-                    },
+                    .padding(innerPadding),
             ) {
                 // ⚠️ 嵌入式 Tab 页面没有自己的 Surface，LocalContentColor 会保持默认黑色，
                 // 暗色模式下所有未显式指定颜色的文字/图标都不可见（第七轮实测缺陷）。
@@ -581,6 +505,26 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                             )
                             Spacer(Modifier.height(4.dp))
                         }
+                        val selectedIndex = Destination.entries
+                            .indexOfFirst { it.route == currentRoute }
+                            .coerceAtLeast(0)
+                        val latestRoute by rememberUpdatedState(currentRoute)
+                        val latestSwitchTab by rememberUpdatedState(::switchTab)
+                        var dragSlotFraction by remember { mutableStateOf<Float?>(null) }
+                        val indicatorSlot = remember { Animatable(selectedIndex.toFloat()) }
+
+                        LaunchedEffect(dragSlotFraction, selectedIndex) {
+                            val dragging = dragSlotFraction
+                            if (dragging != null) {
+                                indicatorSlot.snapTo(dragging)
+                            } else {
+                                indicatorSlot.animateTo(
+                                    targetValue = selectedIndex.toFloat(),
+                                    animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                )
+                            }
+                        }
+
                         GlassSurface(
                             shape = GlassTheme.shapes.capsule,
                             level = GlassLevel.Chrome,
@@ -589,88 +533,152 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                                 .navigationBarsPadding()
                                 .padding(horizontal = 20.dp, vertical = 8.dp)
                                 .fillMaxWidth()
-                                .height(56.dp)
-                                // dock 独立横滑手势：贴屏幕底边实际行程短，阈值比页面层灵敏
-                                //（40dp/500dp·s⁻¹ vs 页面 80dp/800dp·s⁻¹）。
-                                // Tap 与 drag 由 touch slop 区分，图标点击不受影响。
-                                .pointerInput(currentRoute) {
-                                    tabSwipeGesture(
-                                        currentRoute = currentRoute,
-                                        dragThreshold = 40.dp,
-                                        flingVelocity = 500.dp,
-                                        switchTab = ::switchTab,
-                                    )
-                                },
+                                .height(56.dp),
                         ) {
-                            Row(Modifier.fillMaxSize()) {
-                                Destination.entries.forEach { destination ->
-                                    val selected = currentRoute == destination.route
-                                    val tint by animateColorAsState(
-                                        targetValue = if (selected) {
-                                            GlassTheme.colors.accent
-                                        } else {
-                                            GlassTheme.colors.textSecondary
-                                        },
-                                        animationSpec = tween(220, easing = FastOutSlowInEasing),
-                                        label = "dockIconTint",
-                                    )
-                                    // 底色只做透明度过渡，绝不位移：位移要靠父级宽度换算，
-                                    // 一旦与 Row(weight) 的实际格位有偏差，圆就被 clip 裁成半胶囊
-                                    val capsuleAlpha by animateFloatAsState(
-                                        targetValue = if (selected) 1f else 0f,
-                                        animationSpec = tween(180, easing = LinearEasing),
-                                        label = "dockCapsuleAlpha",
-                                    )
-                                    // drawBehind 不是 @Composable 上下文，颜色必须先取出来
-                                    val selectionFill = GlassTheme.colors.selection
-                                    val selectionRing = GlassTheme.colors.selectionStroke
+                            BoxWithConstraints(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    // key = Unit：拖拽中途切换 Tab 时 currentRoute 变化，绝不中断手势，
+                                    // 才能实现一滑到底跨多格「指哪切哪」。点击图标仍由子级 clickable 处理。
+                                    .pointerInput(Unit) {
+                                        val count = Destination.entries.size
+                                        val tracker = VelocityTracker()
+                                        val flingVelocityPx = 500.dp.toPx()
+                                        var startSlot = 0
+                                        var lastHoveredSlot = 0
+                                        var currentX = 0f
+                                        var totalDrag = 0f
 
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clickable { switchTab(destination.route) },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        // 40dp 盒子：选中态与红点都以它为基准，与改动前一致
+                                        fun slotAt(x: Float): Int {
+                                            val width = size.width.toFloat().coerceAtLeast(1f)
+                                            return ((x / width) * count).toInt().coerceIn(0, count - 1)
+                                        }
+
+                                        fun fractionAt(x: Float): Float {
+                                            val width = size.width.toFloat().coerceAtLeast(1f)
+                                            return ((x / width) * count - 0.5f).coerceIn(0f, (count - 1).toFloat())
+                                        }
+
+                                        detectHorizontalDragGestures(
+                                            onDragStart = { offset ->
+                                                tracker.resetTracking()
+                                                currentX = offset.x
+                                                totalDrag = 0f
+                                                startSlot = Destination.entries
+                                                    .indexOfFirst { it.route == latestRoute }
+                                                    .coerceAtLeast(0)
+                                                lastHoveredSlot = slotAt(currentX)
+                                                dragSlotFraction = fractionAt(currentX)
+                                                if (lastHoveredSlot != startSlot) {
+                                                    latestSwitchTab(Destination.entries[lastHoveredSlot].route)
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val velocity = tracker.calculateVelocity().x
+                                                // 若短距快甩没跨过格线，按方向补切一格，兼顾轻扫手感
+                                                if (lastHoveredSlot == startSlot && abs(velocity) > flingVelocityPx) {
+                                                    val dir = if (totalDrag > 0f || (totalDrag == 0f && velocity > 0f)) 1 else -1
+                                                    val next = (startSlot + dir).coerceIn(0, count - 1)
+                                                    if (next != startSlot) {
+                                                        latestSwitchTab(Destination.entries[next].route)
+                                                    }
+                                                }
+                                                dragSlotFraction = null
+                                                tracker.resetTracking()
+                                                totalDrag = 0f
+                                            },
+                                            onDragCancel = {
+                                                dragSlotFraction = null
+                                                tracker.resetTracking()
+                                                totalDrag = 0f
+                                            },
+                                        ) { change, dragAmount ->
+                                            change.consume()
+                                            tracker.addPosition(change.uptimeMillis, change.position)
+                                            totalDrag += dragAmount
+                                            currentX = change.position.x
+                                            dragSlotFraction = fractionAt(currentX)
+                                            val hovered = slotAt(currentX)
+                                            if (hovered != lastHoveredSlot) {
+                                                lastHoveredSlot = hovered
+                                                latestSwitchTab(Destination.entries[hovered].route)
+                                            }
+                                        }
+                                    },
+                            ) {
+                                val density = LocalDensity.current
+                                val slotCount = Destination.entries.size
+                                val slotWidthPx = constraints.maxWidth.toFloat() / slotCount
+                                val indicatorSize = 40.dp
+                                val indicatorSizePx = with(density) { indicatorSize.toPx() }
+                                val selectionFill = GlassTheme.colors.selection
+                                val selectionRing = GlassTheme.colors.selectionStroke
+
+                                // 跟手胶囊/圆环滑块：置于图标底层，按等分格宽连续平移
+                                Box(
+                                    modifier = Modifier
+                                        .offset {
+                                            val centerX = (indicatorSlot.value + 0.5f) * slotWidthPx
+                                            IntOffset(
+                                                x = (centerX - indicatorSizePx / 2f).roundToInt(),
+                                                y = ((constraints.maxHeight - indicatorSizePx) / 2f).roundToInt(),
+                                            )
+                                        }
+                                        .size(indicatorSize)
+                                        .clip(CircleShape)
+                                        .drawBehind {
+                                            drawCircle(
+                                                color = selectionFill,
+                                                radius = size.minDimension / 2f,
+                                            )
+                                            drawCircle(
+                                                color = selectionRing,
+                                                radius = size.minDimension / 2f - 1.5.dp.toPx() / 2f,
+                                                style = Stroke(width = 1.5.dp.toPx()),
+                                            )
+                                        },
+                                )
+
+                                Row(Modifier.fillMaxSize()) {
+                                    Destination.entries.forEach { destination ->
+                                        val selected = currentRoute == destination.route
+                                        val tint by animateColorAsState(
+                                            targetValue = if (selected) {
+                                                GlassTheme.colors.accent
+                                            } else {
+                                                GlassTheme.colors.textSecondary
+                                            },
+                                            animationSpec = tween(220, easing = FastOutSlowInEasing),
+                                            label = "dockIconTint",
+                                        )
+
                                         Box(
                                             modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(CircleShape)
-                                                .drawBehind {
-                                                    if (capsuleAlpha > 0f) {
-                                                        // 圆内自绘：不依赖任何父级宽度换算，天然居中
-                                                        drawCircle(
-                                                            color = selectionFill,
-                                                            radius = size.minDimension / 2f,
-                                                            alpha = capsuleAlpha,
-                                                        )
-                                                        // Stroke 是居中描边，半径不减半会有一半画到盒外被 clip 切掉
-                                                        drawCircle(
-                                                            color = selectionRing,
-                                                            radius = size.minDimension / 2f - 1.5.dp.toPx() / 2f,
-                                                            style = Stroke(width = 1.5.dp.toPx()),
-                                                            alpha = capsuleAlpha,
-                                                        )
-                                                    }
-                                                },
+                                                .weight(1f)
+                                                .fillMaxHeight()
+                                                .clickable { switchTab(destination.route) },
                                             contentAlignment = Alignment.Center,
                                         ) {
-                                            Icon(
-                                                destination.icon,
-                                                contentDescription = destination.label,
-                                                tint = tint,
-                                                modifier = Modifier.size(23.dp),
-                                            )
-                                            if (destination == Destination.MINE && hasUpdate) {
-                                                Box(
-                                                    Modifier
-                                                        .align(Alignment.TopEnd)
-                                                        .offset(x = 1.dp, y = (-1).dp)
-                                                        .size(9.dp)
-                                                        .clip(CircleShape)
-                                                        .background(GlassTheme.colors.danger),
+                                            Box(
+                                                modifier = Modifier.size(indicatorSize),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    destination.icon,
+                                                    contentDescription = destination.label,
+                                                    tint = tint,
+                                                    modifier = Modifier.size(23.dp),
                                                 )
+                                                if (destination == Destination.MINE && hasUpdate) {
+                                                    Box(
+                                                        Modifier
+                                                            .align(Alignment.TopEnd)
+                                                            .offset(x = 1.dp, y = (-1).dp)
+                                                            .size(9.dp)
+                                                            .clip(CircleShape)
+                                                            .background(GlassTheme.colors.danger),
+                                                    )
+                                                }
                                             }
                                         }
                                     }

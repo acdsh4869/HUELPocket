@@ -24,11 +24,49 @@ data class TimelineEntry(
     val focusSeconds: Int = 0,
     /** GAP：这段空档里已经专注掉的秒数 */
     val usedSeconds: Int = 0,
+    /** COURSE：课程+时段稳定备注键（供点击备注弹窗使用） */
+    val noteKey: String? = null,
+    /** COURSE：完整未截断教室文本 */
+    val fullRoom: String? = null,
+    /** COURSE：完整节次+时间文本 */
+    val timeDetail: String? = null,
+    /** COURSE：任课教师 */
+    val teacherName: String? = null,
 ) {
     val minutes: Int get() = (endMin - startMin).coerceAtLeast(0)
 
     /** 某一分钟是否落在这段里（左闭右开） */
     fun covers(minute: Int): Boolean = minute >= startMin && minute < endMin
+}
+
+/**
+ * 时间轴渲染节点（纯计算产出，避免 Compose 遍历期间用可变旗标放错「现在」位置）。
+ *
+ * - 当 `nowMin` 落在某条事件内部时，不产生独立的 [NowIndicatorItem]，
+ *   而是将 [EntryItem.ongoing] 置为 true，把当前时间锚定在该课程区间内部；
+ * - 仅在非上课时段 / 课间空隙中插入 [NowIndicatorItem]；
+ * - 首节点 [connectTop]=false、末节点 [connectBottom]=false，保证竖线首尾不冒头、中间不断裂。
+ */
+sealed interface TimelineRenderItem {
+    val connectTop: Boolean
+    val connectBottom: Boolean
+    val gapAfterMinutes: Int
+
+    data class EntryItem(
+        val entry: TimelineEntry,
+        val ongoing: Boolean,
+        val progress: Float,
+        override val connectTop: Boolean,
+        override val connectBottom: Boolean,
+        override val gapAfterMinutes: Int,
+    ) : TimelineRenderItem
+
+    data class NowIndicatorItem(
+        val nowMin: Int,
+        override val connectTop: Boolean,
+        override val connectBottom: Boolean,
+        override val gapAfterMinutes: Int,
+    ) : TimelineRenderItem
 }
 
 /**
@@ -42,6 +80,10 @@ object TodayTimeline {
 
     /** 短于这个长度的空档不值得单独占一行 */
     const val MIN_GAP_MIN = 15
+
+    /** 节点间最小/最大间距（dp），防止课间过挤或跨午休/晚课拉得过长 */
+    const val MIN_GAP_DP = 10f
+    const val MAX_GAP_DP = 44f
 
     /**
      * 把课程与专注记录合成一根时间轴。
@@ -71,6 +113,79 @@ object TodayTimeline {
         return (cs + gaps + fs).sortedWith(
             compareBy({ it.startMin }, { kindRank(it.kind) }),
         )
+    }
+
+    /**
+     * 生成包含「现在」锚点规则、上下连线标记与真实课间间隔的渲染列表。
+     */
+    fun buildRenderItems(
+        entries: List<TimelineEntry>,
+        nowMin: Int,
+    ): List<TimelineRenderItem> {
+        if (entries.isEmpty()) return emptyList()
+        val ordered = entries.sortedBy { it.startMin }
+        val hasOngoing = ordered.any { it.covers(nowMin) }
+
+        val rawNodes = ArrayList<RawNode>(ordered.size + 1)
+        var nowInserted = false
+        for (entry in ordered) {
+            if (!hasOngoing && !nowInserted && entry.startMin > nowMin) {
+                rawNodes += RawNode.Now(nowMin)
+                nowInserted = true
+            }
+            rawNodes += RawNode.Entry(entry)
+        }
+        if (!hasOngoing && !nowInserted) {
+            rawNodes += RawNode.Now(nowMin)
+        }
+
+        return rawNodes.mapIndexed { index, node ->
+            val connectTop = index > 0
+            val connectBottom = index < rawNodes.lastIndex
+            val gapAfter = if (connectBottom) {
+                (rawNodes[index + 1].startMin - node.endMin).coerceAtLeast(0)
+            } else {
+                0
+            }
+            when (node) {
+                is RawNode.Entry -> {
+                    val ongoing = node.entry.covers(nowMin)
+                    val progress = if (ongoing) {
+                        val span = node.entry.minutes.coerceAtLeast(1)
+                        ((nowMin - node.entry.startMin).toFloat() / span).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    TimelineRenderItem.EntryItem(
+                        entry = node.entry,
+                        ongoing = ongoing,
+                        progress = progress,
+                        connectTop = connectTop,
+                        connectBottom = connectBottom,
+                        gapAfterMinutes = gapAfter,
+                    )
+                }
+                is RawNode.Now -> TimelineRenderItem.NowIndicatorItem(
+                    nowMin = node.nowMin,
+                    connectTop = connectTop,
+                    connectBottom = connectBottom,
+                    gapAfterMinutes = gapAfter,
+                )
+            }
+        }
+    }
+
+    /** 相邻节点间距（dp）：按真实间隔分钟数动态缩放，并钳制在合理上下限内。 */
+    fun gapDpValue(gapMinutes: Int): Float =
+        (MIN_GAP_DP + gapMinutes.coerceAtLeast(0) * 0.22f).coerceIn(MIN_GAP_DP, MAX_GAP_DP)
+
+    /** 条目自身按时长微调的底部余量（dp），体现短专注与连堂长课的视觉体量差。 */
+    fun durationExtraDpValue(durationMinutes: Int): Float =
+        ((durationMinutes - 60).coerceAtLeast(0) * 0.08f).coerceIn(0f, 14f)
+
+    private sealed class RawNode(val startMin: Int, val endMin: Int) {
+        class Entry(val entry: TimelineEntry) : RawNode(entry.startMin, entry.endMin)
+        class Now(val nowMin: Int) : RawNode(nowMin, nowMin)
     }
 
     private fun gapEntry(startMin: Int, endMin: Int, focuses: List<TimelineEntry>): TimelineEntry =

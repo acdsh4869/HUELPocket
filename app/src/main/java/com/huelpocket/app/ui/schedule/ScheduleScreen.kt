@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
@@ -45,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +58,8 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.FileProvider
+import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.data.prefs.CourseNoteStore
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassLevel
@@ -108,6 +112,9 @@ fun ScheduleScreen(
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     var exportHint by remember { mutableStateOf<String?>(null) }
+    val courseNotes by AppGraph.courseNoteStore.notesFlow
+        .collectAsStateWithLifecycle(initialValue = emptyMap())
+    var selectedCourses by remember { mutableStateOf<List<CourseDetailTarget>?>(null) }
     val canExport = semester != null && sessions.isNotEmpty() && !state.loading
 
     fun exportCourseTable() {
@@ -324,6 +331,10 @@ fun ScheduleScreen(
                     realWeek = state.realWeek,
                     weekStartDate = state.weekStatus?.weekOneStart
                         ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong()),
+                    notes = courseNotes,
+                    onCourseClick = { clicked ->
+                        selectedCourses = clicked.map { CourseDetailTarget.fromSession(it, periods) }
+                    },
                 )
             }
         }
@@ -391,6 +402,17 @@ fun ScheduleScreen(
         ) { padding ->
             content(padding)
         }
+    }
+
+    selectedCourses?.let { targets ->
+        CourseDetailSheet(
+            targets = targets,
+            notes = courseNotes,
+            onSaveNote = { key, note ->
+                exportScope.launch { AppGraph.courseNoteStore.saveNote(key, note) }
+            },
+            onDismiss = { selectedCourses = null },
+        )
     }
 }
 
@@ -515,6 +537,8 @@ private fun ScheduleGrid(
     currentWeek: Int,
     realWeek: Int?,
     weekStartDate: LocalDate?,
+    notes: Map<String, String>,
+    onCourseClick: (List<Session>) -> Unit,
 ) {
     val horizontalScroll = rememberScrollState()
     val verticalScroll = rememberScrollState()
@@ -676,8 +700,12 @@ private fun ScheduleGrid(
                             .forEach { (row, group) ->
                                 val endRow = rowForUnit(group.maxOf { it.endUnit })
                                 val span = (endRow - row + 1).coerceAtLeast(1)
+                                val ordered = group.sortedBy { it.startUnit }
+                                val hasNote = ordered.any { !notes[CourseNoteStore.keyOf(it)].isNullOrBlank() }
                                 CourseBlock(
-                                    sessions = group.sortedBy { it.startUnit },
+                                    sessions = ordered,
+                                    hasNote = hasNote,
+                                    onClick = { onCourseClick(ordered) },
                                     modifier = Modifier
                                         .offset(
                                             x = DAY_COL_WIDTH * (day - 1),
@@ -697,53 +725,75 @@ private fun ScheduleGrid(
     }
 }
 
-/** 课程块：灰色玻璃卡；课程名两行省略 + 教室 + 教师，文字不溢出块外 */
+/** 课程块：灰色玻璃卡；课程名两行省略 + 教室 + 教师，点击查看完整教室与备注，有备注时右上角显示轻量角标 */
 @Composable
 private fun CourseBlock(
     sessions: List<Session>,
+    hasNote: Boolean,
+    onClick: () -> Unit,
     modifier: Modifier,
 ) {
     GlassSurface(
-        modifier = modifier,
+        modifier = modifier
+            .clip(GlassTheme.shapes.compact)
+            .clickable(onClick = onClick),
         shape = GlassTheme.shapes.compact,
         level = GlassLevel.Regular,
         contentColor = GlassTheme.colors.textPrimary,
         contentAlignment = Alignment.TopStart,
     ) {
-        Column(
-            Modifier.padding(5.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            sessions.forEach { session ->
-                Text(
-                    session.courseName,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = GlassTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 16.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
+        Box(Modifier.fillMaxSize()) {
+            Column(
+                Modifier.padding(5.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                sessions.forEachIndexed { index, session ->
+                    Text(
+                        session.courseName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = GlassTheme.colors.textPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        lineHeight = 16.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (hasNote && index == 0) {
+                            Modifier.padding(end = 11.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    if (!session.roomText.isNullOrBlank()) {
+                        Text(
+                            session.roomText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GlassTheme.colors.textSecondary,
+                            lineHeight = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (!session.teacherName.isNullOrBlank()) {
+                        Text(
+                            session.teacherName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = GlassTheme.colors.textTertiary,
+                            lineHeight = 15.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            if (hasNote) {
+                Icon(
+                    imageVector = Icons.Filled.EditNote,
+                    contentDescription = "已有备注",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(3.dp)
+                        .size(12.dp),
                 )
-                if (!session.roomText.isNullOrBlank()) {
-                    Text(
-                        session.roomText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textSecondary,
-                        lineHeight = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (!session.teacherName.isNullOrBlank()) {
-                    Text(
-                        session.teacherName,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textTertiary,
-                        lineHeight = 15.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
             }
         }
     }

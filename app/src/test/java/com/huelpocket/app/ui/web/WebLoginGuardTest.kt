@@ -113,4 +113,53 @@ class WebLoginGuardTest {
         // null = WebView 未就绪/已销毁：宁可放弃本次免登，也不冲掉用户输入
         assertTrue(parseTypingResult(null))
     }
+
+    @Test
+    fun `从 Cookie 头精确提取 JSESSIONID`() {
+        val header = "route=abc123; XJSESSIONID=wrong; JSESSIONID=VALID_ID_999; path=/jwglxt"
+        org.junit.Assert.assertEquals("VALID_ID_999", extractCookieValue(header, "JSESSIONID"))
+    }
+
+    @Test
+    fun `Cookie 头缺失或空值时返回 null`() {
+        org.junit.Assert.assertNull(extractCookieValue(null, "JSESSIONID"))
+        org.junit.Assert.assertNull(extractCookieValue("JSESSIONID= ; route=1", "JSESSIONID"))
+        org.junit.Assert.assertNull(extractCookieValue("route=1", "JSESSIONID"))
+    }
+
+    @Test
+    fun `教务业务页拿到新会话时允许采纳回 TokenStore`() {
+        assertTrue(
+            "业务页新会话应被采纳",
+            shouldAdoptWebSession(
+                url = "https://xk.huel.edu.cn/jwglxt/xtgl/index_initMenu.html",
+                webSessionId = "NEW_SESSION",
+                storedSessionId = "OLD_SESSION",
+            ),
+        )
+    }
+
+    @Test
+    fun `登录页本身的未登录会话绝不采纳`() {
+        assertFalse(
+            "登录页会话不应覆盖已存会话",
+            shouldAdoptWebSession(
+                url = "https://xk.huel.edu.cn/jwglxt/xtgl/login_slogin.html",
+                webSessionId = "GUEST_SESSION",
+                storedSessionId = "OLD_SESSION",
+            ),
+        )
+    }
+
+    @Test
+    fun `与已存会话相同时不重复采纳`() {
+        assertFalse(
+            "相同会话无需重复写盘",
+            shouldAdoptWebSession(
+                url = "https://xk.huel.edu.cn/jwglxt/xtgl/index_initMenu.html",
+                webSessionId = "SAME_SESSION",
+                storedSessionId = "SAME_SESSION",
+            ),
+        )
+    }
 }

@@ -32,6 +32,10 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.focus.StandaloneUi
 import com.huelpocket.app.focus.StandaloneUiFactory
@@ -47,6 +52,9 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.focus.PromptStatusViewModel
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.schedule.CourseDetailSheet
+import com.huelpocket.app.ui.schedule.CourseDetailTarget
+import kotlinx.coroutines.launch
 
 /**
  * 「今天」课程时间轴。
@@ -74,6 +82,10 @@ fun TodayScreen(
     val prompt by promptVm.ui.collectAsStateWithLifecycle()
     val boardRecords by boardVm.records.collectAsStateWithLifecycle()
     val boardTags by boardVm.tags.collectAsStateWithLifecycle()
+    val courseNotes by AppGraph.courseNoteStore.notesFlow
+        .collectAsStateWithLifecycle(initialValue = emptyMap())
+    var selectedCourse by remember { mutableStateOf<CourseDetailTarget?>(null) }
+    val noteScope = rememberCoroutineScope()
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.onResume()
@@ -131,6 +143,10 @@ fun TodayScreen(
             TodayTimelineCard(
                 state = timeline,
                 onOpenSchedule = if (embedded) null else onOpenSchedule,
+                notes = courseNotes,
+                onCourseClick = { entry ->
+                    selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                },
             )
 
             // 今天的日程：自己在课表里加的
@@ -160,6 +176,17 @@ fun TodayScreen(
         ) { padding ->
             content(padding)
         }
+    }
+
+    selectedCourse?.let { target ->
+        CourseDetailSheet(
+            targets = listOf(target),
+            notes = courseNotes,
+            onSaveNote = { key, note ->
+                noteScope.launch { AppGraph.courseNoteStore.saveNote(key, note) }
+            },
+            onDismiss = { selectedCourse = null },
+        )
     }
 }
 
