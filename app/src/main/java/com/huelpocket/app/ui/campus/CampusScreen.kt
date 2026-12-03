@@ -62,6 +62,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
@@ -91,25 +92,32 @@ fun CampusScreen(
     onOpenAppearance: () -> Unit = {},
     onOpenDisplaySettings: () -> Unit = {},
 ) {
-    var loggedIn by remember { mutableStateOf(AppGraph.authRepository.isLoggedIn()) }
-    // 从登录页返回时重新读一次：这一页没有自己的 ViewModel，否则会一直显示"登录 / 切换账号"
+    val scope = rememberCoroutineScope()
+    // 加密存储读取在 IO 线程完成，UI 直接订阅内存 StateFlow，避免切到设置页卡顿
+    val loggedIn by AppGraph.authRepository.loggedInFlow.collectAsStateWithLifecycle()
+    val storedAccount by AppGraph.authRepository.accountFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(Unit) {
+        AppGraph.authRepository.isLoggedInAsync()
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        loggedIn = AppGraph.authRepository.isLoggedIn()
+        scope.launch { AppGraph.authRepository.isLoggedInAsync() }
     }
 
     // 个人信息卡（只读）：学号/姓名/学院/专业/年级/宿舍；手机号/证件号默认打码
     var profile by remember { mutableStateOf<com.huelpocket.app.data.eas.ZhengFangEasClient.PersonalInfo?>(null) }
+    var showAccountDialog by remember { mutableStateOf(false) }
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
             runCatching {
                 profile = AppGraph.zhengFangEasClient.fetchPersonalInfo()
             }
+        } else {
+            profile = null
         }
     }
 
     // ── 检测更新：状态存放在 data.update.UpdateCenter（开屏已静默查过一次）──
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val currentVersion = remember { AppUpdate.localVersion(context) }
     val remoteRelease by UpdateCenter.release.collectAsState(initial = null)
     val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
@@ -178,6 +186,15 @@ fun CampusScreen(
                         "未登录 · 使用教务账号登录",
                         onOpenLogin,
                     )
+                } else {
+                    val accountLabel = profile?.xh?.takeIf { it.isNotBlank() }
+                        ?: storedAccount?.takeIf { it.isNotBlank() }
+                    Entry(
+                        Icons.Filled.Person,
+                        "账号",
+                        if (accountLabel != null) "已登录（$accountLabel）· 切换账号或退出" else "已登录 · 切换账号或退出",
+                        { showAccountDialog = true },
+                    )
                 }
                 Entry(Icons.Filled.Info, "关于", "版本、致谢与非官方声明", onOpenAbout)
             }
@@ -226,6 +243,55 @@ fun CampusScreen(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+
+    if (showAccountDialog) {
+        val accountLabel = profile?.xh?.takeIf { it.isNotBlank() }
+            ?: storedAccount?.takeIf { it.isNotBlank() }
+        AlertDialog(
+            onDismissRequest = { showAccountDialog = false },
+            title = { Text("教务账号") },
+            text = {
+                Text(
+                    buildString {
+                        append("当前已登录")
+                        if (accountLabel != null) append("（$accountLabel）")
+                        append("。退出或切换账号将清除本机保存的教务会话、自动续登凭证与教务网页 Cookie。")
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showAccountDialog = false
+                        profile = null
+                        scope.launch {
+                            AppGraph.authRepository.logoutAsync()
+                            onOpenLogin()
+                        }
+                    },
+                ) {
+                    Text("切换账号")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { showAccountDialog = false }) {
+                        Text("取消")
+                    }
+                    TextButton(
+                        onClick = {
+                            showAccountDialog = false
+                            profile = null
+                            scope.launch { AppGraph.authRepository.logoutAsync() }
+                        },
+                    ) {
+                        Text("退出登录", color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+        )
     }
 
     if (showUpdateDialog) {

@@ -186,8 +186,10 @@ class PangguaiClient(
             "/goods/normal/skus",
             mapOf("goodsId" to goodsId.toString(), "token" to token),
         ) ?: return@withContext emptyList()
-        // 便于确认套餐字段（价格/时长），不含任何凭据
-        Log.i(TAG, "skus 原始响应: " + root.toString().take(800))
+        // 仅 Debug 包打印原始响应（确认套餐字段，不含凭据）
+        if (com.huelpocket.app.BuildConfig.DEBUG) {
+            Log.i(TAG, "skus 原始响应: " + root.toString().take(800))
+        }
         val arr = root["data"]?.jsonArray ?: return@withContext emptyList()
         arr.mapNotNull { el ->
             runCatching {
@@ -437,14 +439,18 @@ class PangguaiClient(
         client.newCall(request).execute().use { response ->
             val raw = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                Log.i(TAG, "胖乖接口 HTTP ${response.code}: $path")
+                if (com.huelpocket.app.BuildConfig.DEBUG) {
+                    Log.i(TAG, "胖乖接口 HTTP ${response.code}: $path")
+                }
                 return Resp(null, "网络异常（HTTP ${response.code}）", response.code)
             }
             val root = json.parseToJsonElement(raw).jsonObject
             val code = int(root, "code") ?: -1
             if (code != 0) {
                 val msg = text(root, "msg")
-                Log.i(TAG, "胖乖接口 code=$code msg=$msg: $path")
+                if (com.huelpocket.app.BuildConfig.DEBUG) {
+                    Log.i(TAG, "胖乖接口 code=$code msg=$msg: $path")
+                }
                 return Resp(null, msg.ifBlank { "请求失败（code=$code）" }, code)
             }
             Resp(root, null, 0)

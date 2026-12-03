@@ -417,7 +417,7 @@ fun PromptStandaloneScreen(
                         if (invalid) {
                             Spacer(Modifier.height(InnerGap))
                             Text(
-                                text = "间隔要满足 1 ≤ 最短 ≤ 最长；微休息 1–${RandomPromptConfig.MAX_REST_SECONDS} 秒；" +
+                                text = "间隔要满足 1 ≤ 最短 ≤ 最长；微休息 ${RandomPromptConfig.MIN_REST_SECONDS}–${RandomPromptConfig.MAX_REST_SECONDS} 秒；" +
                                     "时长至少能放下一个间隔",
                                 color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.labelSmall,

@@ -162,7 +162,10 @@ class DisplaySettingsViewModel : ViewModel() {
 
     fun deletePeriod(period: Period) {
         viewModelScope.launch {
-            periodSettings.savePeriods(_state.value.periods - period)
+            val current = _state.value.periods
+            // 至少保留 1 节，避免删空全部节次导致整张课表网格消失
+            if (current.size <= 1) return@launch
+            periodSettings.savePeriods(current - period)
             refreshWidgets()
         }
     }
@@ -315,11 +318,13 @@ fun DisplaySettingsScreen(
                     )
 
                     val sorted = state.periods.sortedBy { it.indexNo }
+                    val canDeletePeriod = sorted.size > 1
                     sorted.forEach { period ->
                         val expanded = expandedPeriod == period.indexNo
                         PeriodAccordionRow(
                             period = period,
                             expanded = expanded,
+                            canDelete = canDeletePeriod,
                             onClick = {
                                 expandedPeriod = if (expanded) null else period.indexNo
                             },
@@ -462,7 +467,7 @@ fun DisplaySettingsScreen(
                         } else {
                             period.copy(endTime = minuteOfDay)
                         }
-                        if (updated.startTime <= updated.endTime) {
+                        if (updated.startTime < updated.endTime) {
                             vm.updatePeriod(updated)
                             editingPeriod = null
                         } else {
@@ -488,6 +493,7 @@ fun DisplaySettingsScreen(
 private fun PeriodAccordionRow(
     period: Period,
     expanded: Boolean,
+    canDelete: Boolean,
     onClick: () -> Unit,
     onStartEdit: () -> Unit,
     onEndEdit: () -> Unit,
@@ -545,7 +551,7 @@ private fun PeriodAccordionRow(
                     Text("结束 ${period.endText}")
                 }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onDelete) { Text("删除") }
+                TextButton(onClick = onDelete, enabled = canDelete) { Text("删除") }
                 TextButton(onClick = onClick) { Text("完成") }
             }
         }

@@ -2,8 +2,7 @@ package com.huelpocket.app.data.auth
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.huelpocket.app.core.crypto.EncryptedPrefs
 
 /**
  * 静默续登用的本机加密凭证。
@@ -14,16 +13,7 @@ import androidx.security.crypto.MasterKey
 class RefreshCredentialVault(context: Context) {
 
     private val prefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            FILE_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        EncryptedPrefs.createOrRecover(context, FILE_NAME)
     }
 
     fun save(account: String, password: String) {

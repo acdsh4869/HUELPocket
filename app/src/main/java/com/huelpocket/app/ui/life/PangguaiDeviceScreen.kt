@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -44,15 +45,18 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 扫码后的「选洗衣时长」窗口（WASH-02 模块 1）。
@@ -119,8 +123,9 @@ class PangguaiDeviceViewModel : ViewModel() {
     }
 
     private fun query(context: Context, raw: String) {
+        val appContext = context.applicationContext
         viewModelScope.launch {
-            val token = auth(context).readToken()
+            val token = withContext(Dispatchers.IO) { auth(appContext).readToken() }
             val loggedIn = token != null
             when (val result = client.scanDevice(raw)) {
                 is PangguaiClient.ScanResult.Failed -> {
@@ -183,15 +188,16 @@ class PangguaiDeviceViewModel : ViewModel() {
             onOpened(false)
             return
         }
-        val token = auth(context).readToken()
-        if (token == null) {
-            _state.value = _state.value.copy(message = "请先登录胖乖账号")
-            onOpened(false)
-            return
-        }
         if (_state.value.paying) return
+        val appContext = context.applicationContext
         _state.value = _state.value.copy(paying = true, message = null)
         viewModelScope.launch {
+            val token = withContext(Dispatchers.IO) { auth(appContext).readToken() }
+            if (token == null) {
+                _state.value = _state.value.copy(paying = false, message = "请先登录胖乖账号")
+                onOpened(false)
+                return@launch
+            }
             // 下单前用最新设备状态复核：避免页面停留期间别人抢先用了；顺带拿权威 orgId
             val fresh = client.machineDetail(device.goodsId)
             if (fresh != null &&
@@ -249,6 +255,8 @@ fun PangguaiDeviceScreen(
     scannedRaw: String? = null,
     vm: PangguaiDeviceViewModel = viewModel(),
 ) {
+    HideBottomDockWhileActive()
+
     val context = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     var selected by remember { mutableIntStateOf(0) }
@@ -275,7 +283,7 @@ fun PangguaiDeviceScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
         GlassCard(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
@@ -612,23 +620,28 @@ private fun openOfficialCashier(
     return openPangguaiApp(context)
 }
 
-/** 诊断：把真正发出的 Intent 全量落盘（不含 token），排查用 */
+/** 诊断：仅 Debug 包把真正发出的 Intent 异步落盘（不含 token），排查用 */
 private fun dumpCashierIntent(context: Context, intent: android.content.Intent, orderNo: String) {
-    runCatching {
-        val extras = intent.extras?.keySet().orEmpty().sorted().joinToString("\n") { key ->
-            val v = intent.extras?.get(key)
-            "  " + key + " = " + v + "  (" + (v?.javaClass?.simpleName ?: "null") + ")"
-        }
-        val text = buildString {
-            appendLine("time=" + System.currentTimeMillis())
-            appendLine("component=" + intent.component?.flattenToShortString())
-            appendLine("flags=0x" + Integer.toHexString(intent.flags))
-            appendLine("orderNo=" + orderNo)
-            appendLine("extras:")
-            appendLine(extras)
-        }
-        context.getExternalFilesDir(null)?.let { dir ->
-            java.io.File(dir, "cashier_intent.txt").writeText(text)
+    if (!com.huelpocket.app.BuildConfig.DEBUG) return
+    val appContext = context.applicationContext
+    val extras = intent.extras?.keySet().orEmpty().sorted().joinToString("\n") { key ->
+        @Suppress("DEPRECATION")
+        val v = intent.extras?.get(key)
+        "  " + key + " = " + v + "  (" + (v?.javaClass?.simpleName ?: "null") + ")"
+    }
+    val text = buildString {
+        appendLine("time=" + System.currentTimeMillis())
+        appendLine("component=" + intent.component?.flattenToShortString())
+        appendLine("flags=0x" + Integer.toHexString(intent.flags))
+        appendLine("orderNo=" + orderNo)
+        appendLine("extras:")
+        appendLine(extras)
+    }
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+        runCatching {
+            appContext.getExternalFilesDir(null)?.let { dir ->
+                java.io.File(dir, "cashier_intent.txt").writeText(text)
+            }
         }
     }
 }

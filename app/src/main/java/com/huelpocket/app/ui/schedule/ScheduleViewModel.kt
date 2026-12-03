@@ -15,11 +15,14 @@ import com.huelpocket.app.domain.Plan
 import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
+import com.huelpocket.app.ui.widget.Widgets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 data class ScheduleUiState(
@@ -73,8 +76,18 @@ class ScheduleViewModel : ViewModel() {
     /** 用户正在左右切周浏览；浏览期间禁止用「今天所在周」覆盖 currentWeek */
     private var browsingWeek = false
 
+    /** 用户手动选中的学期 ID（null = 跟随数据库当前学期）；避免回前台 ON_RESUME 被冲回默认学期 */
+    private var selectedSemesterId: Int? = null
+
+    /** 上次对准的日期与开学日期：仅在跨日或用户修改开学日期时才重置 browsingWeek */
+    private var lastAlignedDate: LocalDate? = null
+    private var lastKnownWeekOneStart: LocalDate? = null
+
     init {
-        _state.update { it.copy(loggedIn = auth.isLoggedIn()) }
+        viewModelScope.launch {
+            val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
+            _state.update { it.copy(loggedIn = loggedIn) }
+        }
     }
 
     /**
@@ -90,7 +103,9 @@ class ScheduleViewModel : ViewModel() {
                 loadCachedData()
 
                 // 如果已登录，后台刷新
-                if (auth.isLoggedIn()) {
+                val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
+                _state.update { it.copy(loggedIn = loggedIn) }
+                if (loggedIn) {
                     refreshInBackground()
                 }
             } catch (e: Exception) {
@@ -101,12 +116,24 @@ class ScheduleViewModel : ViewModel() {
 
     private suspend fun loadCachedData() {
         val semesters = repo.semesters()
-        val current = repo.currentSemester()
+        val current = selectedSemesterId?.let { id -> semesters.firstOrNull { it.id == id } }
+            ?: repo.currentSemester()
         val periods = periodSettings.periods()
+        val today = LocalDate.now()
         val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
-            .weekStatus(repo, uiPrefs, LocalDate.now())
+            .weekStatus(repo, uiPrefs, today, semesterOverride = current)
+
+        val dateChanged = lastAlignedDate != null && lastAlignedDate != today
+        val weekStartChanged = lastKnownWeekOneStart != null &&
+            lastKnownWeekOneStart != weekStatus.weekOneStart
+        if (dateChanged || weekStartChanged) {
+            browsingWeek = false
+        }
+        lastAlignedDate = today
+        lastKnownWeekOneStart = weekStatus.weekOneStart
 
         _state.update {
+            val total = weekStatus.totalWeeks.coerceAtLeast(1)
             it.copy(
                 semesters = semesters,
                 currentSemester = current,
@@ -114,9 +141,9 @@ class ScheduleViewModel : ViewModel() {
                 weekStatus = weekStatus,
                 realWeek = weekStatus.displayWeek,
                 totalWeeks = weekStatus.totalWeeks,
-                // 用户正在切周浏览时不要覆盖浏览位置；否则对准今天所在周
+                // 用户正在切周浏览时不要覆盖浏览位置；仅跨日或改开学日期才重置到今天所在周
                 currentWeek = if (browsingWeek) {
-                    it.currentWeek
+                    it.currentWeek.coerceIn(1, total)
                 } else {
                     weekStatus.displayWeek ?: 1
                 },
@@ -148,6 +175,10 @@ class ScheduleViewModel : ViewModel() {
             current?.let { semester ->
                 repo.refreshCourseTable(semester.id)
                 loadCachedData()
+                // 课表同步成功后立刻刷新桌面小组件，不等 30 分钟周期
+                AppGraph.appContextOrNull()?.let { ctx ->
+                    runCatching { Widgets.refreshAll(ctx) }
+                }
             }
 
             _state.update { it.copy(refreshing = false, cacheNotice = null) }
@@ -195,7 +226,9 @@ class ScheduleViewModel : ViewModel() {
 
     /** 用本机加密保存的凭证静默重登一次；没有凭证或需要验证码时不做静默尝试 */
     private suspend fun silentRelogin(): Boolean {
-        val credentials = AppGraph.refreshCredentialVault.read() ?: return false
+        val credentials = withContext(Dispatchers.IO) {
+            AppGraph.refreshCredentialVault.read()
+        } ?: return false
         val (account, password) = credentials
         return runCatching {
             when (auth.beginLogin(account, password)) {
@@ -212,17 +245,18 @@ class ScheduleViewModel : ViewModel() {
      * 手动刷新
      */
     fun refresh() {
-        if (!auth.isLoggedIn()) {
-            _state.update { it.copy(error = "请先登录") }
-            return
-        }
-        val now = System.currentTimeMillis()
-        if (now - lastManualRefreshAt < 30_000L) {
-            _state.update { it.copy(cacheNotice = "刚刷新过，稍后再试") }
-            return
-        }
-        lastManualRefreshAt = now
         viewModelScope.launch {
+            val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
+            if (!loggedIn) {
+                _state.update { it.copy(loggedIn = false, error = "请先登录") }
+                return@launch
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastManualRefreshAt < 30_000L) {
+                _state.update { it.copy(cacheNotice = "刚刷新过，稍后再试") }
+                return@launch
+            }
+            lastManualRefreshAt = now
             refreshInBackground()
         }
     }
@@ -234,14 +268,18 @@ class ScheduleViewModel : ViewModel() {
      * 按新学期重算（原实现周次还是数据库当前学期的，翻旧学期时日期全错）。
      */
     fun selectSemester(semester: Semester) {
+        selectedSemesterId = semester.id
         viewModelScope.launch {
             _state.update { it.copy(currentSemester = semester, loading = true) }
             val courses = repo.courses(semester.id)
             val sessions = repo.sessionsOfSemester(semester.id)
             val fetchedAt = repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, semester.id)
             // 与 loadCachedData 同口径，只是目标学期换成用户选中的
-            val weekStatus = TodayTimetable.weekStatus(repo, uiPrefs, LocalDate.now(), semester)
+            val today = LocalDate.now()
+            val weekStatus = TodayTimetable.weekStatus(repo, uiPrefs, today, semester)
             browsingWeek = false // 旧学期的浏览位置没有意义，对准新学期今天所在周
+            lastAlignedDate = today
+            lastKnownWeekOneStart = weekStatus.weekOneStart
             _state.update {
                 it.copy(
                     courses = courses,
@@ -259,6 +297,7 @@ class ScheduleViewModel : ViewModel() {
 
     /** 按 ID 切换学期（课程总览页用） */
     fun selectSemesterById(semesterId: Int) {
+        selectedSemesterId = semesterId
         viewModelScope.launch {
             val semester = repo.semesters().firstOrNull { it.id == semesterId } ?: return@launch
             selectSemester(semester)
@@ -268,15 +307,14 @@ class ScheduleViewModel : ViewModel() {
     /**
      * 从后台 / 登录页 / 设置页回来时调用：
      * 1. 刷新登录态；若刚完成重新登录（或此前有过期横幅），清除过期错误态并自动重拉课表；
-     * 2. 重新按今天对准教学周（退出浏览模式）；
+     * 2. 保留用户当前选中的学期与浏览周次，仅在跨日或开学日期发生变更时重置回本周；
      * 3. 重读节次 Flow，设置页修改作息后返回课表立即生效。
      */
     fun realignToCurrentWeek() {
         viewModelScope.launch {
             val wasLoggedIn = _state.value.loggedIn
-            val loggedIn = auth.isLoggedIn()
+            val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
             val hadExpiredNotice = _state.value.cacheNoticeNeedsLogin
-            browsingWeek = false
             _state.update { it.copy(loggedIn = loggedIn) }
             loadCachedData()
 

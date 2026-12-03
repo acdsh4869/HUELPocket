@@ -98,7 +98,9 @@ class SynjonesClient(
     ): CardResult2<T> = withContext(Dispatchers.IO) {
         runCatching { authedGetInner(request, parse) }.getOrElse {
             // 网络层异常（SSL 握手失败 / 超时 / 断网）统一折叠为业务失败，绝不冒泡到主线程
-            android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+            if (com.huelpocket.app.BuildConfig.DEBUG) {
+                android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+            }
             CardResult2.Failed("网络异常，请检查网络后重试")
         }
     }
@@ -134,7 +136,9 @@ class SynjonesClient(
     /** 查卡片列表（余额）；401 / 鉴权失败文案统一折叠为 [CardResult.Unauthorized] */
     suspend fun queryCard(accessToken: String): CardResult = withContext(Dispatchers.IO) {
         runCatching { queryCardInner(accessToken) }.getOrElse {
-            android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+            if (com.huelpocket.app.BuildConfig.DEBUG) {
+                android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+            }
             CardResult.Failed("网络异常，请检查网络后重试")
         }
     }
@@ -168,24 +172,24 @@ class SynjonesClient(
                 return@withContext CardResult.Failed(message)
             }
 
-            // 诊断日志：只打数值字段（余额类/lostflag/expdate）与卡数量，
-            // 不打 name/account（logcat 全局可读，避免泄露个人信息）
-            cards.forEachIndexed { idx, element ->
-                runCatching {
-                    val c = element.jsonObject
-                    android.util.Log.i(
-                        "HUELPocket",
-                        "queryCard 卡片[$idx/${cards.size}] db_balance=${c["db_balance"]} " +
-                            "unsettle_amount=${c["unsettle_amount"]} elec_accamt=${c["elec_accamt"]} " +
-                            "debitamt=${c["debitamt"]} lostflag=${c["lostflag"]} expdate=${c["expdate"]}",
-                    )
+            // 诊断日志：仅 Debug 包打印数值字段与耗时
+            if (com.huelpocket.app.BuildConfig.DEBUG) {
+                cards.forEachIndexed { idx, element ->
+                    runCatching {
+                        val c = element.jsonObject
+                        android.util.Log.i(
+                            "HUELPocket",
+                            "queryCard 卡片[$idx/${cards.size}] db_balance=${c["db_balance"]} " +
+                                "unsettle_amount=${c["unsettle_amount"]} elec_accamt=${c["elec_accamt"]} " +
+                                "debitamt=${c["debitamt"]} lostflag=${c["lostflag"]} expdate=${c["expdate"]}",
+                        )
+                    }
                 }
+                android.util.Log.i(
+                    "HUELPocket",
+                    "一卡通耗时: queryCard=${System.currentTimeMillis() - tQueryStart}ms 响应体=${root.toString().length}B",
+                )
             }
-
-            android.util.Log.i(
-                "HUELPocket",
-                "一卡通耗时: queryCard=${System.currentTimeMillis() - tQueryStart}ms 响应体=${root.toString().length}B",
-            )
             val card = cards[0].jsonObject
             val info = runCatching {
                 fun longOf(key: String): Long = card[key]?.jsonPrimitive?.content?.toLongOrNull()

@@ -44,6 +44,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
+import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
@@ -73,6 +74,8 @@ fun QrScannerScreen(
     onRejected: () -> Unit = {},
     cameraDeniedHint: String = "扫码需要使用相机。请到系统设置中允许口袋财大访问相机。",
 ) {
+    HideBottomDockWhileActive()
+
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val hasCamera = remember {

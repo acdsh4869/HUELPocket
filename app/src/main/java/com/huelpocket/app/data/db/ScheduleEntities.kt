@@ -30,10 +30,10 @@ interface SemesterDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<SemesterEntity>)
 
-    @Query("SELECT * FROM semesters ORDER BY startDate DESC")
+    @Query("SELECT * FROM semesters ORDER BY schoolYear DESC, code DESC")
     suspend fun all(): List<SemesterEntity>
 
-    @Query("SELECT * FROM semesters ORDER BY startDate DESC")
+    @Query("SELECT * FROM semesters ORDER BY schoolYear DESC, code DESC")
     fun observeAll(): Flow<List<SemesterEntity>>
 
     @Query("SELECT * FROM semesters WHERE isCurrent = 1 LIMIT 1")
@@ -79,8 +79,8 @@ interface CourseDao {
     @Query("SELECT COUNT(*) FROM courses WHERE semesterId = :semesterId")
     suspend fun countBySemester(semesterId: Int): Int
 
-    /** 番茄钟的标签候选：所有学期出现过的课名（去重） */
-    @Query("SELECT DISTINCT nameZh FROM courses WHERE semesterId >= 0 ORDER BY nameZh ASC")
+    /** 番茄钟的标签候选：所有学期出现过的课名（去重；兼容春季学期负 hashCode 的 semesterId） */
+    @Query("SELECT DISTINCT nameZh FROM courses ORDER BY nameZh ASC")
     fun observeAllNames(): Flow<List<String>>
 }
 

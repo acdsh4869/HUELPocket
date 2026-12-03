@@ -18,19 +18,26 @@ class TodayViewModel : ViewModel() {
 
     private val auth: AuthRepository = AppGraph.authRepository
 
-    private val _state = MutableStateFlow(TodayUiState())
+    private val _state = MutableStateFlow(TodayUiState(loggedIn = auth.loggedInFlow.value))
     val state: StateFlow<TodayUiState> = _state.asStateFlow()
 
     init {
         viewModelScope.launch {
-            _state.update { it.copy(loggedIn = auth.isLoggedIn()) }
+            auth.loggedInFlow.collect { logged ->
+                _state.update { it.copy(loggedIn = logged) }
+            }
+        }
+        viewModelScope.launch {
+            val logged = auth.isLoggedInAsync()
+            _state.update { it.copy(loggedIn = logged) }
         }
     }
 
-    /** 从登录页返回、或从后台切回来时调用 */
+    /** 从登录页返回、或从后台切回来时调用（IO 线程刷新加密令牌状态） */
     fun onResume() {
         viewModelScope.launch {
-            _state.update { it.copy(loggedIn = auth.isLoggedIn()) }
+            val logged = auth.isLoggedInAsync()
+            _state.update { it.copy(loggedIn = logged) }
         }
     }
 }

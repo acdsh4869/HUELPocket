@@ -4,5 +4,6 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="secure_prefs.xml" />
     <exclude domain="sharedpref" path="refresh_credentials.xml" />
-        <exclude domain="sharedpref" path="card_credentials.xml" />
+    <exclude domain="sharedpref" path="card_credentials.xml" />
+    <exclude domain="sharedpref" path="pangguai_auth.xml" />
 </full-backup-content>

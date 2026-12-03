@@ -2,8 +2,15 @@ package com.huelpocket.app.data.auth
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.huelpocket.app.core.crypto.EncryptedPrefs
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 令牌存储。
@@ -16,26 +23,48 @@ import androidx.security.crypto.MasterKey
  */
 class TokenStore(context: Context) {
 
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val prefs: SharedPreferences by lazy {
-        val masterKey = MasterKey.Builder(context)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        EncryptedSharedPreferences.create(
-            context,
-            FILE_NAME,
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        EncryptedPrefs.createOrRecover(context, FILE_NAME)
+    }
+
+    private val _loggedIn = MutableStateFlow(false)
+    val loggedInState: StateFlow<Boolean> = _loggedIn.asStateFlow()
+
+    private val _account = MutableStateFlow<String?>(null)
+    val accountState: StateFlow<String?> = _account.asStateFlow()
+
+    /** 在 IO 线程预热加密存储并同步登录态到内存 StateFlow，避免冷启动首帧阻塞主线程 */
+    fun warmUp() {
+        ioScope.launch {
+            runCatching { refreshSnapshot() }
+        }
+    }
+
+    /** 在 IO 线程读取当前登录态并同步内存 StateFlow */
+    suspend fun refreshSnapshot(): Boolean = withContext(Dispatchers.IO) {
+        val sid = prefs.getString(KEY_ZF_SESSION, null)
+        val acc = prefs.getString(KEY_ZF_ACCOUNT, null)
+        val logged = !sid.isNullOrEmpty()
+        _loggedIn.value = logged
+        _account.value = acc
+        logged
     }
 
     var zfSessionId: String?
         get() = prefs.getString(KEY_ZF_SESSION, null)
-        set(value) = prefs.edit().putString(KEY_ZF_SESSION, value).apply()
+        set(value) {
+            prefs.edit().putString(KEY_ZF_SESSION, value).apply()
+            _loggedIn.value = !value.isNullOrEmpty()
+        }
 
     var zfAccount: String?
         get() = prefs.getString(KEY_ZF_ACCOUNT, null)
-        set(value) = prefs.edit().putString(KEY_ZF_ACCOUNT, value).apply()
+        set(value) {
+            prefs.edit().putString(KEY_ZF_ACCOUNT, value).apply()
+            _account.value = value
+        }
 
     var zfLastLoginAt: Long
         get() = prefs.getLong(KEY_ZF_LAST_LOGIN, 0L)
@@ -64,6 +93,8 @@ class TokenStore(context: Context) {
 
     fun clearAll() {
         prefs.edit().clear().apply()
+        _loggedIn.value = false
+        _account.value = null
     }
 
     companion object {

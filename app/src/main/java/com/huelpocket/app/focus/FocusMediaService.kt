@@ -16,9 +16,13 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.huelpocket.app.MainActivity
+import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.ui.nav.AppRoutes
 import java.io.File
 
 /**
@@ -99,7 +103,7 @@ class FocusMediaService : MediaSessionService() {
                         Player.STATE_ENDED -> {
                             // 序列播完 = 提示会话自然走完，收尾
                             PromptRuntime.setGuard(PromptGuard.STOPPED)
-                            stopSelf()
+                            stopForegroundSafely()
                         }
 
                         Player.STATE_IDLE -> {
@@ -142,14 +146,7 @@ class FocusMediaService : MediaSessionService() {
         )
         player = exo
         mediaSession = MediaSession.Builder(this, exo)
-            .setSessionActivity(
-                PendingIntent.getActivity(
-                    this,
-                    0,
-                    Intent(this, MainActivity::class.java),
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                ),
-            )
+            .setSessionActivity(openPromptPendingIntent())
             .build()
     }
 
@@ -164,14 +161,15 @@ class FocusMediaService : MediaSessionService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!foregroundPromoted) {
             runCatching {
-                androidx.core.app.ServiceCompat.startForeground(
+                ServiceCompat.startForeground(
                     this,
                     PROMPT_NOTIF_ID,
                     buildSteadyNotification(),
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
+            }.onSuccess {
+                foregroundPromoted = true
             }
-            foregroundPromoted = true
         }
         val exo = player ?: return super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
@@ -187,17 +185,28 @@ class FocusMediaService : MediaSessionService() {
                 if (resId <= 0 || resIdSecond <= 0 || totalSeconds <= 0 || offsets.size != clipDurations.size) {
                     PromptRuntime.mediaActive = false
                     PromptEngineHolder.reportFailure("启动参数不完整")
-                    stopSelf()
+                    stopForegroundSafely()
                     return super.onStartCommand(intent, flags, startId)
                 }
 
-                val tl = PromptTimeline(
-                    offsetsMs = offsets.map { it.toLong() * 1000L },
-                    clipDurationsMs = clipDurations.toList(),
-                    totalMs = totalSeconds.toLong() * 1000L,
-                    // 启动音塞在第一段静音里：不占用计划提示的位置，也不让后续时刻位移
-                    startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L),
-                )
+                val startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L)
+                val tl = runCatching {
+                    PromptTimeline(
+                        offsetsMs = offsets.map { it.toLong() * 1000L },
+                        clipDurationsMs = clipDurations.toList(),
+                        totalMs = totalSeconds.toLong() * 1000L,
+                        // 启动音塞在第一段静音里：不占用计划提示的位置，也不让后续时刻位移
+                        startClipMs = startClipMs,
+                    )
+                }.getOrElse { err ->
+                    PromptRuntime.mediaActive = false
+                    PromptRuntime.setGuard(PromptGuard.ERROR)
+                    PromptEngineHolder.reportFailure(
+                        "时间轴构建失败：${err.message ?: err.javaClass.simpleName}",
+                    )
+                    stopForegroundSafely()
+                    return super.onStartCommand(intent, flags, startId)
+                }
                 timeline = tl
                 // 通知的走表基准：从「已专注 elapsed」倒推墙钟起点，
                 // 这样即便从磁盘恢复（elapsed>0）通知也显示真实时长
@@ -207,7 +216,6 @@ class FocusMediaService : MediaSessionService() {
                 val secondFactory = clipMediaSourceFactory(resIdSecond)
                 // 启动音：用「第二声」的音色（清亮、提示“已开始”），
                 // 不传或为 0 时（恢复会话）不插启动音
-                val startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L)
                 android.util.Log.i(
                     TAG,
                     "ACTION_START resFirst=$resId resSecond=$resIdSecond offsets=${offsets.size} " +
@@ -257,13 +265,12 @@ class FocusMediaService : MediaSessionService() {
                 exo.stop()
                 exo.clearMediaItems()
                 timeline = null
-                cancelNotifTick()
                 PromptRuntime.mediaActive = false
                 PromptRuntime.setGuard(PromptGuard.STOPPED)
-                stopSelf()
+                stopForegroundSafely()
             }
 
-            else -> if (exo.mediaItemCount == 0) stopSelf()
+            else -> if (exo.mediaItemCount == 0) stopForegroundSafely()
         }
         return super.onStartCommand(intent, flags, startId)
     }
@@ -272,7 +279,7 @@ class FocusMediaService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         val exo = player
         if (exo == null || !exo.isPlaying || exo.mediaItemCount == 0) {
-            stopSelf()
+            stopForegroundSafely()
         } else {
             super.onTaskRemoved(rootIntent)
         }
@@ -286,15 +293,23 @@ class FocusMediaService : MediaSessionService() {
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
         if (startInForegroundRequired && foregroundPromoted.not()) {
             runCatching {
-                androidx.core.app.ServiceCompat.startForeground(
+                ServiceCompat.startForeground(
                     this,
                     PROMPT_NOTIF_ID,
                     buildSteadyNotification(),
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
+            }.onSuccess {
+                foregroundPromoted = true
             }
-            foregroundPromoted = true
         }
+    }
+
+    private fun stopForegroundSafely() {
+        cancelNotifTick()
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        foregroundPromoted = false
+        stopSelf()
     }
 
     override fun onDestroy() {
@@ -414,13 +429,28 @@ class FocusMediaService : MediaSessionService() {
      *
      * 刻意**不显示下一条提示的倒计时**：那是随机的，摆出来就会被盯着等。
      */
-    private fun buildSteadyNotification(): android.app.Notification {
-        val openApp = PendingIntent.getActivity(
+    private fun openPromptPendingIntent(): PendingIntent {
+        val route = if (AppGraph.promptEngine.standaloneSnapshot.value?.idle == false) {
+            AppRoutes.PROMPT_RUN
+        } else {
+            AppRoutes.FOCUS
+        }
+        val intent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(AppRoutes.EXTRA_ROUTE, route)
+        }
+        return PendingIntent.getActivity(
             this,
-            0,
-            Intent(this, MainActivity::class.java),
+            REQ_OPEN_PROMPT_MEDIA,
+            intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+
+    private fun buildSteadyNotification(): android.app.Notification {
+        val openApp = openPromptPendingIntent()
         val now = System.currentTimeMillis()
         val elapsed = elapsedForNotif(now)
         val content = PromptNotifContent.of(
@@ -429,7 +459,7 @@ class FocusMediaService : MediaSessionService() {
             paused = pausedAtMs > 0L,
             nowMs = now,
         )
-        return androidx.core.app.NotificationCompat.Builder(
+        return NotificationCompat.Builder(
             this,
             com.huelpocket.app.focus.PomodoroNotifications.CHANNEL_TIMER,
         )
@@ -440,7 +470,8 @@ class FocusMediaService : MediaSessionService() {
             // 静默更新：内容变了也不响铃、不震动、不弹横幅
             .setSilent(true)
             .setOnlyAlertOnce(true)
-            .setCategory(androidx.core.app.NotificationCompat.CATEGORY_STOPWATCH)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
             .setShowWhen(content.usesChronometer)
             .setWhen(content.whenMs)
             .setUsesChronometer(content.usesChronometer)
@@ -517,5 +548,8 @@ class FocusMediaService : MediaSessionService() {
 
         /** 手动前台通知的 ID：刻意避开番茄钟倒计时（1001）等既有 ID */
         const val PROMPT_NOTIF_ID = 1010
+
+        /** 独立于 PomodoroNotifications（2001..2003）的 PendingIntent requestCode */
+        private const val REQ_OPEN_PROMPT_MEDIA = 2010
     }
 }

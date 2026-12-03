@@ -42,11 +42,9 @@ fun CourseOverviewScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
-    // 自己的 VM 实例也要先加载，之后再切到指定学期
-    LaunchedEffect(state.semesters, semesterId) {
-        if (state.semesters.isNotEmpty() && state.currentSemester?.id != semesterId) {
-            vm.selectSemesterById(semesterId)
-        }
+    // 课程总览页拥有独立的 ScheduleViewModel 实例，直接按 semesterId 从本地库加载
+    LaunchedEffect(semesterId) {
+        vm.selectSemesterById(semesterId)
     }
 
     Scaffold(

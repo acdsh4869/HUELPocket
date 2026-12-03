@@ -124,6 +124,7 @@ class NextClassWidget : AppWidgetProvider() {
         ): RemoteViews {
             val rv = RemoteViews(context.packageName, R.layout.widget_next_class)
             WidgetStyle.tint(rv, R.id.card, colors.bg)
+            WidgetStyle.tint(rv, R.id.container_overlay, colors.bg)
             rv.setOnClickPendingIntent(R.id.widget_root, click)
             // 大字课名按画布高度分档（矮盒子缩一号防裁字，issue #6）
             rv.setTextViewTextSize(
@@ -149,7 +150,9 @@ class NextClassWidget : AppWidgetProvider() {
             rv.setViewVisibility(R.id.container_overlay, if (plan.isVacation) View.VISIBLE else View.GONE)
             if (plan.isVacation) {
                 rv.setTextViewText(R.id.overlay_title, plan.statusTitle)
+                rv.setTextColor(R.id.overlay_title, colors.text)
                 rv.setTextViewText(R.id.overlay_message, plan.statusMessage)
+                rv.setTextColor(R.id.overlay_message, colors.dim)
                 return rv
             }
 

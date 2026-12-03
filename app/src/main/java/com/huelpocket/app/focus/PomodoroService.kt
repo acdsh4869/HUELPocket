@@ -13,6 +13,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -26,6 +27,8 @@ class PomodoroService : Service() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var observing: Job? = null
+    private var pendingNextJob: Job? = null
+    private var awaitingNextStart = false
     private var foregroundStarted = false
 
     private val engine get() = AppGraph.pomodoroEngine
@@ -39,47 +42,61 @@ class PomodoroService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action
+        if (action != ACTION_NEXT) {
+            awaitingNextStart = false
+            pendingNextJob?.cancel()
+            pendingNextJob = null
+        }
+
+        when (action) {
             ACTION_PAUSE -> engine.pause()
             ACTION_RESUME -> engine.resume()
             ACTION_SKIP -> engine.skip()
             ACTION_STOP -> engine.stop()
-            ACTION_NEXT -> engine.startNext()
+            ACTION_NEXT -> {
+                awaitingNextStart = true
+                engine.startNext()
+            }
             ACTION_SYNC -> Unit // 只是把服务叫起来（比如进程恢复后）
         }
 
         val snapshot = engine.state.value
-        if (snapshot.idle) {
-            // 已经空闲了（比如"结束"按钮点完）：前台服务没有存在的意义。
-            // ⚠️ 在 startForeground 之前 stopSelf 是允许的，系统只在"迟迟不调 startForeground"时才报错。
-            stopSelfSafely()
-            return START_NOT_STICKY
-        }
-
+        // 只要通过 startForegroundService 拉起，无论最终是否需要立刻 stopSelf，
+        // 都必须先挂上前台通知（仅在 onSuccess 时置位），否则 Android 12+ 会抛
+        // ForegroundServiceDidNotStartInTimeException。
         if (!foregroundStarted) {
-            val notification = notifier.buildTimerNotification(
-                phase = snapshot.phase,
-                remainingSeconds = snapshot.remainingSeconds,
-                plannedSeconds = snapshot.snapshot.plannedSeconds,
-                tagName = snapshot.snapshot.tagName,
-                round = snapshot.snapshot.focusRound,
-                longBreakEvery = engine.longBreakEvery(),
-                running = snapshot.running,
-            )
-            val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            val notification = if (snapshot.idle) {
+                notifier.buildSyncPlaceholderNotification()
             } else {
-                0
-            }
-            runCatching {
-                ServiceCompat.startForeground(
-                    this,
-                    PomodoroNotifications.NOTIF_ID_TIMER,
-                    notification,
-                    type,
+                notifier.buildTimerNotification(
+                    phase = snapshot.phase,
+                    remainingSeconds = snapshot.remainingSeconds,
+                    plannedSeconds = snapshot.snapshot.plannedSeconds,
+                    tagName = snapshot.snapshot.tagName,
+                    round = snapshot.snapshot.focusRound,
+                    longBreakEvery = engine.longBreakEvery(),
+                    running = snapshot.running,
                 )
             }
-            foregroundStarted = true
+            promoteForeground(notification)
+        }
+
+        if (snapshot.idle) {
+            if (action == ACTION_NEXT) {
+                // startNext() 是异步落库后再发出新状态：保留短暂过渡窗口，超时仍空闲则自停
+                pendingNextJob?.cancel()
+                pendingNextJob = scope.launch {
+                    delay(NEXT_START_GRACE_MS)
+                    if (awaitingNextStart && engine.state.value.idle) {
+                        awaitingNextStart = false
+                        stopSelfSafely()
+                    }
+                }
+            } else {
+                stopSelfSafely()
+                return START_NOT_STICKY
+            }
         }
 
         if (observing == null) {
@@ -87,9 +104,14 @@ class PomodoroService : Service() {
                 var lastRendered: String? = null
                 engine.state.collect { ui ->
                     if (ui.idle) {
+                        if (awaitingNextStart) return@collect
                         stopSelfSafely()
                         return@collect
                     }
+                    awaitingNextStart = false
+                    pendingNextJob?.cancel()
+                    pendingNextJob = null
+
                     // 引擎每 500ms 发一次状态，但通知只需要在"秒数或运行状态变了"的时候更新 ——
                     // 否则通知栏每秒被写两次，费电还刷日志。
                     val fingerprint = "${ui.remainingSeconds}|${ui.running}|${ui.phase}|" +
@@ -107,20 +129,7 @@ class PomodoroService : Service() {
                         running = ui.running,
                     )
                     if (!foregroundStarted) {
-                        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
-                        } else {
-                            0
-                        }
-                        runCatching {
-                            ServiceCompat.startForeground(
-                                this@PomodoroService,
-                                PomodoroNotifications.NOTIF_ID_TIMER,
-                                notification,
-                                type,
-                            )
-                        }
-                        foregroundStarted = true
+                        promoteForeground(notification)
                     } else {
                         runCatching {
                             NotificationManagerCompat.from(this@PomodoroService)
@@ -134,13 +143,36 @@ class PomodoroService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun promoteForeground(notification: android.app.Notification) {
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                PomodoroNotifications.NOTIF_ID_TIMER,
+                notification,
+                type,
+            )
+        }.onSuccess {
+            foregroundStarted = true
+        }
+    }
+
     private fun stopSelfSafely() {
+        awaitingNextStart = false
+        pendingNextJob?.cancel()
+        pendingNextJob = null
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         foregroundStarted = false
         stopSelf()
     }
 
     override fun onDestroy() {
+        pendingNextJob?.cancel()
+        pendingNextJob = null
         observing?.cancel()
         observing = null
         scope.cancel()
@@ -148,6 +180,7 @@ class PomodoroService : Service() {
     }
 
     companion object {
+        private const val NEXT_START_GRACE_MS = 3_000L
         const val ACTION_SYNC = "com.huelpocket.app.focus.SYNC"
         const val ACTION_PAUSE = "com.huelpocket.app.focus.PAUSE"
         const val ACTION_RESUME = "com.huelpocket.app.focus.RESUME"

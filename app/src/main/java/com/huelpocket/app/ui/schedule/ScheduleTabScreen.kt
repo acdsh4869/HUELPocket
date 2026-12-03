@@ -51,19 +51,21 @@ fun ScheduleTabScreen(
     Column(
         Modifier
             .fillMaxSize()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
+            .statusBarsPadding(),
     ) {
-        Spacer(Modifier.height(8.dp))
-        Text("课表", style = MaterialTheme.typography.titleLarge)
-        Spacer(Modifier.height(10.dp))
-        GlassSegmentedControl(
-            options = listOf("日", "周"),
-            selectedIndex = viewIndex,
-            onSelectedChange = { viewIndex = it },
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(8.dp))
+        // 仅标题与分段切换条保留 16dp 水平页边距，避免嵌入的日/周视图叠加双重 32dp 缩窄内容区
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Spacer(Modifier.height(8.dp))
+            Text("课表", style = MaterialTheme.typography.titleLarge)
+            Spacer(Modifier.height(10.dp))
+            GlassSegmentedControl(
+                options = listOf("日", "周"),
+                selectedIndex = viewIndex,
+                onSelectedChange = { viewIndex = it },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+        }
 
         Box(Modifier.weight(1f)) {
             when (viewIndex) {

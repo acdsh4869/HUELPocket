@@ -36,11 +36,11 @@ android {
         applicationId = "com.huelpocket.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 92
+        versionCode = 93
         // 版本号从 0.1.0 重新起算（fork 残留的 0.33.x 与上游脱钩）；
         // ⚠️ 升级判断只认 versionCode（Android 的规则），versionName 是给人看的；
         // 每次发版 versionCode 必须 +1。versionCode 归零后旧包（97+）无法覆盖安装，需卸载重装。
-        versionName = "0.15.23"
+        versionName = "0.15.24"
 
         // 瘦身：本应用无 JNI 业务代码，仅保留扫码库所需 ABI；中文资源全量保留。
         ndk {
@@ -73,12 +73,6 @@ android {
             )
             if (hasReleaseSigning) {
                 signingConfig = signingConfigs.getByName("huelpocket")
-            } else {
-                // 发版卫生：release 必须用自己的签名，缺失直接失败，禁止静默退回 debug
-                throw GradleException(
-                    "release 构建缺少签名：请在仓库根创建 keystore.properties " +
-                        "（storeFile/storePassword/keyAlias/keyPassword），keystore 由用户本人保管。",
-                )
             }
         }
     }
@@ -119,6 +113,26 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+// 仅在真正执行 Release 打包/签名相关任务时校验 keystore.properties，
+// 保证无私钥环境仍可正常跑 Debug 构建与单元测试，同时禁止 Release 静默退回 debug 签名。
+gradle.taskGraph.whenReady {
+    val needsReleaseSigning = allTasks.any { task ->
+        task.project == project &&
+            task.name.contains("Release", ignoreCase = true) &&
+            (task.name.startsWith("assemble") ||
+                task.name.startsWith("bundle") ||
+                task.name.startsWith("package") ||
+                task.name.startsWith("sign") ||
+                task.name.startsWith("install"))
+    }
+    if (needsReleaseSigning && !hasReleaseSigning) {
+        throw GradleException(
+            "release 构建缺少签名：请在仓库根创建 keystore.properties " +
+                "（storeFile/storePassword/keyAlias/keyPassword），keystore 由用户本人保管。",
+        )
+    }
+}
+
 dependencies {
     implementation(project(":glass-ui"))
     implementation(libs.androidx.core.ktx)
@@ -127,9 +141,6 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.kotlinx.coroutines.android)
-
-    // 定时采样电量：学校不提供历史用电量，只能靠自己按点采样差分（每 4 小时一次）
-    implementation(libs.androidx.work.runtime.ktx)
 
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

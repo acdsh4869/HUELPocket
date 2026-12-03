@@ -37,12 +37,68 @@ internal object EmbeddedWebViewPool {
      */
     private val injectedSessions = mutableMapOf<String, String?>()
 
+    /** 每个池 key 最近一次显式加载的初始 URL（供固定 poolKey 在目标 URL 切换时触发新加载） */
+    private val initialUrls = mutableMapOf<String, String>()
+
     /** 取某个池 key 上次注入的会话（null = 从没注入过） */
     fun lastInjectedSessionId(key: String): String? = injectedSessions[key]
 
     /** 记下某个池 key 最近一次注入/采纳的会话，供下一次注入比对 */
     fun rememberInjectedSessionId(key: String, sessionId: String?) {
         injectedSessions[key] = sessionId
+    }
+
+    /** 取某个池 key 最近一次加载的初始 URL */
+    fun lastInitialUrl(key: String): String? = initialUrls[key]
+
+    /** 记下某个池 key 最近一次加载的初始 URL */
+    fun rememberInitialUrl(key: String, url: String) {
+        initialUrls[key] = url
+    }
+
+    /** 仅保留 onRenderProcessGone 的轻量安全 WebViewClient（用于池默认与 detach 解绑） */
+    fun safeDetachedClient(key: String): WebViewClient = object : WebViewClient() {
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest,
+        ): Boolean = false
+
+        /**
+         * 渲染进程被系统回收（低内存 / 小米红米后台清理）：本实例已不可用。
+         * 返回 true = 已接管，不再让系统杀 App；实例立即出池，下次 obtain 新建。
+         */
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: RenderProcessGoneDetail?,
+        ): Boolean {
+            evict(key)
+            return true
+        }
+    }
+
+    /**
+     * 宿主页面卸载（onDispose）时调用：
+     * 1. 从视图树摘下；
+     * 2. 把 MutableContextWrapper.baseContext 复位为 applicationContext，避免单例池泄漏 Activity；
+     * 3. 切回仅保留 onRenderProcessGone 的轻量 WebViewClient，解绑持有页面引用的回调闭包。
+     *
+     * [expectedView] 非空且池内已被新一代实例替换时，仅清理旧实例，绝不误伤新实例。
+     */
+    fun detach(key: String, appContext: Context, expectedView: WebView? = null) {
+        val safeAppContext = appContext.applicationContext
+        val pooled = webViews[key]
+        if (expectedView != null && pooled !== expectedView) {
+            (expectedView.parent as? ViewGroup)?.removeView(expectedView)
+            (expectedView.context as? MutableContextWrapper)?.baseContext = safeAppContext
+            return
+        }
+        val view = pooled ?: return
+        (view.parent as? ViewGroup)?.removeView(view)
+        (view.context as? MutableContextWrapper)?.baseContext = safeAppContext
+        runCatching {
+            view.webViewClient = safeDetachedClient(key)
+            view.webChromeClient = WebChromeClient()
+        }
     }
 
     /**
@@ -56,6 +112,7 @@ internal object EmbeddedWebViewPool {
         // 渲染进程已死时 destroy 内部仍可能抛（实例状态不一致），失败也不该把调用方带崩
         runCatching { view.destroy() }
         injectedSessions.remove(key)
+        initialUrls.remove(key)
     }
 
     fun obtain(activityContext: Context, key: String): WebView {
@@ -90,24 +147,7 @@ internal object EmbeddedWebViewPool {
             CookieManager.getInstance().setAcceptCookie(true)
             CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
 
-            webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(
-                    view: WebView,
-                    request: WebResourceRequest,
-                ): Boolean = false
-
-                /**
-                 * 渲染进程被系统回收（低内存 / 小米红米后台清理）：本实例已不可用。
-                 * 返回 true = 已接管，不再让系统杀 App；实例立即出池，下次 obtain 新建。
-                 */
-                override fun onRenderProcessGone(
-                    view: WebView,
-                    detail: RenderProcessGoneDetail?,
-                ): Boolean {
-                    evict(key)
-                    return true
-                }
-            }
+            webViewClient = safeDetachedClient(key)
             webChromeClient = WebChromeClient()
 
             // debug 包开 WebView 远程调试：PC chrome://inspect 可连，看 Console/Network

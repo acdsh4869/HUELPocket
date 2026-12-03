@@ -6,9 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +82,8 @@ fun LoginScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .consumeWindowInsets(padding)
+                .imePadding()
                 .padding(horizontal = 24.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -116,7 +120,7 @@ fun LoginScreen(
                     style = MaterialTheme.typography.titleSmall,
                 )
 
-                // 显示验证码图片
+                // 显示验证码图片（解码失败判空兜底，防止校园网劫持/损坏字节流触发 NPE）
                 state.captchaImage?.let { imageBytes ->
                     val bitmap = remember(imageBytes) {
                         BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size)
@@ -125,12 +129,20 @@ fun LoginScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        Image(
-                            bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "验证码",
-                            modifier = Modifier.size(120.dp, 48.dp),
-                        )
-                        IconButton(onClick = vm::refreshCaptcha) {
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = "验证码",
+                                modifier = Modifier.size(120.dp, 48.dp),
+                            )
+                        } else {
+                            Text(
+                                text = "验证码加载失败，点击右侧刷新",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        IconButton(onClick = vm::refreshCaptcha, enabled = !state.busy) {
                             Icon(Icons.Filled.Refresh, contentDescription = "刷新验证码")
                         }
                     }
@@ -157,7 +169,8 @@ fun LoginScreen(
                 }
 
                 TextButton(
-                    onClick = { /* 返回重新输入账密 */ },
+                    onClick = vm::backToCredentials,
+                    enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("返回重新输入")

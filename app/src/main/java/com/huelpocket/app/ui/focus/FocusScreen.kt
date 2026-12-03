@@ -178,6 +178,7 @@ fun FocusScreen(
             guard = promptGuard,
             onDismiss = { showSettings = false },
             onPreset = vm::applyPreset,
+            onFollowPomodoro = vm::setPromptFollowPomodoro,
             onRandomPrompts = vm::saveRandomPrompts,
             onNoticeSeen = vm::markRandomPromptsNoticeSeen,
             onSave = { f, s, l, e, ab, af ->
@@ -654,6 +655,7 @@ private fun TimerSettingsDialog(
     guard: PromptGuard,
     onDismiss: () -> Unit,
     onPreset: (TimerPreset) -> Unit,
+    onFollowPomodoro: (Boolean) -> Unit,
     onRandomPrompts: (RandomPromptConfig) -> Unit,
     onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
@@ -666,14 +668,16 @@ private fun TimerSettingsDialog(
     var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
 
     val rp = ui.prefs.randomPrompts
-    // 跟随番茄钟 = randomPrompts.enabled：同一个开关，间隔与音源沿用独立页的配置
-    var rpEnabled by remember(rp.enabled) { mutableStateOf(rp.enabled) }
+    // 跟随番茄钟绑定到独立的 promptFollowPomodoro 字段，避免与独立提示音配置混淆
+    var followPomodoro by remember(ui.prefs.promptFollowPomodoro) {
+        mutableStateOf(ui.prefs.promptFollowPomodoro)
+    }
     var helpOpen by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
     // 首次开启时主动展开一次注意事项，之后可以手动再看
-    LaunchedEffect(rpEnabled) {
-        if (rpEnabled && !ui.prefs.randomPromptsNoticeSeen) {
+    LaunchedEffect(followPomodoro) {
+        if (followPomodoro && !ui.prefs.randomPromptsNoticeSeen) {
             helpOpen = true
             onNoticeSeen()
         }
@@ -721,10 +725,10 @@ private fun TimerSettingsDialog(
                     style = MaterialTheme.typography.labelLarge,
                     modifier = Modifier.padding(top = 10.dp),
                 )
-                SwitchRow("跟随番茄钟响（仅专注段）", rpEnabled) { rpEnabled = it }
+                SwitchRow("跟随番茄钟响（仅专注段）", followPomodoro) { followPomodoro = it }
                 Text(
                     "开着 = 专注段里按随机间隔响提示，暂停/休息不响；" +
-                        "每次响两声，间隔 10 秒。间隔和提示音在总览的「随机提示音」里设置。",
+                        "每次响两声，间隔 ${rp.restSeconds} 秒。间隔和提示音在总览的「随机提示音」里设置。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -785,8 +789,11 @@ private fun TimerSettingsDialog(
         },
         confirmButton = {
             TextButton(onClick = {
-                // 跟随开关 + 已有随机提示配置一起保存（间隔/音源沿用独立页的设置）
-                onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = rpEnabled))
+                // 保存独立的跟随开关；开启时同步确保 randomPrompts.enabled = true
+                onFollowPomodoro(followPomodoro)
+                if (followPomodoro && !ui.prefs.randomPrompts.enabled) {
+                    onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = true))
+                }
                 onSave(
                     focus.toIntOrNull() ?: ui.prefs.focusMinutes,
                     short.toIntOrNull() ?: ui.prefs.shortBreakMinutes,

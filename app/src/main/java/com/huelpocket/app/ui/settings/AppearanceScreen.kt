@@ -49,6 +49,7 @@ import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.theme.MaterialYouScheme
+import com.huelpocket.app.ui.widget.Widgets
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -87,11 +88,23 @@ class AppearanceViewModel : ViewModel() {
     }
 
     fun setPreset(preset: ThemePreset) {
-        viewModelScope.launch { store.setThemePreset(preset) }
+        viewModelScope.launch {
+            store.setThemePreset(preset)
+            refreshWidgets()
+        }
     }
 
     fun setDarkMode(mode: DarkMode) {
-        viewModelScope.launch { store.setDarkMode(mode) }
+        viewModelScope.launch {
+            store.setDarkMode(mode)
+            refreshWidgets()
+        }
+    }
+
+    private suspend fun refreshWidgets() {
+        AppGraph.appContextOrNull()?.let { ctx ->
+            runCatching { Widgets.refreshAll(ctx) }
+        }
     }
 }
 

@@ -61,9 +61,10 @@ class PromptFormTest {
         minutes.coerceIn(1, RandomPromptConfig.MAX_MINUTES)
 
     @Test
-    fun `微休息 0 秒被抬到 1 秒`() {
-        // 0 秒 = 两声叠在一起，听上去就是一声双音，失去「歇一下」的意义
-        assertEquals(1, clampInputs(3, 8, rest = 0).third)
+    fun `微休息低于下限时被抬到 MIN_REST_SECONDS`() {
+        // 下限为 MIN_REST_SECONDS（2 秒），避免 0 秒/1 秒微休息与超 1 秒提示音重叠触发时间轴崩溃
+        assertEquals(RandomPromptConfig.MIN_REST_SECONDS, clampInputs(3, 8, rest = 0).third)
+        assertEquals(RandomPromptConfig.MIN_REST_SECONDS, clampInputs(3, 8, rest = 1).third)
     }
 
     @Test

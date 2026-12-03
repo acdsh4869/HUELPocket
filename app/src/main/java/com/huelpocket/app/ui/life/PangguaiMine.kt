@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
@@ -36,19 +38,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import com.huelpocket.app.BuildConfig
+import com.huelpocket.app.core.crypto.EncryptedPrefs
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 胖乖账号令牌（本机加密存储，仅 token + 手机号，不存密码、不打日志）。
@@ -60,14 +65,7 @@ import kotlinx.coroutines.launch
 internal class PangguaiAuth(context: Context) {
 
     private val prefs: SharedPreferences by lazy {
-        val key = MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
-        EncryptedSharedPreferences.create(
-            context,
-            "pangguai_auth",
-            key,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        EncryptedPrefs.createOrRecover(context, "pangguai_auth")
     }
 
     fun readToken(): String? = prefs.getString(KEY_TOKEN, null)?.takeIf { it.isNotBlank() }
@@ -140,21 +138,26 @@ class PangguaiMineViewModel : ViewModel() {
     private fun auth(context: Context): PangguaiAuth =
         auth ?: PangguaiAuth(context.applicationContext).also { auth = it }
 
-    /** 启动：恢复登录态（有 token 即视为已登录，失效由首次查询判定） */
+    /** 启动：恢复登录态（所有加密存储读取迁至 Dispatchers.IO，避免切到生活页首帧卡顿） */
     fun init(context: Context) {
-        // 迁移：把现存计时器的 orderNo 补写进订单台账（不重置计时器）
-        WashTimerStore.migrateToLedger(context)
-        dumpLedger(context)
-        _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
-        val a = auth(context)
-        val token = a.readToken()
-        val phone = a.readPhone()
-        if (token == null) {
-            _state.value = _state.value.copy(status = WashLoginStatus.NotLoggedIn, phone = phone)
-            return
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val (localWashes, token, phone) = withContext(Dispatchers.IO) {
+                // 迁移：把现存计时器的 orderNo 补写进订单台账（不重置计时器）
+                WashTimerStore.migrateToLedger(appContext)
+                dumpLedger(appContext)
+                val washes = WashTimerStore.read(appContext)
+                val a = auth(appContext)
+                Triple(washes, a.readToken(), a.readPhone())
+            }
+            _state.value = _state.value.copy(localWashes = localWashes)
+            if (token == null) {
+                _state.value = _state.value.copy(status = WashLoginStatus.NotLoggedIn, phone = phone)
+                return@launch
+            }
+            _state.value = _state.value.copy(status = WashLoginStatus.LoggedIn, phone = phone)
+            refresh(appContext)
         }
-        _state.value = _state.value.copy(status = WashLoginStatus.LoggedIn, phone = phone)
-        refresh(context)
     }
 
     fun sendCode(context: Context, phone: String) {
@@ -184,18 +187,19 @@ class PangguaiMineViewModel : ViewModel() {
             _state.value = _state.value.copy(message = "请输入验证码")
             return
         }
+        val appContext = context.applicationContext
         _state.value = _state.value.copy(loading = true, message = null)
         viewModelScope.launch {
             when (val r = client.loginBySms(phone, code)) {
                 is PangguaiClient.LoginResult.Ok -> {
-                    auth(context).save(r.token, phone)
+                    withContext(Dispatchers.IO) { auth(appContext).save(r.token, phone) }
                     _state.value = _state.value.copy(
                         loading = false,
                         status = WashLoginStatus.LoggedIn,
                         phone = phone,
                         message = null,
                     )
-                    refresh(context)
+                    refresh(appContext)
                 }
                 is PangguaiClient.LoginResult.Failed ->
                     _state.value = _state.value.copy(loading = false, message = r.message)
@@ -205,14 +209,19 @@ class PangguaiMineViewModel : ViewModel() {
 
     /** 刷新进行中订单（只读）；失败保留缓存并降频 */
     fun refresh(context: Context) {
-        val token = auth(context).readToken()
-        if (token == null) {
-            _state.value = _state.value.copy(status = WashLoginStatus.NotLoggedIn, machines = emptyList())
-            return
-        }
         if (_state.value.loading) return
+        val appContext = context.applicationContext
         _state.value = _state.value.copy(loading = true)
         viewModelScope.launch {
+            val token = withContext(Dispatchers.IO) { auth(appContext).readToken() }
+            if (token == null) {
+                _state.value = _state.value.copy(
+                    loading = false,
+                    status = WashLoginStatus.NotLoggedIn,
+                    machines = emptyList(),
+                )
+                return@launch
+            }
             when (val r = client.myOrders(token)) {
                 is PangguaiClient.OrdersResult.Ok -> {
                     val now = System.currentTimeMillis()
@@ -342,29 +351,37 @@ class PangguaiMineViewModel : ViewModel() {
      * - `remainTime == 0 && code == 2` 且本地已到点：标记「设备状态异常」，该订单不再重建
      * - 机器恢复空闲：异常计时器移除；正常计时器保持「已结束」
      */
-    /** 诊断：把订单台账落到外部私有目录（不含 token），供 adb 核对 */
+    /** 诊断：仅 Debug 包把订单台账异步落到外部私有目录（不含 token），供 adb 核对 */
     private fun dumpLedger(context: Context) {
-        runCatching {
-            val lines = OrderLedger.dump(context)
-            context.getExternalFilesDir(null)?.let { dir ->
-                java.io.File(dir, "handled_orders.txt").writeText(
-                    "time=" + System.currentTimeMillis() + "\n" + lines.joinToString("\n"),
-                )
+        if (!BuildConfig.DEBUG) return
+        val appContext = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val lines = OrderLedger.dump(appContext)
+                appContext.getExternalFilesDir(null)?.let { dir ->
+                    java.io.File(dir, "handled_orders.txt").writeText(
+                        "time=" + System.currentTimeMillis() + "\n" + lines.joinToString("\n"),
+                    )
+                }
             }
         }
     }
 
-    /** 诊断：reconcile 的匹配/查询失败原因落盘（不含 token），adb 一次 pull 即可确认路径在跑 */
-    private fun traceReconcile(context: Context, machineName: String, orderNo: String, why: String) {
-        runCatching {
-            val dir = context.getExternalFilesDir(null) ?: return
-            val f = java.io.File(dir, "reconcile_trace.txt")
-            // 只保留最近一段，避免无限增长
-            if (f.exists() && f.length() > 64 * 1024) f.delete()
-            f.appendText(
-                "t=" + System.currentTimeMillis() +
-                    " machine=[" + machineName + "] order=" + orderNo + " " + why + "\n",
-            )
+    /** 诊断：仅 Debug 包把 reconcile 的匹配/查询失败原因异步落盘（不含 token） */
+    private suspend fun traceReconcile(context: Context, machineName: String, orderNo: String, why: String) {
+        if (!BuildConfig.DEBUG) return
+        val appContext = context.applicationContext
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val dir = appContext.getExternalFilesDir(null) ?: return@withContext
+                val f = java.io.File(dir, "reconcile_trace.txt")
+                // 只保留最近一段，避免无限增长
+                if (f.exists() && f.length() > 64 * 1024) f.delete()
+                f.appendText(
+                    "t=" + System.currentTimeMillis() +
+                        " machine=[" + machineName + "] order=" + orderNo + " " + why + "\n",
+                )
+            }
         }
     }
 
@@ -443,10 +460,13 @@ class PangguaiMineViewModel : ViewModel() {
             !label.contains("淋浴") && !label.contains("吹风") && !label.contains("烘干")
     }
 
-    /** 退出登录：清 token，保留手机号方便下次登录 */
+    /** 退出登录：在 IO 线程清加密 token，并立即重置 UI 状态 */
     fun logout(context: Context) {
-        auth(context).clear()
+        val appContext = context.applicationContext
         _state.value = PangguaiMineUiState()
+        viewModelScope.launch(Dispatchers.IO) {
+            auth(appContext).clear()
+        }
     }
 }
 
@@ -496,6 +516,9 @@ fun PangguaiLoginScreen(
     onLoggedIn: () -> Unit,
     vm: PangguaiMineViewModel = viewModel(),
 ) {
+    // 全屏登录子页期间隐藏底部悬浮 Dock
+    HideBottomDockWhileActive()
+
     val context = LocalContext.current
     val state by vm.state.collectAsStateWithLifecycle()
     var phone by remember { mutableStateOf(state.phone) }
@@ -505,7 +528,13 @@ fun PangguaiLoginScreen(
         if (state.status == WashLoginStatus.LoggedIn) onLoggedIn()
     }
 
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding(),
+    ) {
         GlassCard(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.padding(horizontal = 8.dp, vertical = 6.dp),

@@ -33,8 +33,9 @@ class PromptAlarmReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 if (kind == PromptAlarmScheduler.KIND_PHASE_END) {
-                    // 结束提醒：走引擎的幂等结算入口，不自己发通知
+                    // 结束提醒：番茄钟与独立随机提示均走各自幂等结算入口，不自己发通知
                     AppGraph.pomodoroEngine.settleIfDueFromAlarm()
+                    AppGraph.promptEngine.settleStandaloneIfDueFromAlarm(sessionId)
                 } else {
                     AppGraph.promptEngine.deliverFromAlarm(sessionId, token, index)
                 }

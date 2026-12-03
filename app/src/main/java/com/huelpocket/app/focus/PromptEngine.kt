@@ -31,6 +31,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** 谁拥有当前的提示会话：独立使用，还是跟着番茄钟 */
@@ -140,8 +141,11 @@ class PromptEngine(
     var lastError: String? = null
         private set
 
+    /** 会话启停与恢复的串行互斥锁（防 stopStandalone 异步 hardStop 与新会话 beginSession 竞态） */
+    private val sessionLock = Mutex()
+
     /** 五款素材时长缓存：同一素材时长恒定，读一次就够 */
-    private val clipDurationsMs = HashMap<String, Long>()
+    private val clipDurationsMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // ── 独立会话 ────────────────────────────────────────────────────────
 
@@ -153,13 +157,16 @@ class PromptEngine(
     suspend fun startStandalone(
         durationSeconds: Int,
         config: RandomPromptConfig,
-    ): StartResult {
+    ): StartResult = sessionLock.withLock {
         val existing = plan
         if (existing != null && existing.sessionId > 0) {
-            return StartResult.Conflict(currentOwner = ownerOf(existing), currentSessionId = existing.sessionId)
+            return@withLock StartResult.Conflict(
+                currentOwner = ownerOf(existing),
+                currentSessionId = existing.sessionId,
+            )
         }
-        beginSession(PromptOwner.STANDALONE, sessionId = nextStandaloneId(), durationSeconds, config)
-        return StartResult.Started
+        beginSessionLocked(PromptOwner.STANDALONE, sessionId = nextStandaloneId(), durationSeconds, config)
+        StartResult.Started
     }
 
     fun pauseStandalone() {
@@ -168,7 +175,10 @@ class PromptEngine(
         val paused = s.copy(running = false, pausedAt = now())
         standalone = paused
         persistStandalone(paused)
-        sendToMedia(FocusMediaService.ACTION_PAUSE)
+        alarms().cancelNext()
+        if (FocusMediaService.isAlive) {
+            sendToMedia(FocusMediaService.ACTION_PAUSE)
+        }
         _state.value = PromptGuard.PAUSED
         publishStandaloneUi()
     }
@@ -181,73 +191,128 @@ class PromptEngine(
         standalone = resumed
         persistStandalone(resumed)
         val elapsed = resumed.elapsedMs(now())
-        sendToMediaSeek(elapsed)
-        sendToMedia(FocusMediaService.ACTION_RESUME)
+        val currentPlan = plan
+        if (FocusMediaService.isAlive) {
+            sendToMediaSeek(elapsed)
+            sendToMedia(FocusMediaService.ACTION_RESUME)
+            if (currentPlan != null && currentPlan.sessionId == resumed.sessionId) {
+                scope.launch { scheduleNextAlarm(currentPlan, elapsed) }
+            }
+        } else if (currentPlan != null && currentPlan.sessionId == resumed.sessionId) {
+            scope.launch {
+                sessionLock.withLock {
+                    val active = plan
+                    if (active != null && active.sessionId == resumed.sessionId && standalone?.running == true) {
+                        val freshElapsed = standalone?.elapsedMs(now()) ?: elapsed
+                        startMediaServiceForPlanLocked(active, freshElapsed, startClipMs = 0L, play = true)
+                        scheduleNextAlarm(active, freshElapsed)
+                        publishStandaloneUi()
+                    }
+                }
+            }
+        }
         // 不在这里自称为 RUNNING：真在播由播放器回报（init 里已接上 PromptRuntime.guard）
         publishStandaloneUi()
     }
 
     fun stopStandalone() {
-        // 用户点了停止就该立刻从界面上消失，不等 hardStop 的异步清理
+        // 用户点了停止就该立刻从界面上消失，同时通过 sessionLock 串行化清理，避免冲掉随后新建的会话
         val s = standalone
-        // 不能丢专注记录：这里要按实际走了多久结算，让 abandon 删了就没得结算了
-        abandonStandalone(dropFocusRecord = false)
-        settleFocusRecord(s, naturalEnd = false)
+        val targetSessionId = s?.sessionId ?: plan?.sessionId ?: 0L
+        standaloneTicker?.cancel()
+        standaloneTicker = null
+        standalone = null
+        _standaloneUi.value = StandaloneUi()
         _state.value = PromptGuard.STOPPED
-        scope.launch { hardStop() }
+        settleFocusRecord(s, naturalEnd = false)
+        scope.launch {
+            sessionLock.withLock {
+                // 仅在当前仍是这段独立会话（或已无活跃会话）时执行清理，避免误杀刚启动的新会话
+                val curPlan = plan
+                if (curPlan == null || (targetSessionId > 0L && curPlan.sessionId == targetSessionId)) {
+                    hardStopLocked()
+                } else {
+                    plans.clearStandalone()
+                }
+            }
+        }
     }
 
     // ── 番茄钟跟随 ──────────────────────────────────────────────────────
 
     /** 番茄钟 FOCUS 段开始时由 [PomodoroEngine] 调；只有配置了跟随才真的起会话 */
-    suspend fun onPomodoroPhase(snapshot: TimerSnapshot) {
+    suspend fun onPomodoroPhase(snapshot: TimerSnapshot) = sessionLock.withLock {
         val config = prefs.current()
-        if (!config.promptFollowPomodoro || !config.randomPrompts.enabled) {
-            if (ownerOf(plan ?: PromptPlan()) == PromptOwner.POMODORO) {
-                hardStop()
+        if (!config.promptFollowPomodoro) {
+            if (hasPomodoroPlan()) {
+                hardStopLocked()
                 _state.value = PromptGuard.OFF
             }
-            return
+            return@withLock
         }
         if (snapshot.phase != Phase.FOCUS) {
             // 休息段绝不响
-            if (ownerOf(plan ?: PromptPlan()) == PromptOwner.POMODORO) {
-                sendToMedia(FocusMediaService.ACTION_PAUSE)
+            if (hasPomodoroPlan()) {
+                alarms().cancelNext()
+                if (FocusMediaService.isAlive) {
+                    sendToMedia(FocusMediaService.ACTION_PAUSE)
+                }
                 _state.value = PromptGuard.PAUSED
             }
-            return
+            return@withLock
         }
-        if (plan?.sessionId == snapshot.sessionId) return  // 同段恢复，不重建
-        if (plan != null && plan!!.sessionId > 0) {
-            // 已有会话（大概率独立会话）：番茄钟不静默抢，停旧的按番茄钟语义走
-            // —— 界面层在开跟随模式时已让用户选过；这里直接替换
-        }
-        beginSession(PromptOwner.POMODORO, snapshot.sessionId, snapshot.plannedSeconds, config.randomPrompts)
+        if (plan?.sessionId == snapshot.sessionId) return@withLock  // 同段恢复，不重建
+        val followConfig = config.randomPrompts.copy(enabled = true)
+        beginSessionLocked(PromptOwner.POMODORO, snapshot.sessionId, snapshot.plannedSeconds, followConfig)
     }
 
     fun onPomodoroPaused() {
-        if (ownerOf(plan ?: PromptPlan()) != PromptOwner.POMODORO) return
-        sendToMedia(FocusMediaService.ACTION_PAUSE)
+        if (!hasPomodoroPlan()) return
+        alarms().cancelNext()
+        if (FocusMediaService.isAlive) {
+            sendToMedia(FocusMediaService.ACTION_PAUSE)
+        }
         _state.value = PromptGuard.PAUSED
     }
 
     fun onPomodoroResumed(snapshot: TimerSnapshot) {
-        if (ownerOf(plan ?: PromptPlan()) != PromptOwner.POMODORO) return
+        if (!hasPomodoroPlan()) return
+        val currentPlan = plan ?: return
         val elapsedMs = PomodoroClock.elapsedSeconds(snapshot, now()) * 1000L
-        sendToMediaSeek(elapsedMs)
-        sendToMedia(FocusMediaService.ACTION_RESUME)
+        if (FocusMediaService.isAlive) {
+            sendToMediaSeek(elapsedMs)
+            sendToMedia(FocusMediaService.ACTION_RESUME)
+            scope.launch { scheduleNextAlarm(currentPlan, elapsedMs) }
+        } else {
+            scope.launch {
+                sessionLock.withLock {
+                    if (!hasPomodoroPlan()) return@withLock
+                    val active = plan ?: return@withLock
+                    val freshElapsed = PomodoroClock.elapsedSeconds(snapshot, now()) * 1000L
+                    startMediaServiceForPlanLocked(active, freshElapsed, startClipMs = 0L, play = true)
+                    scheduleNextAlarm(active, freshElapsed)
+                }
+            }
+        }
     }
 
     fun onPomodoroEnded() {
-        if (ownerOf(plan ?: PromptPlan()) != PromptOwner.POMODORO) return
-        scope.launch { hardStop() }
+        if (!hasPomodoroPlan()) return
+        val endedSessionId = plan?.sessionId ?: 0L
         _state.value = PromptGuard.OFF
+        scope.launch {
+            sessionLock.withLock {
+                if (hasPomodoroPlan() && plan?.sessionId == endedSessionId) {
+                    hardStopLocked()
+                }
+            }
+        }
     }
 
     /** 番茄钟临时加时：重建计划，游标推到当前位置（不重播已过去的提示） */
-    suspend fun onPomodoroPlannedChanged(snapshot: TimerSnapshot) {
-        if (ownerOf(plan ?: PromptPlan()) != PromptOwner.POMODORO) return
-        beginSession(
+    suspend fun onPomodoroPlannedChanged(snapshot: TimerSnapshot) = sessionLock.withLock {
+        if (!hasPomodoroPlan()) return@withLock
+        beginSessionLocked(
             PromptOwner.POMODORO,
             snapshot.sessionId,
             snapshot.plannedSeconds,
@@ -259,7 +324,7 @@ class PromptEngine(
 
     // ── 会话核心 ────────────────────────────────────────────────────────
 
-    private suspend fun beginSession(
+    private suspend fun beginSessionLocked(
         owner: PromptOwner,
         sessionId: Long,
         durationSeconds: Int,
@@ -271,29 +336,63 @@ class PromptEngine(
         val clean = config.sanitized()
         val sound = FocusPromptSound.of(clean.soundId)
         val soundSecond = FocusPromptSound.of(clean.soundIdSecond)
+
+        // 先校验素材时长，并按第一声时长对微休息秒数做下限兜底，防止 PromptTimeline 判定提示音重叠崩溃
+        val firstMs = clipDurationOf(sound) ?: run {
+            lastError = "素材时长读取失败：${sound.label}"
+            _state.value = PromptGuard.ERROR
+            notifier.promptTrackFailed()
+            return
+        }
+        val secondMs = clipDurationOf(soundSecond) ?: run {
+            lastError = "素材时长读取失败：${soundSecond.label}"
+            _state.value = PromptGuard.ERROR
+            notifier.promptTrackFailed()
+            return
+        }
+        val minRestForFirst = ((firstMs + 999L) / 1000L).toInt().coerceAtLeast(RandomPromptConfig.MIN_REST_SECONDS)
+        val effectiveConfig = if (clean.restSeconds < minRestForFirst) {
+            clean.copy(restSeconds = minRestForFirst)
+        } else {
+            clean
+        }
+
         val seed = RandomPrompts.newSeed(sessionId, bumpToken)
-        val offsets = RandomPrompts.offsets(seed, durationSeconds, clean, microBreakSeconds = clean.restSeconds)
+        val offsets = RandomPrompts.offsets(
+            seed = seed,
+            focusSeconds = durationSeconds,
+            config = effectiveConfig,
+            microBreakSeconds = effectiveConfig.restSeconds,
+        )
+        if (offsets.isEmpty()) {
+            android.util.Log.i(TAG, "offsets EMPTY: dur=$durationSeconds min=${effectiveConfig.minMinutes} max=${effectiveConfig.maxMinutes} seed=$seed")
+            _state.value = PromptGuard.STOPPED
+            notifier.noteNoRoomForPrompts()
+            return
+        }
+
         val newPlan = PromptPlan(
+            owner = owner,
             sessionId = sessionId,
             generationToken = bumpToken,
             seed = seed,
-            config = clean,
+            config = effectiveConfig,
             focusSeconds = durationSeconds,
             offsetsSeconds = offsets,
             nextPromptIndex = RandomPrompts.firstPendingIndex(offsets, (elapsedMs / 1000L).toInt()),
-            soundId = clean.soundId,
-            soundIdSecond = clean.soundIdSecond,
+            soundId = effectiveConfig.soundId,
+            soundIdSecond = effectiveConfig.soundIdSecond,
         )
         this.plan = newPlan
         plans.save(newPlan)
 
         if (owner == PromptOwner.STANDALONE) {
             // 随机提示音也进专注统计：没有这条记录，首页热力图永远不会因为提示音变亮
-            val tag = clean.tagName.trim()
+            val tag = effectiveConfig.tagName.trim()
             val focusId = runCatching {
                 repo?.startSession(
                     phase = Phase.FOCUS,
-                    tagId = clean.tagId.takeIf { it > 0L },
+                    tagId = effectiveConfig.tagId.takeIf { it > 0L },
                     tagName = tag.ifBlank { FocusStats.DEFAULT_SUBJECT },
                     plannedSeconds = durationSeconds,
                     startedAt = now() - elapsedMs,
@@ -308,7 +407,7 @@ class PromptEngine(
                 startedAt = now() - elapsedMs,
                 plannedSeconds = durationSeconds,
                 running = true,
-                config = clean,
+                config = effectiveConfig,
                 focusSessionId = focusId,
             )
             standalone = snapshot
@@ -317,44 +416,13 @@ class PromptEngine(
             startStandaloneTicker()
         } else if (standalone?.idle == false) {
             // 番茄钟接管了：独立会话的倒计时已经没有意义，立即收掉，
-            // 否则界面上会同时出现两个倒计时。
             // 但已经走的那段时间是真学了的，要结算进记录，不能连记录一起删。
             val old = standalone
             abandonStandalone(dropFocusRecord = false)
             settleFocusRecord(old, naturalEnd = false)
         }
 
-        if (offsets.isEmpty()) {
-            android.util.Log.i(TAG, "offsets EMPTY: dur=$durationSeconds min=${clean.minMinutes} max=${clean.maxMinutes} seed=$seed")
-            _state.value = PromptGuard.STOPPED
-            notifier.noteNoRoomForPrompts()
-            // 独立会话没有提示可响就不该留一个空转的倒计时给用户
-            if (owner == PromptOwner.STANDALONE) abandonStandalone()
-            return
-        }
-
-        // 素材时长读取失败 → 如实报 ERROR，不假装在保障
-        val firstMs = clipDurationOf(sound) ?: run {
-            lastError = "素材时长读取失败：${sound.label}"
-            _state.value = PromptGuard.ERROR
-            notifier.promptTrackFailed()
-            if (owner == PromptOwner.STANDALONE) abandonStandalone()
-            return
-        }
-        val secondMs = clipDurationOf(soundSecond) ?: run {
-            lastError = "素材时长读取失败：${soundSecond.label}"
-            _state.value = PromptGuard.ERROR
-            notifier.promptTrackFailed()
-            if (owner == PromptOwner.STANDALONE) abandonStandalone()
-            return
-        }
-        // 展开后的 offsets 是成对的：偶数下标第一声、奇数下标第二声
-        val clipDurations = LongArray(offsets.size) { if (it % 2 == 0) firstMs else secondMs }
-
-        // ── 启动音：点「开始」立即响一声，让用户当场确认音量够不够 ──
-        // 只有“真正新开的会话”才响：从磁盘恢复（进程重建/开机）时 elapsedMs 已是正数，
-        // 那时用户不在期待“已启动”的反馈，再响一声反而是莫名其妙的噪音。
-        // 用第二声的音色（清亮、不像“该休息了”的提示）。
+        // 启动音：只有“真正新开的独立会话”才响，恢复时 elapsedMs > 0 不响
         val startClipMs = if (owner == PromptOwner.STANDALONE && elapsedMs == 0L) secondMs else 0L
 
         android.util.Log.i(
@@ -363,32 +431,63 @@ class PromptEngine(
                 "startClip=${startClipMs}ms",
         )
         logMediaVolumeHint("beginSession")
-
-        _state.value = PromptGuard.PREPARING
+        PromptRuntime.exactAlarmsAllowed = canScheduleExact()
         lastError = null
 
-        // 启动媒体服务：不吞异常，失败即 ERROR
-        val intent = Intent(context, FocusMediaService::class.java)
-            .setAction(FocusMediaService.ACTION_START)
-            .putExtra(FocusMediaService.EXTRA_RES_ID, sound.res)
-            .putExtra(FocusMediaService.EXTRA_RES_ID_SECOND, soundSecond.res)
-            .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(offsets))
-            .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
-            .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, durationSeconds)
-            .putExtra(FocusMediaService.EXTRA_START_CLIP_MS, startClipMs)
-            .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
-            .putExtra(FocusMediaService.EXTRA_PLAY, true)
-        try {
-            context.startForegroundService(intent)
-        } catch (t: Throwable) {
-            lastError = "媒体服务启动失败：${t.message ?: t.javaClass.simpleName}"
-            _state.value = PromptGuard.ERROR
-            notifier.promptTrackFailed()
-        }
+        startMediaServiceForPlanLocked(
+            p = newPlan,
+            elapsedMs = elapsedMs,
+            startClipMs = startClipMs,
+            play = true,
+            firstMsOverride = firstMs,
+            secondMsOverride = secondMs,
+        )
 
         // 兜底闹钟照常排（正常媒体在播时它只校正不发声）
         scheduleNextAlarm(newPlan, elapsedMs)
         publishStandaloneUi()
+    }
+
+    private suspend fun startMediaServiceForPlanLocked(
+        p: PromptPlan,
+        elapsedMs: Long,
+        startClipMs: Long = 0L,
+        play: Boolean = true,
+        firstMsOverride: Long? = null,
+        secondMsOverride: Long? = null,
+        degradeOnFailure: Boolean = false,
+    ): Boolean {
+        val sound = FocusPromptSound.of(p.soundId)
+        val soundSecond = FocusPromptSound.of(p.soundIdSecond)
+        val firstMs = firstMsOverride ?: clipDurationOf(sound)
+        val secondMs = secondMsOverride ?: if (firstMs != null) clipDurationOf(soundSecond) else null
+        if (firstMs == null || secondMs == null) {
+            lastError = "素材时长读取失败"
+            _state.value = if (degradeOnFailure) PromptGuard.DEGRADED else PromptGuard.ERROR
+            if (!degradeOnFailure) notifier.promptTrackFailed()
+            return false
+        }
+        val clipDurations = LongArray(p.offsetsSeconds.size) { if (it % 2 == 0) firstMs else secondMs }
+        _state.value = PromptGuard.PREPARING
+        val intent = Intent(context, FocusMediaService::class.java)
+            .setAction(FocusMediaService.ACTION_START)
+            .putExtra(FocusMediaService.EXTRA_RES_ID, sound.res)
+            .putExtra(FocusMediaService.EXTRA_RES_ID_SECOND, soundSecond.res)
+            .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(p.offsetsSeconds))
+            .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
+            .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, p.focusSeconds)
+            .putExtra(FocusMediaService.EXTRA_START_CLIP_MS, startClipMs)
+            .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
+            .putExtra(FocusMediaService.EXTRA_PLAY, play)
+        return try {
+            context.startForegroundService(intent)
+            true
+        } catch (t: Throwable) {
+            lastError = "媒体服务启动失败：${t.message ?: t.javaClass.simpleName}"
+            _state.value = if (degradeOnFailure) PromptGuard.DEGRADED else PromptGuard.ERROR
+            if (!degradeOnFailure) notifier.promptTrackFailed()
+            false
+        }
     }
 
     /**
@@ -426,9 +525,11 @@ class PromptEngine(
 
     // ── 闹钟兜底入口 ────────────────────────────────────────────────────
 
-    suspend fun deliverFromAlarm(sessionId: Long, generationToken: Int, promptIndex: Int) {
+    suspend fun deliverFromAlarm(sessionId: Long, generationToken: Int, promptIndex: Int) = sessionLock.withLock {
+        if (!restored) restoreLocked()
         val p = plan ?: plans.load().also { plan = it }
-        if (p.sessionId != sessionId || p.generationToken != generationToken) return
+        if (p.sessionId != sessionId || p.generationToken != generationToken) return@withLock
+        if (isPlanPaused(p)) return@withLock
         val elapsedMs = currentElapsedMs(p)
         val elapsedSeconds = (elapsedMs / 1000L).toInt()
         val outcome = RandomPrompts.consumeDue(p, elapsedSeconds, mediaPlaying())
@@ -444,20 +545,45 @@ class PromptEngine(
         scheduleNextAlarm(outcome.plan, elapsedMs)
     }
 
+    /** 兜底结束闹钟唤醒时，若当前是独立提示音会话且已到期，则幂等结算 */
+    suspend fun settleStandaloneIfDueFromAlarm(sessionId: Long) = sessionLock.withLock {
+        if (!restored) restoreLocked()
+        val s = standalone ?: return@withLock
+        if (s.idle || !s.running) return@withLock
+        if (sessionId > 0L && s.sessionId != sessionId) return@withLock
+        if (s.elapsedMs(now()) < s.plannedSeconds * 1000L) return@withLock
+        standalone = null
+        _standaloneUi.value = StandaloneUi()
+        _state.value = PromptGuard.STOPPED
+        settleFocusRecord(s, naturalEnd = true)
+        hardStopLocked()
+    }
+
     /** 进程恢复：计划还在、会话还活着就把媒体链路拉回来 */
-    suspend fun restore() {
+    suspend fun restore() = sessionLock.withLock {
+        restoreLocked()
+    }
+
+    private suspend fun restoreLocked() {
         // 番茄钟启动时会调一次、App 启动时又调一次，只该真正做一次
         if (restored) return
         restored = true
+        PromptRuntime.exactAlarmsAllowed = canScheduleExact()
         // 先接独立会话：它自己带墙钟起点，不需要媒体链路也能算准剩余时间
-        restoreStandalone()
+        restoreStandaloneLocked()
         val p = plans.load()
         if (p.sessionId <= 0) {
             _state.value = PromptGuard.OFF
             return
         }
+        // 独立会话若在 restoreStandaloneLocked 里已被清理但残留了旧计划，不再复活成幽灵 FGS
+        if (p.owner == PromptOwner.STANDALONE && standalone?.sessionId != p.sessionId) {
+            plans.clear()
+            plan = null
+            _state.value = PromptGuard.OFF
+            return
+        }
         plan = p
-        PromptRuntime.exactAlarmsAllowed = canScheduleExact()
         if (p.config.enabled.not()) {
             _state.value = PromptGuard.OFF
             return
@@ -465,36 +591,24 @@ class PromptEngine(
         val elapsedMs = currentElapsedMs(p)
         if (elapsedMs >= p.focusSeconds * 1000L) {
             // 早就走完了：清掉别复活
-            hardStop()
+            hardStopLocked()
             _state.value = PromptGuard.STOPPED
             return
         }
-        // 媒体链路重启（Android 允许从后台 FGS 启动吗？—— 从 App 进程启动时通常允许，
-        // 拉不起来就走闹钟兜底，状态如实）
-        val sound = FocusPromptSound.of(p.soundId)
-        val soundSecond = FocusPromptSound.of(p.soundIdSecond)
-        val firstMs = clipDurationOf(sound)
-        val secondMs = if (firstMs != null) clipDurationOf(soundSecond) else null
-        if (firstMs != null && secondMs != null) {
-            val clipDurations = LongArray(p.offsetsSeconds.size) { if (it % 2 == 0) firstMs else secondMs }
-            val intent = Intent(context, FocusMediaService::class.java)
-                .setAction(FocusMediaService.ACTION_START)
-                .putExtra(FocusMediaService.EXTRA_RES_ID, sound.res)
-                .putExtra(FocusMediaService.EXTRA_RES_ID_SECOND, soundSecond.res)
-                .putIntegerArrayListExtra(FocusMediaService.EXTRA_OFFSETS, ArrayList(p.offsetsSeconds))
-                .putExtra(FocusMediaService.EXTRA_CLIP_DURATIONS, clipDurations)
-                .putExtra(FocusMediaService.EXTRA_TOTAL_SECONDS, p.focusSeconds)
-                .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
-                .putExtra(FocusMediaService.EXTRA_PLAY, true)
-            try {
-                context.startForegroundService(intent)
-                _state.value = PromptGuard.PREPARING
-            } catch (t: Throwable) {
-                _state.value = PromptGuard.DEGRADED
-            }
-        } else {
-            _state.value = PromptGuard.DEGRADED
+        // 暂停态恢复：绝不强制 EXTRA_PLAY=true 开播，也不排闹钟，保留暂停态等用户点继续
+        if (isPlanPaused(p)) {
+            alarms().cancelNext()
+            _state.value = PromptGuard.PAUSED
+            publishStandaloneUi()
+            return
         }
+        startMediaServiceForPlanLocked(
+            p = p,
+            elapsedMs = elapsedMs,
+            startClipMs = 0L,
+            play = true,
+            degradeOnFailure = true,
+        )
         scheduleNextAlarm(p, elapsedMs)
         // 独立会话的倒计时也跟着状态变化刷新（例如准备中 → 运行中）
         publishStandaloneUi()
@@ -544,60 +658,98 @@ class PromptEngine(
         val which = FocusPromptSound.of(soundId)
         logMediaVolumeHint("preview(${which.stableId})")
         scope.launch {
-            val id = obtainPreviewSoundId(which)
-            if (id == null) {
-                android.util.Log.w(TAG, "preview ${which.stableId} 加载失败，无声")
+            val loaded = obtainPreviewSoundId(which) ?: run {
+                android.util.Log.w(TAG, "preview ${which.stableId} 加载失败或超时，无声")
                 return@launch
             }
+            val (id, gen) = loaded
             withContext(Dispatchers.Main) {
-                val pool = previewPool ?: return@withContext
-                // 先停掉上一个：连点两个音色时不应该听到两个音叠在一起
-                previewStreamId?.let { runCatching { pool.stop(it) } }
-                previewStreamId = runCatching {
-                    pool.play(id, PREVIEW_VOLUME, PREVIEW_VOLUME, 1, 0, 1f)
-                }.getOrNull()?.takeIf { it != 0 }
-                // play() 返回 0 表示没播（流数超限/参数非法），别当成功
-                if (previewStreamId == null) {
-                    android.util.Log.w(TAG, "preview ${which.stableId} play() 返回 0，未出声")
+                synchronized(previewStateLock) {
+                    // releasePreview 递增过 generation：旧 soundId 绝不播在新池上
+                    if (previewGeneration != gen) return@synchronized
+                    val pool = previewPool ?: return@synchronized
+                    previewStreamId?.let { runCatching { pool.stop(it) } }
+                    previewStreamId = runCatching {
+                        pool.play(id, PREVIEW_VOLUME, PREVIEW_VOLUME, 1, 0, 1f)
+                    }.getOrNull()?.takeIf { it != 0 }
+                    if (previewStreamId == null) {
+                        android.util.Log.w(TAG, "preview ${which.stableId} play() 返回 0，未出声")
+                    }
                 }
             }
         }
     }
 
     /**
-     * 取（必要时加载）某款素材在 SoundPool 里的 soundId；加载失败返回 null（不静默报错）。
-     *
-     * 加载完成前不播 —— 宁可不响也不要播个半成品。同一素材只加载一次：
-     * 七款素材共 88KB，全部缓存也就几百 KB 的解码后内存，比反复 load 便宜。
+     * 取（必要时加载）某款素材在 SoundPool 里的 (soundId, generation)；
+     * 加载失败、被 releasePreview 中断或超过 3 秒超时返回 null，绝不挂死 [previewLock]。
      */
-    private suspend fun obtainPreviewSoundId(sound: FocusPromptSound): Int? =
+    private suspend fun obtainPreviewSoundId(sound: FocusPromptSound): Pair<Int, Int>? =
         previewLock.withLock {
-            previewLoaded[sound.stableId]?.let { return@withLock it }
-            val pool = ensurePreviewPool() ?: return@withLock null
-            // load 是异步的：这里同步等它的完成回调，避免「刚点就播但还没解码好」
-            val loaded = suspendCancellableCoroutine<Int?> { cont ->
-                val ok = runCatching {
-                    pool.load(context, sound.res, 1)
-                }.getOrDefault(0)
-                if (ok == 0) {
-                    cont.resume(null)
-                    return@suspendCancellableCoroutine
-                }
-                // 回调可能在 load 返回前就到达，用标记防止 resume 两次
-                var resumed = false
-                previewLoadCallbacks[ok] = callback@{ success ->
-                    if (resumed) return@callback
-                    resumed = true
-                    previewLoadCallbacks.remove(ok)
-                    cont.resume(if (success) ok else null)
+            val expectedGen: Int
+            synchronized(previewStateLock) {
+                expectedGen = previewGeneration
+                previewLoaded[sound.stableId]?.let { cached ->
+                    return@withLock cached to expectedGen
                 }
             }
-            if (loaded != null) previewLoaded[sound.stableId] = loaded
-            loaded
+
+            val loadedId = withTimeoutOrNull(PREVIEW_LOAD_TIMEOUT_MS) {
+                suspendCancellableCoroutine<Int?> { cont ->
+                    var immediateResult: Boolean? = null
+                    var sampleId = 0
+                    synchronized(previewStateLock) {
+                        if (previewGeneration != expectedGen) {
+                            cont.resume(null)
+                            return@suspendCancellableCoroutine
+                        }
+                        val pool = ensurePreviewPoolLocked(expectedGen)
+                        if (pool == null) {
+                            cont.resume(null)
+                            return@suspendCancellableCoroutine
+                        }
+                        // load() 与 previewLoadCallbacks 注册在同一把锁内完成，
+                        // 即使 OnLoadCompleteListener 抢先到达也会落在 previewCompletedEarly，杜绝丢失唤醒。
+                        sampleId = runCatching { pool.load(context, sound.res, 1) }.getOrDefault(0)
+                        if (sampleId == 0) {
+                            cont.resume(null)
+                            return@suspendCancellableCoroutine
+                        }
+                        val early = previewCompletedEarly.remove(sampleId)
+                        if (early != null) {
+                            immediateResult = early
+                        } else {
+                            previewLoadCallbacks[sampleId] = { success ->
+                                if (cont.isActive) cont.resume(if (success) sampleId else null)
+                            }
+                        }
+                    }
+                    if (immediateResult != null) {
+                        if (cont.isActive) cont.resume(if (immediateResult == true) sampleId else null)
+                    } else {
+                        cont.invokeOnCancellation {
+                            synchronized(previewStateLock) {
+                                previewLoadCallbacks.remove(sampleId)
+                                previewCompletedEarly.remove(sampleId)
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (loadedId != null) {
+                synchronized(previewStateLock) {
+                    if (previewGeneration != expectedGen) return@withLock null
+                    previewLoaded[sound.stableId] = loadedId
+                }
+                loadedId to expectedGen
+            } else {
+                null
+            }
         }
 
-    /** 惰性建 SoundPool；只在主线程碰它（[releasePreview] 与这里都在 Main） */
-    private fun ensurePreviewPool(): SoundPool? {
+    /** 惰性建 SoundPool；必须在 [previewStateLock] 临界区内调用 */
+    private fun ensurePreviewPoolLocked(gen: Int): SoundPool? {
         previewPool?.let { return it }
         val pool = runCatching {
             SoundPool.Builder()
@@ -613,34 +765,55 @@ class PromptEngine(
                 .build()
         }.getOrNull() ?: return null
         pool.setOnLoadCompleteListener { _, sampleId, status ->
-            previewLoadCallbacks[sampleId]?.invoke(status == 0)
+            val ok = status == 0
+            val callback = synchronized(previewStateLock) {
+                if (previewGeneration != gen) return@setOnLoadCompleteListener
+                val cb = previewLoadCallbacks.remove(sampleId)
+                if (cb == null) {
+                    previewCompletedEarly[sampleId] = ok
+                }
+                cb
+            }
+            callback?.invoke(ok)
         }
         previewPool = pool
         return pool
     }
 
     /**
-     * 释放试听资源。由界面在离开时调用（[PromptEngine.preview] 的对称操作），
-     * 不释放会一直占着解码后的 PCM 与一个音频输出。
+     * 释放试听资源。由界面在离开时调用（[PromptEngine.preview] 的对称操作）：
+     * 递增 generation、唤醒所有挂起的加载等待（防 previewLock 永久死锁）后再释放 SoundPool。
      */
     fun releasePreview() {
-        previewPool?.let { pool ->
+        val poolToRelease: SoundPool?
+        val pendingCallbacks: List<(Boolean) -> Unit>
+        synchronized(previewStateLock) {
+            previewGeneration++
+            poolToRelease = previewPool
+            previewPool = null
+            previewStreamId = null
+            previewLoaded.clear()
+            previewCompletedEarly.clear()
+            pendingCallbacks = previewLoadCallbacks.values.toList()
+            previewLoadCallbacks.clear()
+        }
+        pendingCallbacks.forEach { runCatching { it(false) } }
+        poolToRelease?.let { pool ->
             runCatching { pool.autoPause() }
             runCatching { pool.release() }
         }
-        previewPool = null
-        previewLoaded.clear()
-        previewStreamId = null
-        previewLoadCallbacks.clear()
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────
 
     // 试听专用：与正式播放链路（FocusMediaService）完全分开，互不干扰
+    private val previewStateLock = Any()
     private var previewPool: SoundPool? = null
     private var previewStreamId: Int? = null
+    private var previewGeneration: Int = 0
     private val previewLoaded = HashMap<String, Int>()
     private val previewLoadCallbacks = HashMap<Int, (Boolean) -> Unit>()
+    private val previewCompletedEarly = HashMap<Int, Boolean>()
     private val previewLock = Mutex()
 
     private suspend fun currentElapsedMs(p: PromptPlan): Long = when (ownerOf(p)) {
@@ -651,8 +824,27 @@ class PromptEngine(
         }
     }
 
+    private suspend fun isPlanPaused(p: PromptPlan): Boolean = when (ownerOf(p)) {
+        PromptOwner.STANDALONE -> {
+            val s = standalone ?: return true
+            s.pausedAt > 0L || !s.running
+        }
+        PromptOwner.POMODORO -> {
+            val snap = prefs.snapshot()
+            snap.idle || snap.paused
+        }
+    }
+
     private fun ownerOf(p: PromptPlan): PromptOwner =
-        if (standalone?.sessionId == p.sessionId) PromptOwner.STANDALONE else PromptOwner.POMODORO
+        if (p.owner == PromptOwner.STANDALONE || (p.sessionId > 0L && standalone?.sessionId == p.sessionId)) {
+            PromptOwner.STANDALONE
+        } else {
+            PromptOwner.POMODORO
+        }
+
+    /** 仅当存在真实的番茄钟跟随计划时返回 true，空计划绝不误判为 POMODORO */
+    private fun hasPomodoroPlan(): Boolean =
+        plan?.let { it.sessionId > 0L && ownerOf(it) == PromptOwner.POMODORO } == true
 
     private fun nextStandaloneId(): Long = now()  // 时间戳做 id，够唯一
 
@@ -704,9 +896,11 @@ class PromptEngine(
         }
     }
 
-    private suspend fun hardStop() {
+    private suspend fun hardStopLocked() {
         alarms().cancelNext()
-        sendToMedia(FocusMediaService.ACTION_STOP)
+        if (FocusMediaService.isAlive) {
+            sendToMedia(FocusMediaService.ACTION_STOP)
+        }
         plans.clear()
         plans.clearStandalone()
         plan = null
@@ -769,12 +963,22 @@ class PromptEngine(
     /** 计划时长走完：语义等同用户点停止，只是由时间触发 */
     private fun finishStandalone() {
         val s = standalone
+        val targetId = s?.sessionId ?: 0L
         // 调用方就是 ticker 自己：这里不 cancel 它，循环随后 break 并清空句柄
         standalone = null
         _standaloneUi.value = StandaloneUi()
         _state.value = PromptGuard.STOPPED
         settleFocusRecord(s, naturalEnd = true)
-        scope.launch { hardStop() }
+        scope.launch {
+            sessionLock.withLock {
+                val cur = plan
+                if (cur == null || (targetId > 0L && cur.sessionId == targetId)) {
+                    hardStopLocked()
+                } else {
+                    plans.clearStandalone()
+                }
+            }
+        }
     }
 
     /**
@@ -824,8 +1028,8 @@ class PromptEngine(
         }
     }
 
-    /** 进程重启后把独立会话接回来；早就走完的直接清掉，不复活 */
-    private suspend fun restoreStandalone() {
+    /** 进程重启后把独立会话接回来；早就走完的直接清掉（连带清理对应计划，防止复活成幽灵 FGS） */
+    private suspend fun restoreStandaloneLocked() {
         val saved = runCatching { plans.loadStandalone() }.getOrNull() ?: return
         // 番茄钟快照还在 = 那个会话才是当前主角，独立会话让位
         if (runCatching { prefs.snapshot() }.getOrNull()?.idle == false) {
@@ -850,6 +1054,9 @@ class PromptEngine(
                 }
             }
             plans.clearStandalone()
+            if (runCatching { plans.load() }.getOrNull()?.sessionId == saved.sessionId) {
+                plans.clear()
+            }
             return
         }
         // 计划没了只剩倒计时 = 不会响也不该留：宁可当成没跑过
@@ -874,6 +1081,7 @@ class PromptEngine(
         val stillOpen = runCatching { repo?.isOpen(saved.focusSessionId) ?: true }.getOrDefault(true)
         if (!stillOpen) {
             plans.clearStandalone()
+            plans.clear()
             return
         }
         plan = savedPlan
@@ -883,6 +1091,7 @@ class PromptEngine(
     }
 
     private suspend fun scheduleNextAlarm(p: PromptPlan, elapsedMs: Long) {
+        PromptRuntime.exactAlarmsAllowed = canScheduleExact()
         val nowMs = now()
         val elapsedSeconds = (elapsedMs / 1000L).toInt()
         val next = p.nextOffsetSeconds
@@ -934,6 +1143,7 @@ class PromptEngine(
          */
         private const val PREVIEW_MAX_STREAMS = 1
         private const val PREVIEW_VOLUME = 1.0f
+        private const val PREVIEW_LOAD_TIMEOUT_MS = 3_000L
 
         /** 媒体音量低于这个百分比就在日志里告警（15 档下约第 9 档） */
         private const val VOLUME_LOW_WARN_PERCENT = 60

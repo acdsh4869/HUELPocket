@@ -29,6 +29,10 @@ data class WidgetScheduleBundle(
     val nowMin: Int,
     /** 下一个上下课时间点（毫秒时间戳），用来定"该变的时候变一次"的闹钟 */
     val nextBoundaryMillis: Long?,
+    /** 明天属于第几教学周（周日晚跨周预告需用次日周号，而非周日所在周号） */
+    val tomorrowWeek: Int? = week,
+    /** 明天教学周状态文案 */
+    val tomorrowWeekLabel: String = weekLabel,
 ) {
     /** 4×2 课表：左列今天、右列明天 */
     fun twoDayPlan(maxRows: Int): WidgetTwoDayPlan = WidgetSchedule.twoDayPlan(
@@ -48,6 +52,8 @@ data class WidgetScheduleBundle(
         hasSchedule = hasSchedule,
         week = week,
         weekLabelText = weekLabel,
+        tomorrowWeek = tomorrowWeek,
+        tomorrowWeekLabelText = tomorrowWeekLabel,
         today = today,
         tomorrow = tomorrow,
         nowMin = nowMin,
@@ -81,6 +87,8 @@ object WidgetData {
         val periods = AppGraph.periodSettingsStore.periods()
         val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
             .weekStatus(repo, prefsStore, today)
+        val tomorrowWeekStatus = com.huelpocket.app.data.repo.TodayTimetable
+            .weekStatus(repo, prefsStore, tomorrow)
         val week = weekStatus.displayWeek
 
         val todayCourses = com.huelpocket.app.data.repo.TodayTimetable
@@ -103,6 +111,8 @@ object WidgetData {
             tomorrow = tomorrowCourses,
             nowMin = nowMin,
             nextBoundaryMillis = WidgetSchedule.nextBoundaryMillis(todayCourses, nowMin, nowMillis),
+            tomorrowWeek = tomorrowWeekStatus.displayWeek,
+            tomorrowWeekLabel = tomorrowWeekStatus.label,
         )
     }
 }

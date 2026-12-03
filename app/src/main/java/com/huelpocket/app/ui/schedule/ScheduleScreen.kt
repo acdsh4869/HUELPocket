@@ -75,9 +75,9 @@ private val WEEKDAY_NAMES = listOf("周一", "周二", "周三", "周四", "周�
 private val DATE_FMT = DateTimeFormatter.ofPattern("M/d", Locale.getDefault())
 
 /** 全网格唯一行高常量：左侧时间格、课程块、分隔线、调试线全部由它推导 */
-private val ROW_HEIGHT = 64.dp
-private val UNIT_COL_WIDTH = 62.dp
-private val DAY_COL_WIDTH = 54.dp
+private val ROW_HEIGHT = 68.dp
+private val UNIT_COL_WIDTH = 54.dp
+private val DAY_COL_WIDTH = 60.dp
 private val HEADER_HEIGHT = 44.dp
 
 
@@ -112,8 +112,8 @@ fun ScheduleScreen(
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     var exportHint by remember { mutableStateOf<String?>(null) }
-    val courseNotes by AppGraph.courseNoteStore.notesFlow
-        .collectAsStateWithLifecycle(initialValue = emptyMap())
+    val courseNotes by AppGraph.courseNoteStore.notesState
+        .collectAsStateWithLifecycle()
     var selectedCourses by remember { mutableStateOf<List<CourseDetailTarget>?>(null) }
     val canExport = semester != null && sessions.isNotEmpty() && !state.loading
 
@@ -172,8 +172,7 @@ fun ScheduleScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(bottom = LocalDockClearance.current),
+                .padding(padding),
         ) {
             // 嵌入模式（课表 Tab）的紧凑顶栏：学期选择 + 刷新 + 设置
             if (embedded) {
@@ -290,12 +289,22 @@ fun ScheduleScreen(
 
             if (state.loading && sessions.isEmpty()) {
                 // 首次加载
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = LocalDockClearance.current),
+                    contentAlignment = Alignment.Center,
+                ) {
                     CircularProgressIndicator()
                 }
             } else if (!state.loggedIn && sessions.isEmpty()) {
                 // 未登录
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = LocalDockClearance.current),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("登录后查看课表", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
@@ -304,7 +313,12 @@ fun ScheduleScreen(
                 }
             } else if (sessions.isEmpty()) {
                 // 没有课表数据
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .padding(bottom = LocalDockClearance.current),
+                    contentAlignment = Alignment.Center,
+                ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("还没有课表数据", style = MaterialTheme.typography.titleMedium)
                         Spacer(Modifier.height(8.dp))
@@ -341,11 +355,8 @@ fun ScheduleScreen(
     }
 
     if (embedded) {
-        Box(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding(),
-        ) {
+        // 宿主 ScheduleTabScreen 已消费 statusBarsPadding，这里不再重复叠加顶部状态栏留白
+        Box(Modifier.fillMaxSize()) {
             content(androidx.compose.foundation.layout.PaddingValues(0.dp))
         }
     } else {
@@ -409,7 +420,7 @@ fun ScheduleScreen(
             targets = targets,
             notes = courseNotes,
             onSaveNote = { key, note ->
-                exportScope.launch { AppGraph.courseNoteStore.saveNote(key, note) }
+                AppGraph.courseNoteStore.saveNoteAsync(key, note)
             },
             onDismiss = { selectedCourses = null },
         )
@@ -626,11 +637,13 @@ private fun ScheduleGrid(
             }
         }
 
-        // 主体：左侧时间列与课程层在同一个 Row 里，共用 ROW_HEIGHT
+        // 主体：左侧时间列与课程层在同一个 Row 里，共用 ROW_HEIGHT；
+        // 底部 dock 余量放在 verticalScroll 内部，避免固定裁剪底部节次（如第 6 节）并保证滚到底可完整露出。
         Row(
             Modifier
                 .fillMaxSize()
-                .verticalScroll(verticalScroll),
+                .verticalScroll(verticalScroll)
+                .padding(bottom = LocalDockClearance.current),
         ) {
             // 左侧时间列：节次号 / 开始 / 结束 三行竖排，整格垂直居中
             Column {
@@ -704,6 +717,7 @@ private fun ScheduleGrid(
                                 val hasNote = ordered.any { !notes[CourseNoteStore.keyOf(it)].isNullOrBlank() }
                                 CourseBlock(
                                     sessions = ordered,
+                                    span = span,
                                     hasNote = hasNote,
                                     onClick = { onCourseClick(ordered) },
                                     modifier = Modifier
@@ -725,14 +739,30 @@ private fun ScheduleGrid(
     }
 }
 
-/** 课程块：灰色玻璃卡；课程名两行省略 + 教室 + 教师，点击查看完整教室与备注，有备注时右上角显示轻量角标 */
+/**
+ * 课程块：灰色玻璃卡；按所占节次 [span] 合理分配课程名与教室行数，避免教室过早截断或被挤出格子。
+ * 点击打开 [CourseDetailSheet] 查看完整教室与编辑备注，有备注时右上角显示轻量角标。
+ */
 @Composable
 private fun CourseBlock(
     sessions: List<Session>,
+    span: Int,
     hasNote: Boolean,
     onClick: () -> Unit,
     modifier: Modifier,
 ) {
+    val singleSession = sessions.size == 1
+    val nameMaxLines = when {
+        !singleSession -> 1
+        span >= 3 -> 3
+        else -> 2
+    }
+    val roomMaxLines = when {
+        !singleSession -> if (span >= 2) 2 else 1
+        span >= 2 -> 3
+        else -> 2
+    }
+
     GlassSurface(
         modifier = modifier
             .clip(GlassTheme.shapes.compact)
@@ -744,17 +774,18 @@ private fun CourseBlock(
     ) {
         Box(Modifier.fillMaxSize()) {
             Column(
-                Modifier.padding(5.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                Modifier.padding(horizontal = 4.dp, vertical = 3.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
             ) {
                 sessions.forEachIndexed { index, session ->
                     Text(
-                        session.courseName,
+                        text = session.courseName,
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textPrimary,
                         fontWeight = FontWeight.SemiBold,
-                        lineHeight = 16.sp,
-                        maxLines = 2,
+                        fontSize = 11.sp,
+                        lineHeight = 13.5.sp,
+                        maxLines = nameMaxLines,
                         overflow = TextOverflow.Ellipsis,
                         modifier = if (hasNote && index == 0) {
                             Modifier.padding(end = 11.dp)
@@ -762,22 +793,26 @@ private fun CourseBlock(
                             Modifier
                         },
                     )
-                    if (!session.roomText.isNullOrBlank()) {
+                    val roomDisplay = session.roomText?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: session.campusText?.trim()?.takeIf { it.isNotEmpty() }
+                    if (roomDisplay != null) {
                         Text(
-                            session.roomText,
+                            text = roomDisplay,
                             style = MaterialTheme.typography.labelSmall,
                             color = GlassTheme.colors.textSecondary,
-                            lineHeight = 15.sp,
-                            maxLines = 1,
+                            fontSize = 10.sp,
+                            lineHeight = 12.sp,
+                            maxLines = roomMaxLines,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
                     if (!session.teacherName.isNullOrBlank()) {
                         Text(
-                            session.teacherName,
+                            text = session.teacherName,
                             style = MaterialTheme.typography.labelSmall,
                             color = GlassTheme.colors.textTertiary,
-                            lineHeight = 15.sp,
+                            fontSize = 9.5.sp,
+                            lineHeight = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
@@ -791,7 +826,7 @@ private fun CourseBlock(
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(3.dp)
+                        .padding(2.dp)
                         .size(12.dp),
                 )
             }

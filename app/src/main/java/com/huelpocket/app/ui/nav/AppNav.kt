@@ -29,6 +29,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,9 +48,12 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -214,9 +219,9 @@ private const val ROUTE_FOCUS_BOARD = "focus_board"
 private const val ROUTE_BG_CROP = "background_crop"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
-private const val ROUTE_FOCUS = "focus"
-private const val ROUTE_PROMPT = "prompt_standalone"
-private const val ROUTE_PROMPT_RUN = "prompt_running"
+private const val ROUTE_FOCUS = AppRoutes.FOCUS
+private const val ROUTE_PROMPT = AppRoutes.PROMPT
+private const val ROUTE_PROMPT_RUN = AppRoutes.PROMPT_RUN
 
 /** "重新裁剪"时用这个占位值代替相册 URI */
 private const val CROP_SOURCE_SAVED = "saved"
@@ -226,7 +231,22 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
-    val showBottomBar = Destination.entries.any { it.route == currentRoute }
+    val dockController = remember { BottomDockVisibilityController() }
+    val density = LocalDensity.current
+    val imeInsets = WindowInsets.ime
+    val isImeVisible by remember(imeInsets, density) {
+        derivedStateOf { imeInsets.getBottom(density) > 0 }
+    }
+    val navBarInsets = WindowInsets.navigationBars
+    val navBarBottomDp by remember(navBarInsets, density) {
+        derivedStateOf { with(density) { navBarInsets.getBottom(this).toDp() } }
+    }
+    // 胶囊 56dp + 上下边距 16dp + 呼吸 16dp = 88dp，再叠加真实系统导航栏高度（兼顾三键导航 48dp 与手势条）
+    val dynamicDockClearance = DOCK_BASE_CLEARANCE + navBarBottomDp
+    val isTabRoute = Destination.entries.any { it.route == currentRoute }
+    val dockAllowed = isTabRoute && !dockController.isHiddenByChild
+    // 软键盘弹出或进入全屏 WebView/登录子页时隐藏底部悬浮 Dock
+    val showBottomBar = dockAllowed && !isImeVisible
 
     /**
      * 切到某个 tab。所有“进 tab”的路径都走这里，避免 tab 状态被压栈污染。
@@ -240,11 +260,13 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     }
 
     LaunchedEffect(initialRoute, routeToken) {
-        if (initialRoute == null || initialRoute == Destination.SCHEDULE.route) return@LaunchedEffect
+        if (initialRoute == null) return@LaunchedEffect
         if (Destination.entries.any { it.route == initialRoute }) {
             switchTab(initialRoute)
         } else {
-            navController.navigate(initialRoute)
+            navController.navigate(initialRoute) {
+                launchSingleTop = true
+            }
         }
     }
 
@@ -334,11 +356,13 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
                 // 这里统一注入 onSurface 语义色；背景保持透明不破坏课表壁纸。
                 CompositionLocalProvider(
                     LocalContentColor provides MaterialTheme.colorScheme.onSurface,
-                    // 迷你条出现时页面内容区要多避让一截，否则最后一张卡片会被它压住
-                    LocalDockClearance provides if (miniBarVisible) {
-                        DOCK_CLEARANCE + MINI_BAR_CLEARANCE
-                    } else {
-                        DOCK_CLEARANCE
+                    LocalBottomDockController provides dockController,
+                    // 迷你条出现时页面内容区要多避让一截，否则最后一张卡片会被它压住；
+                    // 全屏子页（WebView/登录等）隐藏 Dock 时清零余量，避免与 imePadding 产生双重留白
+                    LocalDockClearance provides when {
+                        !dockAllowed -> 0.dp
+                        miniBarVisible -> dynamicDockClearance + MINI_BAR_CLEARANCE
+                        else -> dynamicDockClearance
                     },
                 ) {
                     NavHost(
@@ -705,12 +729,11 @@ fun AppNav(initialRoute: String? = null, routeToken: Int = 0) {
     }
 }
 
+/** 悬浮 dock 本体与呼吸余量（胶囊 56 + 上下边距 16 + 呼吸 16）；实际余量再加系统 navigationBars 高度 */
+private val DOCK_BASE_CLEARANCE = 88.dp
+
 /**
- * 悬浮 dock 为「滚动内容」预留下的底部余量。
- *
- * 胶囊 56 + 上下边距 8×2 = 72，加真机手势条 24–34，再加 16 呼吸 → 取 112 覆盖最坏情况。
- * 不要按「72 + 呼吸」算：navigationBarsPadding 是 dock 自己的内边距，内容层看不到它，
- * 旧值 88dp 就是这么漏掉手势条的，导致最后一行总被压住。
+ * 悬浮 dock 为「滚动内容」预留下的默认底部余量（兜底初值；运行时由 WindowInsets.navigationBars 动态计算）。
  */
 val DOCK_CLEARANCE = 112.dp
 
@@ -721,6 +744,39 @@ val DOCK_CLEARANCE = 112.dp
  * 固定值会让最后一张卡片被压住。
  */
 val LocalDockClearance = androidx.compose.runtime.staticCompositionLocalOf { DOCK_CLEARANCE }
+
+/**
+ * 允许 Tab 内部的全屏子页（WebView、胖乖登录页、设备/扫码页等）在活跃期间隐藏底部悬浮 Dock。
+ * 使用引用计数支持嵌套子页；子页退出组合时自动释放，零残留状态。
+ */
+internal class BottomDockVisibilityController {
+    private var hideRequests by mutableIntStateOf(0)
+    val isHiddenByChild: Boolean get() = hideRequests > 0
+
+    fun acquireHide(): () -> Unit {
+        hideRequests++
+        var released = false
+        return {
+            if (!released) {
+                released = true
+                hideRequests = (hideRequests - 1).coerceAtLeast(0)
+            }
+        }
+    }
+}
+
+internal val LocalBottomDockController =
+    androidx.compose.runtime.staticCompositionLocalOf<BottomDockVisibilityController?> { null }
+
+/** 在当前全屏子页可见期间临时隐藏底部悬浮 Dock，离开组合自动恢复。 */
+@Composable
+internal fun HideBottomDockWhileActive() {
+    val controller = LocalBottomDockController.current
+    DisposableEffect(controller) {
+        val release = controller?.acquireHide()
+        onDispose { release?.invoke() }
+    }
+}
 
 /** 迷你胶囊 40 + 与 dock 的 4 间距，再给 4 呼吸 */
 private val MINI_BAR_CLEARANCE = 48.dp

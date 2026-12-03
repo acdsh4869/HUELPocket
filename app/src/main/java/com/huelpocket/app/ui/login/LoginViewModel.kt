@@ -6,11 +6,13 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.core.LoginInput
 import com.huelpocket.app.core.toUserMessage
 import com.huelpocket.app.data.auth.AuthRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 enum class LoginPhase { Credentials, NeedCaptcha, Done }
 
@@ -90,7 +92,9 @@ class LoginViewModel : ViewModel() {
                         }
                     }
                     is AuthRepository.LoginStep.Success -> {
-                        AppGraph.refreshCredentialVault.save(pendingAccount, pendingPassword)
+                        withContext(Dispatchers.IO) {
+                            AppGraph.refreshCredentialVault.save(pendingAccount, pendingPassword)
+                        }
                         finishLogin()
                     }
                     is AuthRepository.LoginStep.Error -> {
@@ -117,7 +121,9 @@ class LoginViewModel : ViewModel() {
             try {
                 when (val step = auth.loginWithCaptcha(pendingAccount, pendingPassword, s.captcha)) {
                     is AuthRepository.LoginStep.Success -> {
-                        AppGraph.refreshCredentialVault.save(pendingAccount, pendingPassword)
+                        withContext(Dispatchers.IO) {
+                            AppGraph.refreshCredentialVault.save(pendingAccount, pendingPassword)
+                        }
                         finishLogin()
                     }
                     is AuthRepository.LoginStep.NeedCaptcha -> {
@@ -148,26 +154,36 @@ class LoginViewModel : ViewModel() {
     }
 
     /**
-     * 刷新验证码
+     * 从验证码页返回账密输入态，允许用户修改学号或密码
+     */
+    fun backToCredentials() {
+        _state.update {
+            it.copy(
+                phase = LoginPhase.Credentials,
+                captcha = "",
+                captchaImage = null,
+                busy = false,
+                error = null,
+                notice = null,
+            )
+        }
+    }
+
+    /**
+     * 刷新当前会话验证码（仅拉新图片，不重调 beginLogin 提交账密，避免消耗 3 次失败锁定计数）
      */
     fun refreshCaptcha() {
+        if (_state.value.busy) return
         _state.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             try {
-                // 重新获取登录页会刷新验证码
-                when (val step = auth.beginLogin(pendingAccount, pendingPassword)) {
-                    is AuthRepository.LoginStep.NeedCaptcha -> {
-                        _state.update {
-                            it.copy(
-                                busy = false,
-                                captchaImage = step.captchaImage,
-                                captcha = "",
-                            )
-                        }
-                    }
-                    else -> {
-                        _state.update { it.copy(busy = false) }
-                    }
+                val image = auth.refreshCaptcha()
+                _state.update {
+                    it.copy(
+                        busy = false,
+                        captchaImage = image,
+                        captcha = "",
+                    )
                 }
             } catch (e: Throwable) {
                 _state.update { it.copy(busy = false, error = e.toUserMessage()) }
@@ -175,8 +191,8 @@ class LoginViewModel : ViewModel() {
         }
     }
 
-    private fun finishLogin() {
-        if (auth.isLoggedIn()) {
+    private suspend fun finishLogin() {
+        if (auth.isLoggedInAsync()) {
             _state.update { it.copy(busy = false, phase = LoginPhase.Done) }
         } else {
             _state.update {

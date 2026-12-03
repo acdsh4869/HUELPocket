@@ -107,7 +107,7 @@ object AppGraph {
     val roomCatalog: RoomCatalog by lazy { RoomCatalog(appContext) }
 
     val zhengFangClient: ZhengFangClient by lazy {
-        ZhengFangClient(HttpClients.zhengfang, json)
+        ZhengFangClient(HttpClients.zhengfang, json) { tokenStore.zfSessionId }
     }
 
     val zhengFangEasClient: ZhengFangEasClient by lazy {
@@ -117,7 +117,46 @@ object AppGraph {
     val db: AppDatabase by lazy { AppDatabase.get(appContext) }
 
     val authRepository: AuthRepository by lazy {
-        AuthRepository(tokenStore, zhengFangClient)
+        AuthRepository(tokenStore, zhengFangClient) {
+            refreshCredentialVault.clear()
+            evictEasWebViewOnMain()
+            clearEasWebCookies()
+        }
+    }
+
+    private fun evictEasWebViewOnMain() {
+        val action = { com.huelpocket.app.ui.web.EmbeddedWebViewPool.evict("eas_home") }
+        runCatching {
+            val mainLooper = android.os.Looper.getMainLooper()
+            if (android.os.Looper.myLooper() == mainLooper) {
+                action()
+            } else {
+                android.os.Handler(mainLooper).post(action)
+            }
+        }
+    }
+
+    private fun clearEasWebCookies() {
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            val existing = cm.getCookie("https://xk.huel.edu.cn/jwglxt").orEmpty()
+            val names = buildSet {
+                add("JSESSIONID")
+                existing.split(';').forEach { part ->
+                    val name = part.trim().substringBefore('=').trim()
+                    if (name.isNotEmpty()) add(name)
+                }
+            }
+            val paths = listOf("/", "/jwglxt", "/jwglxt/")
+            names.forEach { name ->
+                paths.forEach { path ->
+                    val expired = "$name=; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=$path"
+                    cm.setCookie("https://xk.huel.edu.cn/", expired)
+                    cm.setCookie("https://xk.huel.edu.cn/jwglxt", expired)
+                }
+            }
+            cm.flush()
+        }
     }
 
     /** 302 会话失效时的静默续登凭证；只保存在本机加密文件中 */

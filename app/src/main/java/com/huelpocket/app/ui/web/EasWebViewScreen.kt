@@ -1,7 +1,6 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
-import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceError
@@ -15,11 +14,18 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -43,18 +49,49 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
+
+/**
+ * 在登录页挂载一次性输入法/输入交互守卫：
+ * - `compositionstart` / `compositionend`：捕获百度输入法等拼音组词未上屏态（此时 input.value 可能仍为空）；
+ * - `input` / `beforeinput`：捕获任何真实键入或回删清空瞬间（不依赖 focus，避免被正方自动聚焦误判）。
+ */
+private val INSTALL_TYPING_GUARD_JS = """
+(function(){
+  try {
+    if (window.__hpInputGuardInstalled) return '1';
+    window.__hpInputGuardInstalled = true;
+    window.__hpUserInteracted = false;
+    window.__hpComposing = false;
+    function mark(){ window.__hpUserInteracted = true; }
+    document.addEventListener('compositionstart', function(){
+      window.__hpComposing = true;
+      window.__hpUserInteracted = true;
+    }, true);
+    document.addEventListener('compositionend', function(){
+      window.__hpComposing = false;
+      window.__hpUserInteracted = true;
+    }, true);
+    document.addEventListener('input', mark, true);
+    document.addEventListener('beforeinput', mark, true);
+    return '1';
+  } catch (e) { return '0'; }
+})()
+""".trimIndent()
 
 /**
  * 判断用户是否已经在登录页输入了内容：'1' = 有输入（不能重载），'0' = 没输入（可以重登并重载）。
  *
- * 判据只看「**可见**输入框里有没有**非空内容**」，**不看焦点**：
+ * 判据结合「已触发 compositionstart/input 交互标记」与「可见输入框内有非空内容」，**不看焦点**：
  * 正方登录页加载后会自动聚焦用户名框，若把焦点算成「在输入」，自动重登将永不执行。
  * 必须排除 type=hidden：该页有 18 个隐藏域（csrftoken / xxdm / dlsfbxyzm …）
  * value 全非空，不过滤的话本函数恒返回 '1'。
@@ -71,6 +108,7 @@ private val USER_TYPING_JS = """
     return r.width > 0 && r.height > 0;
   }
   try {
+    if (window.__hpComposing === true || window.__hpUserInteracted === true) return '1';
     var ins = document.querySelectorAll('input, textarea');
     for (var i = 0; i < ins.length; i++) {
       if (visible(ins[i]) && ins[i].value && ins[i].value.length > 0) return '1';
@@ -113,12 +151,17 @@ fun EasWebViewScreen(
     subtitle: String = "数据来自教务系统官方页面",
     onBack: (() -> Unit)? = null,
 ) {
+    // 全屏教务 WebView 期间隐藏底部悬浮 Dock
+    HideBottomDockWhileActive()
+
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var canGoBack by remember { mutableStateOf(false) }
     var mainFrameFailed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var sessionReloading by remember { mutableStateOf(false) }
+    // 主线程同步防重入标记：beginLogin 异步往返期间若再次触发 onPageFinished，绝不重置守卫或并发重登
+    val reloginInFlight = remember(url) { booleanArrayOf(false) }
     // 自动重登每屏只做一次：注入失败（密码已改/会话服务异常）时避免无限重载
     var autoReloginTried by remember(url) { mutableStateOf(false) }
     // 渲染进程被系统回收后递增：强制换一个池实例（旧实例已不可用，触碰即崩）
@@ -128,10 +171,19 @@ fun EasWebViewScreen(
     suspend fun hasUserInput(view: WebView): Boolean {
         val raw = runCatching {
             suspendCancellableCoroutine { cont ->
-                view.evaluateJavascript(USER_TYPING_JS) { r -> cont.resume(r) }
+                view.evaluateJavascript(USER_TYPING_JS) { r ->
+                    if (cont.isActive) cont.resume(r)
+                }
             }
         }.getOrNull()
         return parseTypingResult(raw)
+    }
+
+    /** 在教务登录页挂载 compositionstart/input 交互守卫（幂等） */
+    fun installTypingGuardIfLoginPage(view: WebView, pageUrl: String?) {
+        if (isEasLoginPage(pageUrl)) {
+            runCatching { view.evaluateJavascript(INSTALL_TYPING_GUARD_JS, null) }
+        }
     }
 
     /**
@@ -178,11 +230,19 @@ fun EasWebViewScreen(
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
 
+                override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
+                    installTypingGuardIfLoginPage(view, commitUrl)
+                    super.onPageCommitVisible(view, commitUrl)
+                }
+
                 override fun onPageFinished(view: WebView, newUrl: String?) {
                     canGoBack = view.canGoBack()
                     CookieManager.getInstance().flush()
-                    // 本次加载已完成：解除重载守卫
-                    sessionReloading = false
+                    installTypingGuardIfLoginPage(view, newUrl)
+                    // 仅当没有异步 beginLogin 协程在途时，才解除重载守卫（防异步期间二次 onPageFinished 并发重入）
+                    if (!reloginInFlight[0]) {
+                        sessionReloading = false
+                    }
 
                     // ① WebView → App：用户直接在官方页登录成功后，把页面自己拿到的会话
                     //    采纳回 TokenStore。不采纳的话数据表还在用旧会话（网页能看、卡片空）；
@@ -211,41 +271,47 @@ fun EasWebViewScreen(
 
                     // 会话失效（被踢回登录页）→ 静默重登 → 重新注入 → 重载（恢复免登）。
                     //
-                    // ⚠️ 红线：**用户已经在输入框里打了字时绝不重载**。重载会清空输入框、
-                    //    丢焦点、收起键盘，表现为「刚输入的字符突然消失、键盘弹回」
-                    //    （红米 + 百度输入法实测）。原实现无条件 loadUrl，而 beginLogin
-                    //    网络往返 1–3 秒 —— 正好落在用户开始打字之后，输入必被冲掉；
-                    //    旧守卫 sessionReloading 在 loadUrl 后立即复位，形同虚设。
-                    //    现在：进页先查一次，重登完再查一次（挡住网络往返期间开始的输入），
-                    //    任一次有输入就只重登、不重载。
-                    if (isEasLoginPage(newUrl) && !sessionReloading && !autoReloginTried) {
+                    // ⚠️ 红线：**用户已经在输入框里打了字或正在拼音组词时绝不重载**。
+                    //    这里在主线程同步置位 reloginInFlight 与 sessionReloading 防止重入，
+                    //    并在 beginLogin 返回后二次确认仍停在登录页且无输入，才触发 loadUrl。
+                    if (isEasLoginPage(newUrl) && !reloginInFlight[0] && !sessionReloading && !autoReloginTried) {
+                        reloginInFlight[0] = true
                         sessionReloading = true
                         scope.launch {
-                            val vault = AppGraph.refreshCredentialVault.read()
-                            val typing = hasUserInput(view)
-                            if (shouldAutoReload(
-                                    isLoginPage = true,
-                                    sessionReloading = false, // 已在上面置 true，这里只看其余条件
-                                    autoReloginTried = autoReloginTried,
-                                    hasVault = vault != null,
-                                    hasUserInput = typing,
-                                ) && vault != null
-                            ) {
-                                autoReloginTried = true
-                                val ok = runCatching {
-                                    AppGraph.authRepository.beginLogin(vault.first, vault.second)
-                                }.map { it is com.huelpocket.app.data.auth.AuthRepository.LoginStep.Success }
-                                    .getOrDefault(false)
-                                if (ok) {
-                                    injectSessionCookie(view)
-                                    // 二次复核：重登期间用户可能已开始打字 → 放弃重载
-                                    if (!hasUserInput(view)) {
-                                        view.loadUrl(url)
-                                        return@launch // 重载中，守卫交给下一次 onPageFinished
+                            var triggeredReload = false
+                            try {
+                                val vault = withContext(Dispatchers.IO) {
+                                    AppGraph.refreshCredentialVault.read()
+                                }
+                                val typing = hasUserInput(view)
+                                if (shouldAutoReload(
+                                        isLoginPage = true,
+                                        sessionReloading = false, // 已在上面同步置 true，这里只看其余条件
+                                        autoReloginTried = autoReloginTried,
+                                        hasVault = vault != null,
+                                        hasUserInput = typing,
+                                    ) && vault != null
+                                ) {
+                                    autoReloginTried = true
+                                    val ok = runCatching {
+                                        AppGraph.authRepository.beginLogin(vault.first, vault.second)
+                                    }.map { it is com.huelpocket.app.data.auth.AuthRepository.LoginStep.Success }
+                                        .getOrDefault(false)
+                                    if (ok) {
+                                        injectSessionCookie(view)
+                                        // 二次复核：重登往返期间用户可能已手动登录离开登录页，或已开始输入 → 放弃重载
+                                        if (isEasLoginPage(view.url) && !hasUserInput(view)) {
+                                            triggeredReload = true
+                                            view.loadUrl(url)
+                                        }
                                     }
                                 }
+                            } finally {
+                                reloginInFlight[0] = false
+                                if (!triggeredReload) {
+                                    sessionReloading = false
+                                }
                             }
-                            sessionReloading = false
                         }
                     }
                     super.onPageFinished(view, newUrl)
@@ -256,10 +322,13 @@ fun EasWebViewScreen(
                  *
                  * 此时 WebView 实例已彻底不可用：留在视图树里下一次触摸就崩，
                  * 复用池实例则永远白屏。返回 true 接管（不让系统杀 App），
-                 * 实例出池 + 换 generation 重建，随后自动重新加载 [url]。
+                 * 实例出池 + 归零 reloadKey（避免在新空 WebView 上走 reload() 停在白屏）+ 换 generation 重建。
                  */
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
+                    reloginInFlight[0] = false
+                    sessionReloading = false
                     EmbeddedWebViewPool.evict(EAS_POOL_KEY)
+                    reloadKey = 0
                     poolGeneration++
                     return true
                 }
@@ -296,7 +365,7 @@ fun EasWebViewScreen(
     androidx.compose.runtime.LaunchedEffect(url, reloadKey, poolGeneration) {
         if (reloadKey > 0) {
             mainFrameFailed = false
-            webView.reload()
+            if (webView.url == null) ensureSessionThenLoad() else webView.reload()
         } else {
             ensureSessionThenLoad()
         }
@@ -307,16 +376,30 @@ fun EasWebViewScreen(
         if (webView.canGoBack()) webView.goBack() else onBack?.invoke()
     }
 
-    // 只解除视图树挂载；不 destroy、不清数据（实例留在池里，切回来还是原页面）。
-    // 卸载前把 Cookie 落盘，否则进程随后被杀时新会话会丢。
-    DisposableEffect(url) {
+    // 卸载前落盘 Cookie，并通过 detach 归还池（复位 applicationContext + 轻量防崩 Client）
+    DisposableEffect(url, webView) {
         onDispose {
             CookieManager.getInstance().flush()
-            (webView.parent as? ViewGroup)?.removeView(webView)
+            EmbeddedWebViewPool.detach(
+                key = EAS_POOL_KEY,
+                appContext = context.applicationContext,
+                expectedView = webView,
+            )
         }
     }
 
-    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+    // 底部留白取 max(imeBottom, navigationBarsBottom, dockClearance)，杜绝软键盘遮挡与双重留白
+    val bottomInsets = WindowInsets.ime
+        .union(WindowInsets.navigationBars)
+        .union(WindowInsets(bottom = LocalDockClearance.current))
+        .only(WindowInsetsSides.Bottom)
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .windowInsetsPadding(bottomInsets),
+    ) {
         Column(
             Modifier
                 .fillMaxSize()
@@ -361,8 +444,6 @@ fun EasWebViewScreen(
                     }
                 }
             }
-
-            Spacer(Modifier.height(LocalDockClearance.current))
         }
     }
 }

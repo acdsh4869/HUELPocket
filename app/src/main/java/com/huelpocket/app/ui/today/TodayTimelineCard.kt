@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -97,6 +98,9 @@ class TodayTimelineViewModel : ViewModel() {
     private val _state = MutableStateFlow(TodayTimelineUi())
     val state: StateFlow<TodayTimelineUi> = _state.asStateFlow()
 
+    /** 最近一次加载出的当日课程列表，供前景整分 ticker 轻量刷新 nowMin / nextHint */
+    private var cachedCourses: List<TimelineEntry> = emptyList()
+
     init {
         viewModelScope.launch { load() }
     }
@@ -106,10 +110,24 @@ class TodayTimelineViewModel : ViewModel() {
         viewModelScope.launch { load() }
     }
 
+    /** 前景整分对齐刷新：仅更新当前分钟与下一节/进行中提示，不重复查库 */
+    fun refreshNowTick() {
+        val current = _state.value
+        if (!current.loaded) return
+        val nowMin = LocalTime.now().let { it.hour * 60 + it.minute }
+        if (current.nowMin == nowMin) return
+        _state.value = current.copy(
+            nowMin = nowMin,
+            nextHint = nextHint(cachedCourses, nowMin),
+        )
+    }
+
     private suspend fun load() {
-        val now = System.currentTimeMillis()
         val nowMin = LocalTime.now().let { it.hour * 60 + it.minute }
         val today = LocalDate.now()
+        val zone = ZoneId.systemDefault()
+        val naturalDayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
+        val naturalDayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         // 本科 + 研究生统一口径：研究生账号没有学期行，也要能看到今天的课
         val sessions = runCatching {
@@ -118,11 +136,16 @@ class TodayTimelineViewModel : ViewModel() {
         }.getOrDefault(emptyList())
         val periods = AppGraph.periodSettingsStore.periods()
 
-        // 今天（按 FocusStats 的口径：凌晨 4 点起算）的专注记录
-        val dayStart = FocusStats.dayStart(FocusStats.dayKey(now))
-        val records = runCatching { AppGraph.focusRepository.recordsSince(dayStart) }
+        // 时间轴专注记录严格按自然日 [today 00:00, tomorrow 00:00) 截断，
+        // 避免凌晨 00:00–03:59 把昨天的专注投影到今天时间轴上（保留跨零点延续到今天的尾部片段）。
+        val queryFrom = naturalDayStart - 6 * 3_600_000L
+        val records = runCatching { AppGraph.focusRepository.recordsSince(queryFrom) }
             .getOrDefault(emptyList())
-            .filter { it.phase == Phase.FOCUS }
+            .filter { record ->
+                if (record.phase != Phase.FOCUS) return@filter false
+                val endMs = maxOf(record.endedAt, record.startedAt + record.actualSeconds * 1_000L)
+                endMs > naturalDayStart && record.startedAt < naturalDayEnd
+            }
 
         // 每门课今天已经专注了多少（番茄钟计时时会把课程写进 contextRef）
         val focusByRef = records.filter { it.contextRef.isNotBlank() }
@@ -130,14 +153,15 @@ class TodayTimelineViewModel : ViewModel() {
             .mapValues { (_, list) -> list.sumOf { it.actualSeconds } }
 
         val courseEntries = sessions
-            .mapNotNull { session -> courseEntry(session, periods, null, focusByRef) }
+            .mapNotNull { session -> courseEntry(session, periods, session.semesterId, focusByRef) }
             .sortedBy { it.startMin }
+        cachedCourses = courseEntries
         val customEntries = sessions
             .filter { it.source == ScheduleRepository.SOURCE_CUSTOM }
-            .mapNotNull { session -> courseEntry(session, periods, null, focusByRef) }
+            .mapNotNull { session -> courseEntry(session, periods, session.semesterId, focusByRef) }
             .sortedBy { it.startMin }
         val focusEntries = records
-            .map { record -> focusEntry(record) }
+            .map { record -> focusEntry(record, naturalDayStart, naturalDayEnd) }
             .filter { it.endMin > it.startMin }
             .sortedBy { it.startMin }
 
@@ -216,10 +240,17 @@ class TodayTimelineViewModel : ViewModel() {
         )
     }
 
-    private fun focusEntry(record: com.huelpocket.app.domain.FocusRecord): TimelineEntry {
-        val start = TodayTimeline.minuteOfEpoch(record.startedAt)
-        val rawEnd = TodayTimeline.minuteOfEpoch(maxOf(record.endedAt, record.startedAt))
-        // 跨零点（凌晨那一段）时把终点夹到当天末尾，避免出现负数长度
+    private fun focusEntry(
+        record: com.huelpocket.app.domain.FocusRecord,
+        dayStartMs: Long,
+        dayEndMs: Long,
+    ): TimelineEntry {
+        val rawEndMs = maxOf(record.endedAt, record.startedAt + record.actualSeconds * 1_000L)
+        val clippedStartMs = record.startedAt.coerceIn(dayStartMs, dayEndMs)
+        val clippedEndMs = rawEndMs.coerceIn(clippedStartMs, dayEndMs)
+        val start = ((clippedStartMs - dayStartMs) / 60_000L).toInt().coerceIn(0, 1439)
+        val rawEnd = ((clippedEndMs - dayStartMs) / 60_000L).toInt().coerceIn(0, 1440)
+        // 极短专注或取整相等时至少保留 1 分钟可视长度，并夹在 1440（次日 00:00）内
         val end = if (rawEnd <= start) minOf(1440, start + (record.actualSeconds / 60).coerceAtLeast(1)) else rawEnd
         return TimelineEntry(
             kind = TimelineKind.FOCUS,

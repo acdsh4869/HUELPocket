@@ -14,6 +14,7 @@ class HUELPocketApp : Application() {
     override fun onCreate() {
         super.onCreate()
         AppGraph.init(this)
+        AppGraph.tokenStore.warmUp()
         AppGraph.pomodoroNotifications.ensureChannels()
 
         // 番茄钟与独立随机提示音都可能在上一轮进程里就被杀了 —— 启动时把状态接回来。

@@ -12,6 +12,7 @@ import com.huelpocket.app.MainActivity
 import com.huelpocket.app.R
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PomodoroClock
+import com.huelpocket.app.ui.nav.AppRoutes
 
 /**
  * 番茄钟通知。
@@ -83,7 +84,7 @@ class PomodoroNotifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_focus)
             .setContentTitle(title)
             .setContentText(text)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(AppRoutes.FOCUS, REQ_OPEN_FOCUS))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
@@ -99,6 +100,20 @@ class PomodoroNotifications(private val context: Context) {
             .addAction(0, "结束", serviceIntent(PomodoroService.ACTION_STOP, 3))
             .build()
     }
+
+    /** 前台服务拉起但引擎尚未离开 idle 时的轻量占位通知，满足 Android 12+ 立即 startForeground 契约 */
+    fun buildSyncPlaceholderNotification(): Notification =
+        NotificationCompat.Builder(context, CHANNEL_TIMER)
+            .setSmallIcon(R.drawable.ic_stat_focus)
+            .setContentTitle("番茄钟")
+            .setContentText("正在同步计时状态…")
+            .setContentIntent(openAppIntent(AppRoutes.FOCUS, REQ_OPEN_FOCUS))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
 
     /** 一段走完时的提醒：可以不带前台服务，直接弹 */
     fun notifyPhaseDone(finishedPhase: Phase, next: Phase?, tagName: String) {
@@ -122,7 +137,7 @@ class PomodoroNotifications(private val context: Context) {
             .setSmallIcon(R.drawable.ic_stat_focus)
             .setContentTitle(title)
             .setContentText(body)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(AppRoutes.FOCUS, REQ_OPEN_FOCUS))
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -151,7 +166,7 @@ class PomodoroNotifications(private val context: Context) {
             .setContentTitle("随机提示")
             .setContentText("回到手上这件事")
             .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(AppRoutes.PROMPT_RUN, REQ_OPEN_PROMPT_RUN))
             .build()
         notifySafely(NOTIF_ID_CHIME, n)
     }
@@ -163,6 +178,8 @@ class PomodoroNotifications(private val context: Context) {
             NOTIF_ID_NOTE_SKIP,
             "随机提示已跳过 $count 条",
             "迟得过久再补响没有意义，后面的照常",
+            route = AppRoutes.PROMPT_RUN,
+            requestCode = REQ_OPEN_PROMPT_RUN,
         )
     }
 
@@ -172,6 +189,8 @@ class PomodoroNotifications(private val context: Context) {
             NOTIF_ID_NOTE_ROOM,
             "这段不会有随机提示",
             "专注时长比最短间隔还短，把间隔调小或把时长调长",
+            route = AppRoutes.PROMPT,
+            requestCode = REQ_OPEN_PROMPT,
         )
     }
 
@@ -182,19 +201,25 @@ class PomodoroNotifications(private val context: Context) {
             .setContentTitle("随机提示降级了")
             .setContentText("本机音轨没生成成功，现在只有系统闹钟兜底，点回去处理")
             .setAutoCancel(true)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(AppRoutes.PROMPT, REQ_OPEN_PROMPT))
             .build()
         notifySafely(NOTIF_ID_NOTE_TRACK, n)
     }
 
-    private fun silentNote(id: Int, title: String, body: String) {
+    private fun silentNote(
+        id: Int,
+        title: String,
+        body: String,
+        route: String,
+        requestCode: Int,
+    ) {
         val n = NotificationCompat.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_focus)
             .setContentTitle(title)
             .setContentText(body)
             .setAutoCancel(true)
             .setSilent(true)
-            .setContentIntent(openAppIntent())
+            .setContentIntent(openAppIntent(route, requestCode))
             .build()
         notifySafely(id, n)
     }
@@ -207,13 +232,16 @@ class PomodoroNotifications(private val context: Context) {
         runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
     }
 
-    private fun openAppIntent(): PendingIntent {
+    private fun openAppIntent(route: String, requestCode: Int): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(AppRoutes.EXTRA_ROUTE, route)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(
             context,
-            0,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -239,5 +267,8 @@ class PomodoroNotifications(private val context: Context) {
         const val NOTIF_ID_NOTE_SKIP = 1004
         const val NOTIF_ID_NOTE_ROOM = 1005
         const val NOTIF_ID_NOTE_TRACK = 1006
+        private const val REQ_OPEN_FOCUS = 2001
+        private const val REQ_OPEN_PROMPT_RUN = 2002
+        private const val REQ_OPEN_PROMPT = 2003
     }
 }

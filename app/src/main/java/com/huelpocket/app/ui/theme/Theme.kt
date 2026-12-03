@@ -91,8 +91,8 @@ fun rememberAppColorScheme(
     }
 }
 
-/** 灰玻璃默认主题：无色相，只用黑 / 白 / 灰。 */
-private fun neutralGlassColorScheme(dark: Boolean): ColorScheme {
+/** 灰玻璃默认主题：无色相，只用黑 / 白 / 灰（App 与桌面小组件共用同一份定义）。 */
+internal fun neutralGlassColorScheme(dark: Boolean): ColorScheme {
     val primary = if (dark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A)
     val onPrimary = if (dark) Color(0xFF101013) else Color(0xFFFFFFFF)
     val container = if (dark) Color(0xFF1C1C21) else Color(0xFFF2F3F5)

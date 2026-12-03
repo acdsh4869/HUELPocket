@@ -5,6 +5,8 @@ import com.huelpocket.app.core.WeekStartDay
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.Semester
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -38,14 +40,14 @@ object CourseIcsExporter {
     private val ICS_DATE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
     private val CN_ZONE = ZoneId.of("Asia/Shanghai")
 
-    /** 生成并写入 cacheDir/exports，返回文件与跳过条数 */
-    fun write(
+    /** 生成并在 Dispatchers.IO 写入 cacheDir/exports，返回文件与跳过条数 */
+    suspend fun write(
         context: android.content.Context,
         semester: Semester,
         sessions: List<Session>,
         periods: List<Period>,
         weekOneStart: LocalDate?,
-    ): ExportResult {
+    ): ExportResult = withContext(Dispatchers.IO) {
         val built = build(semester, sessions, periods, weekOneStart)
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val fileName = "课程表_${safeFileName(semesterName(semester))}_" +
@@ -53,7 +55,7 @@ object CourseIcsExporter {
         val file = File(dir, fileName)
         if (file.exists()) file.delete()
         file.writeText(built.text, Charsets.UTF_8)
-        return ExportResult(file = file, skipped = built.skipped)
+        ExportResult(file = file, skipped = built.skipped)
     }
 
     fun build(

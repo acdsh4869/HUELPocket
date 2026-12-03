@@ -15,6 +15,7 @@ import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.theme.MaterialYouScheme
+import com.huelpocket.app.ui.theme.neutralGlassColorScheme
 
 /** 小组件实际用到的几个颜色（都由 App 的主题算出来，不是另挑一套） */
 data class WidgetColors(
@@ -71,16 +72,20 @@ object WidgetStyle {
     /**
      * 当前主题的整套配色。
      *
-     * 「跟随系统壁纸」用 Android 12+ 的动态取色；其余预设用种子色 + M3(HCT) 算法现算，
-     * 两条路都走 Compose Material3，所以和 App 内的观感完全一致。
-     * 动态取色在个别设备上不可用时 Material3 自己会退回默认配色，不需要我们兜。
+     * 显式区分默认 [ThemePreset.GLASS]（灰玻璃黑白主题，复用 `Theme.kt` 的 [neutralGlassColorScheme]）
+     * 与 [ThemePreset.DYNAMIC]（Android 12+ 动态壁纸取色），其余预设按种子色生成 M3 配色。
      */
-    fun scheme(context: Context, prefs: UiPrefs, dark: Boolean): ColorScheme {
-        val seed = prefs.themePreset.seedArgb
-        return if (seed == null) {
+    fun scheme(context: Context, prefs: UiPrefs, dark: Boolean): ColorScheme = when (prefs.themePreset) {
+        ThemePreset.GLASS -> neutralGlassColorScheme(dark)
+        ThemePreset.DYNAMIC ->
             if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            MaterialYouScheme.fromSeed(seed, dark)
+        else -> {
+            val seed = prefs.themePreset.seedArgb
+            if (seed == null) {
+                neutralGlassColorScheme(dark)
+            } else {
+                MaterialYouScheme.fromSeed(seed, dark)
+            }
         }
     }
 

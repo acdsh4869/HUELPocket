@@ -28,7 +28,10 @@ object TodayTimetable {
 
         runCatching {
             val semester = repo.currentSemester() ?: return@runCatching
-            val week = weekStatus(repo, prefs, date).displayWeek
+            val status = weekStatus(repo, prefs, date, semesterOverride = semester)
+            // 开学前（BEFORE_START）/ 未知（UNKNOWN）阶段 displayWeek=1 仅供周课表默认浏览，
+            // 当日课表与小组件仅在学期进行中（IN_TERM）按教学周匹配，其余阶段仅匹配带具体日期的补课记录。
+            val week = status.takeIf { it.phase == HuelSemester.Phase.IN_TERM }?.displayWeek
             out += repo.sessionsOn(semester.id, date, week)
         }
 

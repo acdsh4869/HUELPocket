@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** 界面直接消费的状态：快照 + 每半秒刷新的剩余时间 */
 data class TimerUi(
@@ -382,14 +383,17 @@ class PomodoroEngine(
     }
 
     /**
-     * 兜底闹钟叫醒时用：到点了就结算，没到点什么都不做。
+     * 兜底闹钟叫醒时用：切到引擎主线程后先按当前墙钟刷新快照，到点了就结算，没到点什么都不做。
      *
      * 结算走的是同一个幂等入口，所以不会出现"闹钟和 ticker 各结算一次"。
      */
-    suspend fun settleIfDueFromAlarm() {
+    suspend fun settleIfDueFromAlarm() = withContext(Dispatchers.Main.immediate) {
         if (!restored) restore()
-        val ui = _state.value
-        if (ui.idle || !ui.running || !ui.reachedZero) return
+        val current = _state.value
+        if (current.idle || !current.running) return@withContext
+        applySnapshot(current.snapshot)
+        val fresh = _state.value
+        if (fresh.idle || !fresh.running || !fresh.reachedZero) return@withContext
         onPhaseComplete()
     }
 

@@ -343,6 +343,8 @@ object WidgetSchedule {
         tomorrow: List<WidgetCourse>,
         nowMin: Int,
         previewRows: Int = 1,
+        tomorrowWeek: Int? = week,
+        tomorrowWeekLabelText: String? = null,
     ): WidgetNextClassPlan {
         val courses = today.sortedBy { it.startMin }
         val st = state(hasSchedule, week, courses, nowMin)
@@ -363,7 +365,11 @@ object WidgetSchedule {
 
         val tomorrowCourses = tomorrow.sortedBy { it.startMin }
         if (tomorrowCourses.isNotEmpty()) {
-            return nextClassOf(tomorrowCourses, "明日预告$weekSuffix", previewRows)
+            // 周日晚跨周明日预告应显示次日（下周一）所在周号，而不是周日所在周号
+            val resolvedTomorrowWeekLabel = tomorrowWeekLabelText?.takeIf { it.isNotBlank() }
+                ?: if (tomorrowWeek != week) weekLabel(tomorrowWeek) else resolvedWeekLabel
+            val tomorrowSuffix = resolvedTomorrowWeekLabel.let { if (it.isBlank()) "" else " · $it" }
+            return nextClassOf(tomorrowCourses, "明日预告$tomorrowSuffix", previewRows)
         }
 
         return WidgetNextClassPlan(

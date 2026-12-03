@@ -130,10 +130,12 @@ object HttpClients {
             cookies.forEach { cookie ->
                 hostStore[cookieKey(cookie)] = cookie
             }
-            android.util.Log.i(
-                "HUELPocket",
-                "CardCookie ← ${url.host} [${cookies.joinToString { it.name }}] 存量=${hostStore.keys}",
-            )
+            if (BuildConfig.DEBUG) {
+                android.util.Log.i(
+                    "HUELPocket",
+                    "CardCookie ← ${url.host} [${cookies.joinToString { it.name }}] 存量=${hostStore.keys}",
+                )
+            }
         }
 
         override fun loadForRequest(url: okhttp3.HttpUrl): List<Cookie> {

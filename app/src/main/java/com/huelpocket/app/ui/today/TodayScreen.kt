@@ -34,7 +34,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +41,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.domain.FocusStats
@@ -54,7 +55,8 @@ import com.huelpocket.app.ui.focus.PromptStatusViewModel
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.schedule.CourseDetailSheet
 import com.huelpocket.app.ui.schedule.CourseDetailTarget
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import java.time.LocalTime
 
 /**
  * 「今天」课程时间轴。
@@ -82,14 +84,27 @@ fun TodayScreen(
     val prompt by promptVm.ui.collectAsStateWithLifecycle()
     val boardRecords by boardVm.records.collectAsStateWithLifecycle()
     val boardTags by boardVm.tags.collectAsStateWithLifecycle()
-    val courseNotes by AppGraph.courseNoteStore.notesFlow
-        .collectAsStateWithLifecycle(initialValue = emptyMap())
+    val courseNotes by AppGraph.courseNoteStore.notesState
+        .collectAsStateWithLifecycle()
     var selectedCourse by remember { mutableStateOf<CourseDetailTarget?>(null) }
-    val noteScope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.onResume()
         timelineVm.reload()
+    }
+
+    // 前景整分对齐 ticker：亮屏停留在今天页时，每到整分自动推进「现在」指示线、进行中进度与 nextHint
+    LaunchedEffect(lifecycleOwner, timelineVm) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = LocalTime.now()
+                val waitMs = ((60 - now.second) * 1_000L - now.nano / 1_000_000L)
+                    .coerceIn(200L, 60_000L)
+                delay(waitMs)
+                timelineVm.refreshNowTick()
+            }
+        }
     }
 
     // 跨零点也要重载：时间轴的「今天」「现在那条线」「今日专注」都是按当天算的，
@@ -183,7 +198,7 @@ fun TodayScreen(
             targets = listOf(target),
             notes = courseNotes,
             onSaveNote = { key, note ->
-                noteScope.launch { AppGraph.courseNoteStore.saveNote(key, note) }
+                AppGraph.courseNoteStore.saveNoteAsync(key, note)
             },
             onDismiss = { selectedCourse = null },
         )

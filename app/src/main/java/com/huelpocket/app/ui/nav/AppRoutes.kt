@@ -17,6 +17,11 @@ object AppRoutes {
     const val LIFE = "life"
     const val MINE = "mine"
 
+    /** 通知直达的二级页路由（与 AppNav 注册路由保持单一来源） */
+    const val FOCUS = "focus"
+    const val PROMPT = "prompt_standalone"
+    const val PROMPT_RUN = "prompt_running"
+
     /**
      * 小组件带过来的路由 extra。
      *

@@ -51,10 +51,12 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 
 data class CardUiState(
@@ -89,12 +91,17 @@ class CardViewModel : ViewModel() {
     private val vault = AppGraph.cardCredentialVault
     private val client = SynjonesClient()
 
+    /** 内存镜像的一卡通令牌：避免 currentToken() / adoptWebViewToken() 在主线程触发 EncryptedSharedPreferences */
+    @Volatile
+    private var cachedToken: String? = null
+
     private val _state = MutableStateFlow(CardUiState())
     val state: StateFlow<CardUiState> = _state.asStateFlow()
 
     init {
-        // 冷启动先展示缓存（有的话），再静默联网刷新
+        // 冷启动先在 IO 预热缓存与加密令牌，再静默联网刷新，避免阻塞主线程
         viewModelScope.launch {
+            cachedToken = withContext(Dispatchers.IO) { vault.readSession()?.accessToken }
             AppGraph.cardBalanceStore.latest()?.let { cached ->
                 if (_state.value.balanceYuan == null) {
                     val info = parseCachedInfo(cached.infoJson)
@@ -109,8 +116,8 @@ class CardViewModel : ViewModel() {
                     )
                 }
             }
+            refresh()
         }
-        refresh()
     }
 
     private fun parseCachedInfo(json: String?): Map<String, String>? {
@@ -128,14 +135,19 @@ class CardViewModel : ViewModel() {
     private suspend fun <T> withSession(
         block: suspend (String) -> SynjonesClient.CardResult2<T>,
     ): SynjonesClient.CardResult2<T> {
-        val session = vault.readSession()
+        val session = withContext(Dispatchers.IO) { vault.readSession() }
             // 不能回 Failed("未登录")：那串会被当作错误消息渲染在展开区，
             // 与分组摘要的「未登录」同屏重复。改用专门的 Unauthorized，
             // 它只置 needsRelogin，不写 message。
-            ?: return SynjonesClient.CardResult2.Unauthorized
+            ?: run {
+                cachedToken = null
+                return SynjonesClient.CardResult2.Unauthorized
+            }
+        cachedToken = session.accessToken
         val result = block(session.accessToken)
         if (result is SynjonesClient.CardResult2.Unauthorized) {
-            vault.clearSession()
+            cachedToken = null
+            withContext(Dispatchers.IO) { vault.clearSession() }
         }
         return result
     }
@@ -154,17 +166,17 @@ class CardViewModel : ViewModel() {
      */
     fun adoptWebViewToken(token: String): Boolean {
         if (token.isBlank()) return false
-        val current = vault.readSession()
-        if (current?.accessToken == token) return false
+        if (cachedToken == token) return false
         val expires = jwtExpiresInSeconds(token) ?: 0L
         if (expires <= 0) return false // 已过期的 token 不采纳
+        cachedToken = token
         viewModelScope.launch {
             android.util.Log.i(
                 "HUELPocket",
                 "官方页 token 已回收（JWT exp 距今 ${expires / 3600}h${expires % 3600 / 60}m）",
             )
             // EncryptedSharedPreferences 写入重：落 IO 线程，不占主线程
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 vault.saveSession(token, expires)
             }
             _state.value = _state.value.copy(needsRelogin = false, message = null)
@@ -184,8 +196,8 @@ class CardViewModel : ViewModel() {
         exp - System.currentTimeMillis() / 1000L
     }.getOrNull()
 
-    /** 当前有效 token（供官方页 URL 免登参数用）；未登录返回 null */
-    fun currentToken(): String? = vault.readSession()?.accessToken
+    /** 当前有效 token（供官方页 URL 免登参数用）；只读内存镜像，不阻塞主线程 */
+    fun currentToken(): String? = cachedToken
 
     /** 手动刷新频控（30 秒最小间隔） */
     private var lastManualRefreshAt = 0L
@@ -199,19 +211,20 @@ class CardViewModel : ViewModel() {
             return
         }
         lastManualRefreshAt = now
-        // 未登录时不发请求、也不写任何 message：展开区的引导态（引导文案 + Prominent 按钮）
-        // 已经把「未登录」说清楚了，再来一行错误串就是重复。
-        if (vault.readSession() == null) {
-            _state.value = _state.value.copy(
-                loading = false,
-                needsRelogin = false,
-                lastQueryFailed = false,
-                message = null,
-            )
-            return
-        }
         _state.value = _state.value.copy(loading = true, message = null, lastQueryFailed = false)
         viewModelScope.launch {
+            // 未登录时不发请求、也不写任何 message：在 IO 线程读取加密会话
+            val session = withContext(Dispatchers.IO) { vault.readSession() }
+            cachedToken = session?.accessToken
+            if (session == null) {
+                _state.value = _state.value.copy(
+                    loading = false,
+                    needsRelogin = false,
+                    lastQueryFailed = false,
+                    message = null,
+                )
+                return@launch
+            }
             val result = withSession { token -> client.queryCard(token).toGeneric() }
             when (result) {
                 is SynjonesClient.CardResult2.Success -> {
@@ -270,10 +283,13 @@ class CardViewModel : ViewModel() {
 
     /** 清除会话（设置页/引导卡用）：只清 token，不动缓存余额 */
     fun clearSession() {
-        vault.clearSession()
+        cachedToken = null
         // 主动退出不是「过期」：needsRelogin 只在服务端真返回 401 时才置 true，
         // 否则分组摘要会把「从未登录 / 刚退出」错报成「登录已过期」
         _state.value = _state.value.copy(needsRelogin = false, message = null)
+        viewModelScope.launch(Dispatchers.IO) {
+            vault.clearSession()
+        }
     }
 }
 

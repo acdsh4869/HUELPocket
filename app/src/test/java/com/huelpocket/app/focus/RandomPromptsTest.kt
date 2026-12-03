@@ -79,8 +79,9 @@ class RandomPromptsTest {
 
     @Test
     fun `微休息秒数被归一化到 1 到 300`() {
-        assertEquals(1, RandomPromptConfig(restSeconds = 0).sanitized().restSeconds)
-        assertEquals(1, RandomPromptConfig(restSeconds = -30).sanitized().restSeconds)
+        assertEquals(RandomPromptConfig.MIN_REST_SECONDS, RandomPromptConfig(restSeconds = 0).sanitized().restSeconds)
+        assertEquals(RandomPromptConfig.MIN_REST_SECONDS, RandomPromptConfig(restSeconds = -30).sanitized().restSeconds)
+        assertEquals(RandomPromptConfig.MIN_REST_SECONDS, RandomPromptConfig(restSeconds = 1).sanitized().restSeconds)
         assertEquals(300, RandomPromptConfig(restSeconds = 9999).sanitized().restSeconds)
         assertEquals(45, RandomPromptConfig(restSeconds = 45).sanitized().restSeconds)
     }

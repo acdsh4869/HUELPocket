@@ -39,14 +39,14 @@ data class RandomPromptConfig(
         return copy(
             minMinutes = lo,
             maxMinutes = hi,
-            // 微休息留出 1–300 秒：0 秒等于两声叠在一起，听上去就是一声双音，失去「歇一下」的意义
+            // 微休息至少 2 秒（覆盖最长第一声素材 ~1.65s，避免 PromptTimeline 判定提示音重叠崩掉）
             restSeconds = restSeconds.coerceIn(MIN_REST_SECONDS, MAX_REST_SECONDS),
         )
     }
 
     companion object {
         const val MAX_MINUTES = 240
-        const val MIN_REST_SECONDS = 1
+        const val MIN_REST_SECONDS = 2
         const val MAX_REST_SECONDS = 300
     }
 }
@@ -63,6 +63,7 @@ data class RandomPromptConfig(
  */
 @Serializable
 data class PromptPlan(
+    val owner: PromptOwner = PromptOwner.POMODORO,
     val sessionId: Long = 0L,
     val generationToken: Int = 0,
     val seed: Long = 0L,

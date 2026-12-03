@@ -195,6 +195,8 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
                 title = "扫码入馆",
                 subtitle = "已使用图书馆会话打开扫码结果",
                 url = scannedUrl.orEmpty(),
+                // 固定 poolKey 复用同一个扫码 WebView，避免每次扫新 URL 无限涨池泄漏内存
+                poolKey = "library_scan",
                 // 扫到的任意 URL 打不开时：不展示裸错误页，给明确提示 + 兜底按钮
                 failureTitle = "链接打开失败，可能不是入馆码",
                 failureHint = "请扫描图书馆闸机 / 座位上的二维码，或用学习通原版扫一扫。",

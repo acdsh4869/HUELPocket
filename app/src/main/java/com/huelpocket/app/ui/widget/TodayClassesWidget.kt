@@ -118,6 +118,7 @@ class TodayClassesWidget : AppWidgetProvider() {
         ): RemoteViews {
             val rv = RemoteViews(context.packageName, R.layout.widget_today_classes)
             WidgetStyle.tint(rv, R.id.card, colors.bg)
+            WidgetStyle.tint(rv, R.id.container_overlay, colors.bg)
             rv.setOnClickPendingIntent(R.id.widget_root, click)
 
             // 整块状态（假期 / 还没同步过课表）：两列都不画，换成居中一句话

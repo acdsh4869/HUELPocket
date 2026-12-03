@@ -19,3 +19,10 @@
 # Tink（EncryptedSharedPreferences 背后）用反射注册 KeyManager，保守整包保留。
 -keep class com.google.crypto.tink.** { *; }
 -dontwarn com.google.crypto.tink.**
+
+# Release 包剥离冗余的 v/d/i 调试日志，防止敏感信息外泄与额外开销
+-assumenosideeffects class android.util.Log {
+    public static int v(...);
+    public static int d(...);
+    public static int i(...);
+}

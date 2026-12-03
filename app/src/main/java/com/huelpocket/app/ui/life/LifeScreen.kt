@@ -58,7 +58,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.ui.card.CardUiState
 import com.huelpocket.app.ui.card.CardViewModel
@@ -157,13 +160,17 @@ fun LifeScreen() {
     }
     var lastDeviceAt by remember { mutableStateOf(PangguaiStore.readLastAt(context)) }
     val mineState by mineVm.state.collectAsStateWithLifecycle()
+    val lifecycleOwner = LocalLifecycleOwner.current
     androidx.compose.runtime.LaunchedEffect(Unit) { mineVm.init(context) }
-    // 已登录时按 pollSeconds 轮询（30s 起，失败自动降频到 60/120s）
-    androidx.compose.runtime.LaunchedEffect(mineState.status, mineState.pollSeconds) {
+    // 已登录时按 pollSeconds 轮询（30s 起，失败自动降频到 60/120s）；
+    // 仅在 RESUMED 前台活跃期间轮询，退后台或熄屏自动挂起，避免后台耗电与风控。
+    androidx.compose.runtime.LaunchedEffect(mineState.status, mineState.pollSeconds, lifecycleOwner) {
         if (mineState.status == WashLoginStatus.LoggedIn) {
-            while (true) {
-                kotlinx.coroutines.delay(mineState.pollSeconds * 1_000L)
-                mineVm.refresh(context)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    kotlinx.coroutines.delay(mineState.pollSeconds * 1_000L)
+                    mineVm.refresh(context)
+                }
             }
         }
     }
@@ -306,7 +313,11 @@ fun LifeScreen() {
                                 GroupDivider()
                                 LifeCardSection(
                                     vm = cardVm,
-                                    onOpenWeb = { view = LifeView.CardWeb },
+                                    onOpenWeb = {
+                                        // 每次进入官方页前复位 sessionHandled，避免退出后重登无法自动同步返回
+                                        sessionHandled = false
+                                        view = LifeView.CardWeb
+                                    },
                                 )
                             }
                         }
