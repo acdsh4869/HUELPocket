@@ -2,6 +2,9 @@ package com.huelpocket.app
 
 import android.app.Application
 import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.reminder.ClassReminderScheduler
+import com.huelpocket.app.reminder.LaundryReminderScheduler
+import com.huelpocket.app.reminder.ReminderNotifications
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,6 +25,11 @@ class HUELPocketApp : Application() {
         appScope.launch {
             runCatching { AppGraph.pomodoroEngine.restore() }
             runCatching { AppGraph.promptEngine.restore() }
+            // 提醒渠道必须在任何一次 notify 之前建好（否则通知会落到默认渠道、丢掉高优先级）
+            runCatching { ReminderNotifications.ensureChannels(this@HUELPocketApp) }
+            // 闹钟可能在上个进程里被系统清掉（更新/重启/被杀）：启动时按 DataStore 里的状态重排
+            runCatching { ClassReminderScheduler.reschedule(this@HUELPocketApp) }
+            runCatching { LaundryReminderScheduler.restoreOrPrune(this@HUELPocketApp) }
         }
     }
 }

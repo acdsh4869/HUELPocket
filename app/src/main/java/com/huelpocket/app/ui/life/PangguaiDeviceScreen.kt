@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
@@ -253,6 +254,11 @@ fun PangguaiDeviceScreen(
     onScanAgain: () -> Unit,
     onPaid: () -> Unit,
     scannedRaw: String? = null,
+    /**
+     * 从官方收银台（PayAct）切回前台时回调（仅当本次确实成功拉起了收银台）。
+     * 付款成功后的订单有延迟，调用方据此做短窗口追查（见 `pollAfterPayment`）。
+     */
+    onPaymentReturned: () -> Unit = {},
     vm: PangguaiDeviceViewModel = viewModel(),
 ) {
     HideBottomDockWhileActive()
@@ -264,6 +270,16 @@ fun PangguaiDeviceScreen(
     var editingMode by remember { mutableStateOf<String?>(null) }
     // 付款前的「关门确认」弹窗：每次付款都弹，不做记忆
     var showDoorConfirm by remember { mutableStateOf(false) }
+    // 已经拉起收银台、等用户切回来：ON_RESUME 时触发一次付款后追查
+    var awaitingPaymentReturn by remember { mutableStateOf(false) }
+
+    // 收银台是独立 Activity，盖在本页之上；用户付完（或放弃）切回来就是一次 ON_RESUME
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (awaitingPaymentReturn) {
+            awaitingPaymentReturn = false
+            onPaymentReturned()
+        }
+    }
 
     LaunchedEffect(scannedRaw) { vm.load(context, scannedRaw) }
 
@@ -272,7 +288,7 @@ fun PangguaiDeviceScreen(
     // HOME/锁屏后照样打胖乖接口（耗电 + 风控风险）。改 repeatOnLifecycle：STOP 即停，RESUMED 重启，
     // 离开组合时 LaunchedEffect 取消整个轮询。
     if (state.device != null) {
-        val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+        val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
         LaunchedEffect(state.device?.goodsId, lifecycleOwner) {
             lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
@@ -294,11 +310,6 @@ fun PangguaiDeviceScreen(
                 }
                 Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
                     Text("选择洗衣时长", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        "选好时长点「付款」，会弹出胖乖官方收银台",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textSecondary,
-                    )
                 }
                 IconButton(onClick = { vm.refresh(context) }, enabled = !state.loading) {
                     if (state.loading) {
@@ -350,11 +361,6 @@ fun PangguaiDeviceScreen(
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Text("扫码选择洗衣时长", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "对准洗衣机上的二维码，选好时长后到胖乖里付款启动。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
-                            )
                             GlassButton(onClick = onScanAgain, style = GlassButtonStyle.Prominent) {
                                 Text("扫码")
                             }
@@ -505,8 +511,7 @@ fun PangguaiDeviceScreen(
                     }
 
                     Text(
-                        "点「付款」会用官方接口下单，并弹出胖乖官方收银台（微信/支付宝/银联都在里面）；" +
-                            "收银台只有 25 秒有效期，超时需重新付款。付完回来会按所选模式的时长自动倒计时。",
+                        "收银台 25 秒内有效",
                         style = MaterialTheme.typography.bodySmall,
                         color = GlassTheme.colors.textTertiary,
                     )
@@ -530,7 +535,11 @@ fun PangguaiDeviceScreen(
                     showDoorConfirm = false
                     val chosen = state.skus.getOrNull(selected)
                     vm.pay(context, state.scannedCode, chosen) { opened ->
-                        if (opened) onPaid()
+                        if (opened) {
+                            // 拉起成功才置位：失败降级（复制设备码 + 开胖乖首页）不触发付款后追查
+                            awaitingPaymentReturn = true
+                            onPaid()
+                        }
                     }
                 }) { Text("确认，去付款") }
             },

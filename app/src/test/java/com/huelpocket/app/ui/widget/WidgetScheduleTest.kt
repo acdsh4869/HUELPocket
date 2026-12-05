@@ -3,6 +3,8 @@ package com.huelpocket.app.ui.widget
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Session
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -512,5 +514,100 @@ class WidgetScheduleTest {
     fun `异常作息不会定出很远的闹钟`() {
         val at = WidgetSchedule.nextBoundaryMillis(listOf(course(23 * 60, 23 * 60 + 45)), 60, 0L)
         assertEquals(6 * 60 * 60_000L, at)
+    }
+
+    // ── 周日（ISO 7）全链路 ──────────────────────────────────────────────
+
+    @Test
+    fun `周日课程在小组件里完整命中并给出正确文案`() {
+        // 2026-10-04 是周日（LocalDate.dayOfWeek.value == 7）
+        val sunday = LocalDate.of(2026, 10, 4)
+        assertEquals("夹具日期必须是周日", 7, sunday.dayOfWeek.value)
+        assertEquals("周日的中文名", "周日", WidgetSchedule.weekdayName(sunday.dayOfWeek.value))
+        assertEquals("周日的列头", "今天 10.4 周日", WidgetSchedule.dateHeader("今天", sunday))
+
+        // 周日的一节课：8:00-9:35（第 1-2 节），当前时刻 07:00 → 还没下课
+        val sundayCourse = WidgetCourse(
+            code = "SUN001",
+            name = "周日补课",
+            place = "南3 101",
+            startMin = 480,
+            endMin = 575,
+        )
+        val nowMin = 7 * 60
+
+        val st = WidgetSchedule.state(
+            hasSchedule = true,
+            week = 5,
+            today = listOf(sundayCourse),
+            nowMin = nowMin,
+        )
+        assertEquals("周日有课应判定为 HAS_COURSE", WidgetCourseState.HAS_COURSE, st)
+
+        val plan = WidgetSchedule.twoDayPlan(
+            hasSchedule = true,
+            week = 5,
+            weekLabelText = null,
+            todayDate = sunday,
+            tomorrowDate = sunday.plusDays(1),
+            today = listOf(sundayCourse),
+            tomorrow = emptyList(),
+            nowMin = nowMin,
+        )
+        assertFalse("周日有课不能整块盖住", plan.hasOverlay)
+        assertEquals("周日列头", "今天 10.4 周日", plan.today.header)
+        assertEquals("周日应有 1 行课", 1, plan.today.rows.size)
+        assertEquals("剩余 N 节文案", "剩余 1 节", plan.today.footer)
+        assertEquals("课程名完整命中", "周日补课", plan.today.rows.first().course.name)
+        assertEquals("时间段文案", "08:00-09:35", plan.today.rows.first().timeRange)
+        assertEquals("地点文案", "南3 101", plan.today.rows.first().place)
+        assertEquals("周日列不能是空列文案", "", plan.today.emptyText)
+
+        // 2×2：周日这节应作为「今天」的下一节课大字展示
+        val next = WidgetSchedule.nextClassPlan(
+            hasSchedule = true,
+            week = 5,
+            weekLabelText = null,
+            today = listOf(sundayCourse),
+            tomorrow = emptyList(),
+            nowMin = nowMin,
+        )
+        assertFalse("周日有课不能是状态态", next.isStatus)
+        assertEquals("2×2 表头写今天", "今天 · 第 5 周", next.header)
+        assertEquals("2×2 课名", "周日补课", next.name)
+        assertEquals("2×2 时间段", "08:00-09:35", next.timeRange)
+        assertEquals("2×2 剩余节数气泡", 1, next.remaining)
+    }
+
+    @Test
+    fun `周日从教务字段解析到小组件课表不丢课`() {
+        // 教务只给 xqjmc = "星期日"、xqj = "0"：解析后必须是 ISO 7，且渲染循环 1..7 能命中
+        val weekday = com.huelpocket.app.core.HuelTimetable.parseWeekday("0", "星期日")
+        assertEquals("周日解析结果", 7, weekday)
+        assertEquals("1..7 渲染循环必须命中周日", listOf(7), (1..7).filter { it == weekday })
+
+        val s = Session(
+            id = "sun-1",
+            semesterId = 1,
+            source = "eas",
+            courseCode = "SUN001",
+            courseName = "周日补课",
+            weekIndex = 5,
+            weekday = weekday,
+            startUnit = 1,
+            endUnit = 2,
+            date = null,
+            startTime = null,
+            endTime = null,
+            teacherName = null,
+            roomText = "南3 101",
+            campusText = null,
+            color = null,
+        )
+        val course = WidgetSchedule.toCourse(s, periods)
+        assertNotNull("周日课程必须能转成小组件课程", course)
+        assertEquals("周日课程名", "周日补课", course!!.name)
+        assertEquals("周日课程起始时刻", 480, course.startMin)
+        assertEquals("周日课程结束时刻", 575, course.endMin)
     }
 }

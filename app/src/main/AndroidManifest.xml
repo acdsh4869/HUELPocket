@@ -19,6 +19,9 @@
     <!-- 兜底闹钟用精确闹钟；用户没授权时代码会退回非精确并在界面说明"可能延迟"。
          本 App 走 GitHub / 网盘分发，不上应用商店，所以这里不做"闹钟类应用"的资格申辩。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 上课提醒 / 洗衣倒计时：重启、覆盖安装、改时间与时区之后要把闹钟重新排上，
+         否则用户会以为"提醒坏了"（AlarmManager 里的闹钟这些事件后全部丢失）。 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 图书馆扫码入馆：相机只在扫码页运行，扫描结果交给 WebView 打开 -->
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 相机非必需：无相机设备（部分平板/ChromeOS）仍可安装，仅扫码功能不可用 -->
@@ -134,6 +137,29 @@
         <receiver
             android:name=".focus.PromptAlarmReceiver"
             android:exported="false" />
+
+        <!-- ── 提醒（上课前 / 洗衣倒计时）──────────────────────────────────
+             两个闹钟接收者都由我们自己的 PendingIntent 拉起，不需要导出。
+             开机恢复那个必须带 intent-filter，系统才会在重启后调它。 -->
+        <receiver
+            android:name=".reminder.ClassReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".reminder.LaundryReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".reminder.ReminderBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

@@ -112,6 +112,10 @@ class FocusMediaService : MediaSessionService() {
                                 // 播放器死了或没起来 → 如实降级
                             }
                         }
+
+                        Player.STATE_BUFFERING -> Unit
+
+                        else -> Unit
                     }
                 }
 

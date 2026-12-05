@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.core.WeekSettings
@@ -45,25 +46,197 @@ enum class BlockBorder { NONE, SOLID, DASHED }
 enum class DarkMode { SYSTEM, LIGHT, DARK }
 
 /**
- * 全应用配色预设。
+ * 首页（「日」视图）可自定义的卡片模块。
  *
- * [DYNAMIC] = 跟随系统壁纸的动态取色（最接近原生 Android 的默认观感）；
- * 其余每一项都是**一个种子色**，由 Material 3 算法（HCT）算出整套浅/深配色，
- * 所以颜色之间的关系是"原生那套"，而不是随手挑的色。
+ * 枚举声明顺序即**默认顺序**（[HomeModule.entries]）：
+ * 专注 → 专注足迹 → 今天的时间轴 → 今天的日程 → 洗衣倒计时。
+ *
+ * 新模块一律**追加到末尾**：老版本只写过前 4 个模块的顺序串，
+ * 反序列化时 [parseHomeModuleOrder] 会把缺失项按此顺序补到末尾。
  */
-enum class ThemePreset(val seedArgb: Int?) {
-    /** 默认：灰玻璃黑白配色（不参与 Material 动态取色） */
-    GLASS(null),
+enum class HomeModule {
+    /** 专注：番茄钟、随机提示音与今日专注进度 */
+    FOCUS,
 
-    /** 可选：跟随系统壁纸的动态取色 */
+    /** 专注足迹：学习热力图与学情看板入口 */
+    STUDY_HEATMAP,
+
+    /** 今天的时间轴：今日课程与专注记录 */
+    TODAY_TIMELINE,
+
+    /** 今天的日程：当天有自定义日程时自动显示 */
+    CUSTOM_SCHEDULE,
+
+    /** 洗衣倒计时：胖乖自动识别到运行中洗衣机时自动浮出，到点通知取衣 */
+    LAUNDRY_TIMER,
+}
+
+/**
+ * 解析首页模块顺序（逗号分隔的枚举名）。
+ *
+ * 容错策略：
+ * - 空白 / null / 未知枚举名 / 重复项一律忽略；
+ * - 缺失的模块按 [HomeModule.entries] 的默认顺序**追加到末尾** ——
+ *   老版本配置（只写过部分模块）或未来新增模块都能被自动补齐，不会漏卡片。
+ */
+fun parseHomeModuleOrder(raw: String?): List<HomeModule> {
+    val parsed = raw.orEmpty()
+        .split(',')
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { name -> runCatching { HomeModule.valueOf(name) }.getOrNull() }
+        .distinct()
+    val missing = HomeModule.entries.filterNot { it in parsed }
+    return parsed + missing
+}
+
+/** 序列化首页模块顺序；非法/重复项先经 [parseHomeModuleOrder] 规范化，保证写入即合法。 */
+fun serializeHomeModuleOrder(order: List<HomeModule>): String =
+    parseHomeModuleOrder(order.joinToString(",") { it.name }).joinToString(",") { it.name }
+
+/** 解析被隐藏的首页模块；未知 / 空白 / 损坏项安全忽略。 */
+fun parseHiddenHomeModules(raw: String?): Set<HomeModule> = raw.orEmpty()
+    .split(',')
+    .map { it.trim() }
+    .filter { it.isNotEmpty() }
+    .mapNotNull { name -> runCatching { HomeModule.valueOf(name) }.getOrNull() }
+    .toSet()
+
+/** 序列化被隐藏的首页模块（按枚举声明顺序输出，结果稳定）。 */
+fun serializeHiddenHomeModules(hidden: Set<HomeModule>): String =
+    HomeModule.entries.filter { it in hidden }.joinToString(",") { it.name }
+
+/**
+ * 上移 / 下移一个模块。
+ *
+ * [delta] 为 -1（上移）或 +1（下移）；越界、[module] 不存在或 [delta] 为 0 时
+ * 安全返回**规范化后的**原顺序（缺失模块已按默认顺序补齐）。
+ */
+fun moveHomeModuleOrder(
+    order: List<HomeModule>,
+    module: HomeModule,
+    delta: Int,
+): List<HomeModule> {
+    val normalized = parseHomeModuleOrder(order.joinToString(",") { it.name })
+    val from = normalized.indexOf(module)
+    if (from < 0) return normalized
+    val to = from + delta
+    if (delta == 0 || to !in normalized.indices) return normalized
+    return normalized.toMutableList().apply {
+        val moved = removeAt(from)
+        add(to, moved)
+    }
+}
+
+/** 显示 / 隐藏某个模块；幂等，重复调用结果一致。 */
+fun toggleHomeModuleHidden(
+    hidden: Set<HomeModule>,
+    module: HomeModule,
+    hiddenNow: Boolean,
+): Set<HomeModule> = if (hiddenNow) hidden + module else hidden - module
+
+/** 是否仍是默认布局（默认顺序 + 无隐藏）。 */
+fun isDefaultHomeLayout(order: List<HomeModule>, hidden: Set<HomeModule>): Boolean =
+    order == HomeModule.entries && hidden.isEmpty()
+
+/**
+ * 界面风格（组件质感与交互语言，与 [ColorPalette] 正交解耦）。
+ * 当前全应用统一使用 [LIQUID_GLASS] 液态玻璃质感，保留此抽象以便未来接入差异化新风格。
+ */
+enum class ThemeStyle {
+    /** 默认：液态玻璃质感（glass-ui 方向光描边 + 悬浮 Dock / 迷你条实时折射）。 */
+    LIQUID_GLASS,
+}
+
+/**
+ * 全应用调色盘 / 取色来源（共 12 套，4×3 网格排布，与 [ThemeStyle] 正交组合）。
+ *
+ * 排布顺序：
+ * - 第 1 行：中性灰 / 跟随壁纸 / 北欧霜蓝 / 暗夜靛紫
+ * - 第 2 行：陶土橙 / 勃艮第酒红 / 流光黑金 / 拿铁棕
+ * - 第 3 行：紫罗兰 / 松柏绿 / 海盐青 / 烟灰粉
+ */
+enum class ColorPalette(val seedArgb: Int?) {
+    /** 中性灰（默认，延续原灰玻璃黑白高级感） */
+    NEUTRAL(null),
+
+    /** 跟随系统壁纸（Android 12+ Material You 动态取色） */
     DYNAMIC(null),
+
+    /** 北欧霜蓝（参考 Nord Theme 冰川蓝灰与极夜蓝黑阶梯） */
+    NORD_BLUE(0xFF4C6B94.toInt()),
+
+    /** Linear 暗夜靛紫（深邃黑紫暗底） */
+    LINEAR_INDIGO(0xFF5E6AD2.toInt()),
+
+    /** Claude 陶土橙（按 getdesign.md/claude 羊皮纸浅底与深炭棕暗底精校） */
+    CLAUDE_CLAY(0xFFA9583E.toInt()),
+
+    /** 勃艮第酒红（低饱和复古酒红 / 深酒炭黑暗底） */
+    BURGUNDY_RED(0xFF7A1F33.toInt()),
+
+    /** 流光黑金（参考 getdesign.md/lamborghini 暗黑超跑阶梯与沉稳流光金） */
+    LAMBORGHINI_GOLD(0xFFD4AF37.toInt()),
+
+    /** 拿铁棕（燕麦奶白浅底 / 深焙咖啡暗底） */
+    MOCHA_BROWN(0xFF6D4C41.toInt()),
+
+    /** 紫罗兰（老版经典紫 #6750A4） */
     PURPLE(0xFF6750A4.toInt()),
-    BLUE(0xFF1A73E8.toInt()),
-    TEAL(0xFF00838F.toInt()),
+
+    /** 松柏绿（老版经典绿 #2E7D32） */
     GREEN(0xFF2E7D32.toInt()),
-    AMBER(0xFFE8710A.toInt()),
-    PINK(0xFFD81B60.toInt()),
-    GRAPHITE(0xFF546E7A.toInt()),
+
+    /** 海盐青（老版 #00838F） */
+    TEAL(0xFF00838F.toInt()),
+
+    /** 烟灰粉（参考 Rosé Pine Dawn / Main 干枯玫瑰莫兰迪粉灰） */
+    ROSE_PINE(0xFF9E4B63.toInt()),
+}
+
+/**
+ * 老版本单层 `theme_preset` 枚举名到新两层 `(ThemeStyle, ColorPalette)` 的无损迁移映射。
+ * 保持为纯函数，确保老版本覆盖安装零崩溃、不丢失原设置，并便于单测完整覆盖。
+ */
+fun migrateLegacyThemePreset(raw: String?): Pair<ThemeStyle, ColorPalette> = when (raw) {
+    null, "", "GLASS" -> ThemeStyle.LIQUID_GLASS to ColorPalette.NEUTRAL
+    "DYNAMIC" -> ThemeStyle.LIQUID_GLASS to ColorPalette.DYNAMIC
+    "BLUE", "GRAPHITE" -> ThemeStyle.LIQUID_GLASS to ColorPalette.NORD_BLUE
+    "PURPLE" -> ThemeStyle.LIQUID_GLASS to ColorPalette.PURPLE
+    "GREEN" -> ThemeStyle.LIQUID_GLASS to ColorPalette.GREEN
+    "TEAL" -> ThemeStyle.LIQUID_GLASS to ColorPalette.TEAL
+    "PINK" -> ThemeStyle.LIQUID_GLASS to ColorPalette.ROSE_PINE
+    "AMBER" -> ThemeStyle.LIQUID_GLASS to ColorPalette.CLAUDE_CLAY
+    else -> ThemeStyle.LIQUID_GLASS to ColorPalette.NEUTRAL
+}
+
+private fun parseColorPaletteAlias(raw: String): ColorPalette? =
+    runCatching { ColorPalette.valueOf(raw) }.getOrNull() ?: when (raw) {
+        // 兼容历史/过渡测试版写入的旧调色盘枚举名，确保覆盖安装无损
+        "BLUE", "APPLE_BLUE", "GRAPHITE" -> ColorPalette.NORD_BLUE
+        "RAYCAST_RED" -> ColorPalette.BURGUNDY_RED
+        "AMBER", "MISTRAL_ORANGE", "NOTION_SAND" -> ColorPalette.CLAUDE_CLAY
+        "MIRO_YELLOW" -> ColorPalette.LAMBORGHINI_GOLD
+        "AIRBNB_CORAL", "PINK", "ROSE" -> ColorPalette.ROSE_PINE
+        "EMERALD" -> ColorPalette.GREEN
+        else -> null
+    }
+
+/**
+ * 综合读取新键与旧键：优先采用 `theme_style` / `color_palette`，缺失、旧别名或残留的
+ * `MINIMAL_FLAT` 等非法值时安全回落，绝不崩溃。
+ */
+internal fun resolveThemeSelection(
+    rawStyle: String?,
+    rawPalette: String?,
+    legacyPreset: String?,
+): Pair<ThemeStyle, ColorPalette> {
+    val migrated = migrateLegacyThemePreset(legacyPreset)
+    val style = rawStyle?.let { runCatching { ThemeStyle.valueOf(it) }.getOrNull() }
+        ?: migrated.first
+    val palette = rawPalette?.let(::parseColorPaletteAlias)
+        ?: migrated.second
+    return style to palette
 }
 
 data class UiPrefs(
@@ -76,8 +249,6 @@ data class UiPrefs(
     val liveOutlineEnabled: Boolean = true,
     val liveOutlineWidth: Int = 2,
     val colorMode: CourseColorMode = CourseColorMode.COLORFUL,
-    /** 手动指定入学年；为空则不过滤（早期版本会从学号推断，已经改掉了） */
-    val enrollmentYearOverride: Int? = null,
     /** 自定义课表背景图的文件路径；null = 用默认背景 */
     val backgroundPath: String? = null,
     /** 壁纸浓淡：图片自身的不透明度 */
@@ -100,8 +271,10 @@ data class UiPrefs(
     val energyPricePerKwh: Float = 0.568f,
     /** 每次换图 +1，用来让内存里的位图缓存失效 */
     val backgroundVersion: Int = 0,
-    /** 全应用配色预设（默认灰玻璃黑白） */
-    val themePreset: ThemePreset = ThemePreset.GLASS,
+    /** 界面风格（默认液态玻璃） */
+    val themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS,
+    /** 调色盘（默认中性灰） */
+    val colorPalette: ColorPalette = ColorPalette.NEUTRAL,
     /** 深浅色（默认跟随系统） */
     val darkMode: DarkMode = DarkMode.SYSTEM,
     /**
@@ -119,7 +292,19 @@ data class UiPrefs(
     val acRoomLabel: String? = null,
     /** 检测更新里被用户「不再提醒」的版本号（如 "0.33.0"）；null = 没屏蔽过任何版本 */
     val updateMutedVersion: String? = null,
+    /** 首页模块顺序（默认 [HomeModule.entries]；读偏好时缺失项会自动补齐） */
+    val homeModuleOrder: List<HomeModule> = HomeModule.entries,
+    /** 被用户隐藏的首页模块（默认全显示） */
+    val hiddenHomeModules: Set<HomeModule> = emptySet(),
+    /** 上课前提醒总开关（默认关闭：没主动开启就不该有通知） */
+    val classReminderEnabled: Boolean = false,
+    /** 提前多少分钟提醒（合法 5..60，默认 15） */
+    val classReminderLeadMinutes: Int = 15,
 ) {
+    /** 当前可见的首页模块：按自定义顺序过滤掉隐藏项 */
+    val visibleHomeModules: List<HomeModule>
+        get() = homeModuleOrder.filterNot { it in hiddenHomeModules }
+
     val dayCount: Int get() = if (showWeekend) 7 else 5
 
     val cellHeightDp: Int
@@ -151,6 +336,11 @@ class UiPrefsStore(context: Context) {
     private val store = context.applicationContext.uiPrefsStore
 
     val flow: Flow<UiPrefs> = store.data.map { p ->
+        val (resolvedStyle, resolvedPalette) = resolveThemeSelection(
+            rawStyle = p[KEY_THEME_STYLE],
+            rawPalette = p[KEY_COLOR_PALETTE],
+            legacyPreset = p[KEY_THEME_PRESET],
+        )
         UiPrefs(
             showWeekend = p[KEY_SHOW_WEEKEND] ?: true,
             blockBorder = p[KEY_BLOCK_BORDER]?.let { runCatching { BlockBorder.valueOf(it) }.getOrNull() }
@@ -165,7 +355,6 @@ class UiPrefsStore(context: Context) {
             liveOutlineWidth = p[KEY_LIVE_OUTLINE_WIDTH] ?: 2,
             colorMode = p[KEY_COLOR_MODE]?.let { runCatching { CourseColorMode.valueOf(it) }.getOrNull() }
                 ?: CourseColorMode.COLORFUL,
-            enrollmentYearOverride = p[KEY_ENROLL_YEAR]?.takeIf { it > 0 },
             backgroundPath = p[KEY_BG_PATH],
             backgroundOpacity = p[KEY_BG_OPACITY] ?: 0.7f,
             backgroundBlur = p[KEY_BG_BLUR] ?: 6f,
@@ -173,14 +362,62 @@ class UiPrefsStore(context: Context) {
             wallpaperNavBar = p[KEY_BG_NAVBAR] ?: true,
             energyPricePerKwh = p[KEY_ENERGY_PRICE] ?: 0.568f,
             backgroundVersion = p[KEY_BG_VERSION] ?: 0,
-            themePreset = p[KEY_THEME_PRESET]?.let { runCatching { ThemePreset.valueOf(it) }.getOrNull() }
-                ?: ThemePreset.GLASS,
+            themeStyle = resolvedStyle,
+            colorPalette = resolvedPalette,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
                 ?: DarkMode.SYSTEM,
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             acRoomLabel = p[KEY_AC_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             updateMutedVersion = p[KEY_UPDATE_MUTED]?.takeIf { it.isNotBlank() },
+            homeModuleOrder = parseHomeModuleOrder(p[KEY_HOME_MODULE_ORDER]),
+            hiddenHomeModules = parseHiddenHomeModules(p[KEY_HIDDEN_HOME_MODULES]),
+            classReminderEnabled = p[KEY_CLASS_REMINDER_ENABLED] ?: false,
+            classReminderLeadMinutes = (p[KEY_CLASS_REMINDER_LEAD_MINUTES] ?: 15).coerceIn(5, 60),
         )
+    }
+
+    // ── 上课前提醒 ──────────────────────────────────────────────────
+
+    suspend fun setClassReminderEnabled(enabled: Boolean) = store.edit { p ->
+        p[KEY_CLASS_REMINDER_ENABLED] = enabled
+    }
+
+    /** 提前分钟数：写入即夹紧到 5..60，界面怎么传都不会落库成非法值 */
+    suspend fun setClassReminderLeadMinutes(minutes: Int) = store.edit { p ->
+        p[KEY_CLASS_REMINDER_LEAD_MINUTES] = minutes.coerceIn(5, 60)
+    }
+
+    // ── 首页布局（排序 + 显示/隐藏）────────────────────────────────────
+
+    suspend fun setHomeModuleOrder(order: List<HomeModule>) = store.edit { p ->
+        p[KEY_HOME_MODULE_ORDER] = serializeHomeModuleOrder(order)
+    }
+
+    /** 上移（-1）/ 下移（+1）：在单次 DataStore 事务内原子计算，连续快点不丢序，越界安全无操作。 */
+    suspend fun moveHomeModule(module: HomeModule, delta: Int) {
+        store.edit { p ->
+            val current = parseHomeModuleOrder(p[KEY_HOME_MODULE_ORDER])
+            val next = moveHomeModuleOrder(current, module, delta)
+            if (next != current) {
+                p[KEY_HOME_MODULE_ORDER] = serializeHomeModuleOrder(next)
+            }
+        }
+    }
+
+    suspend fun setHomeModuleHidden(module: HomeModule, hidden: Boolean) = store.edit { p ->
+        val current = parseHiddenHomeModules(p[KEY_HIDDEN_HOME_MODULES])
+        val next = toggleHomeModuleHidden(current, module, hidden)
+        if (next.isEmpty()) {
+            p.remove(KEY_HIDDEN_HOME_MODULES)
+        } else {
+            p[KEY_HIDDEN_HOME_MODULES] = serializeHiddenHomeModules(next)
+        }
+    }
+
+    /** 恢复默认布局：清掉排序与隐藏，等于「默认 5 个模块」。 */
+    suspend fun resetHomeLayout() = store.edit { p ->
+        p.remove(KEY_HOME_MODULE_ORDER)
+        p.remove(KEY_HIDDEN_HOME_MODULES)
     }
 
     /** 「不再提醒」该版本的红点；传 null 清掉全部屏蔽（给设置里未来可能的"重新开启提醒"用） */
@@ -194,9 +431,6 @@ class UiPrefsStore(context: Context) {
     suspend fun setLiveOutline(v: Boolean) = store.edit { it[KEY_LIVE_OUTLINE] = v }
     suspend fun setLiveOutlineWidth(v: Int) = store.edit { it[KEY_LIVE_OUTLINE_WIDTH] = v }
     suspend fun setColorMode(v: CourseColorMode) = store.edit { it[KEY_COLOR_MODE] = v.name }
-    suspend fun setEnrollmentYear(v: Int?) = store.edit {
-        if (v == null) it.remove(KEY_ENROLL_YEAR) else it[KEY_ENROLL_YEAR] = v
-    }
 
     /** 换背景图：路径 + 版本号一起写 */
     suspend fun setBackground(path: String) = store.edit { p ->
@@ -218,7 +452,19 @@ class UiPrefsStore(context: Context) {
 
     suspend fun setWallpaperNavBar(v: Boolean) = store.edit { p -> p[KEY_BG_NAVBAR] = v }
 
-    suspend fun setThemePreset(v: ThemePreset) = store.edit { p -> p[KEY_THEME_PRESET] = v.name }
+    suspend fun setThemeStyle(v: ThemeStyle) = store.edit { p ->
+        p[KEY_THEME_STYLE] = v.name
+        if (p[KEY_COLOR_PALETTE] == null) {
+            p[KEY_COLOR_PALETTE] = migrateLegacyThemePreset(p[KEY_THEME_PRESET]).second.name
+        }
+    }
+
+    suspend fun setColorPalette(v: ColorPalette) = store.edit { p ->
+        p[KEY_COLOR_PALETTE] = v.name
+        if (p[KEY_THEME_STYLE] == null) {
+            p[KEY_THEME_STYLE] = migrateLegacyThemePreset(p[KEY_THEME_PRESET]).first.name
+        }
+    }
 
     suspend fun setDarkMode(v: DarkMode) = store.edit { p -> p[KEY_DARK_MODE] = v.name }
 
@@ -324,7 +570,6 @@ class UiPrefsStore(context: Context) {
         val KEY_LIVE_OUTLINE = booleanPreferencesKey("live_outline")
         val KEY_LIVE_OUTLINE_WIDTH = intPreferencesKey("live_outline_width")
         val KEY_COLOR_MODE = stringPreferencesKey("color_mode")
-        val KEY_ENROLL_YEAR = intPreferencesKey("enrollment_year")
         val KEY_BG_PATH = stringPreferencesKey("grid_bg_path")
         val KEY_BG_OPACITY = floatPreferencesKey("grid_bg_opacity")
         val KEY_BG_BLUR = floatPreferencesKey("grid_bg_blur")
@@ -332,13 +577,24 @@ class UiPrefsStore(context: Context) {
         val KEY_BG_NAVBAR = booleanPreferencesKey("grid_bg_navbar")
         val KEY_ENERGY_PRICE = floatPreferencesKey("energy_price_per_kwh")
         val KEY_BG_VERSION = intPreferencesKey("grid_bg_version")
+        /** 旧单层配色键：只读兼容老用户迁移，新写入走 [KEY_THEME_STYLE] 与 [KEY_COLOR_PALETTE]。 */
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
+        val KEY_THEME_STYLE = stringPreferencesKey("theme_style")
+        val KEY_COLOR_PALETTE = stringPreferencesKey("color_palette")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
 
         /** 旧的单槽位房间名（历史遗留）：已不再读写，留着只是没去动老用户的存储 */
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")
         val KEY_AC_ROOM_LABEL = stringPreferencesKey("ac_room_label")
         val KEY_UPDATE_MUTED = stringPreferencesKey("update_muted_version")
+
+        /** 首页模块顺序 / 隐藏集合（逗号分隔枚举名，缺失键 = 默认布局） */
+        val KEY_HOME_MODULE_ORDER = stringPreferencesKey("home_module_order")
+        val KEY_HIDDEN_HOME_MODULES = stringPreferencesKey("hidden_home_modules")
+
+        /** 上课前提醒：开关 + 提前分钟数 */
+        val KEY_CLASS_REMINDER_ENABLED = booleanPreferencesKey("class_reminder_enabled")
+        val KEY_CLASS_REMINDER_LEAD_MINUTES = intPreferencesKey("class_reminder_lead_minutes")
 
         /** 旧版（0.31.6 及以前）研究生周次锚点：只保留键名用于一次性清理 */
         val KEY_GMS_WEEK_ONE = androidx.datastore.preferences.core.longPreferencesKey("gms_week_one_epoch_day")

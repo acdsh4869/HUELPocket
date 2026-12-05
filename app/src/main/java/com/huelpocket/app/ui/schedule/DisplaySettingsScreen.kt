@@ -52,6 +52,7 @@ import com.huelpocket.app.core.WeekSettings
 import com.huelpocket.app.core.WeekSource
 import com.huelpocket.app.data.repo.TodayTimetable
 import com.huelpocket.app.domain.Period
+import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.widget.Widgets
 import java.time.Instant
@@ -202,6 +203,9 @@ class DisplaySettingsViewModel : ViewModel() {
     private suspend fun refreshWidgets() {
         AppGraph.appContextOrNull()?.let { context ->
             runCatching { Widgets.refreshAll(context) }
+            // 上课提醒的时刻完全由「节次时间 + 开学日期」决定：
+            // 改其中任何一个都必须重排闹钟，否则提醒会按旧作息响（学生最容易觉得“提醒坏了”）
+            runCatching { ClassReminderScheduler.reschedule(context) }
         }
     }
 }
@@ -220,6 +224,9 @@ fun DisplaySettingsScreen(
     vm: DisplaySettingsViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
+    // 提醒设置与课表设置同一页，直接订阅偏好流（与 CampusScreen 共用同一份 UiPrefs 口径）
+    val uiPrefs by AppGraph.uiPrefsStore.flow
+        .collectAsStateWithLifecycle(initialValue = com.huelpocket.app.data.prefs.UiPrefs())
     var showDatePicker by remember { mutableStateOf(false) }
     // 手风琴：同时只允许一行展开（存节次号；null = 全部收起）
     var expandedPeriod by remember { mutableStateOf<Int?>(null) }
@@ -278,7 +285,7 @@ fun DisplaySettingsScreen(
                                 if (state.status?.needsConfirmation == true) {
                                     "使用默认日期，点击确认或修改"
                                 } else {
-                                    "手动设置，立即同步课表 / 今天 / 小组件"
+                                    "点击修改"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -298,6 +305,9 @@ fun DisplaySettingsScreen(
                 }
             }
 
+            // ── 上课提醒：开关 + 提前分钟数（与「课表设置」同一份核心内容）──
+            ClassReminderCard(uiPrefs = uiPrefs)
+
             // ── 节次时间：手风琴式紧凑列表 ─────────────────────────────────
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -309,12 +319,6 @@ fun DisplaySettingsScreen(
                         "节次时间",
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
-                    )
-                    Text(
-                        "点击某一行展开编辑；保存后课表、今天页与小组件同步。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 16.dp),
                     )
 
                     val sorted = state.periods.sortedBy { it.indexNo }
@@ -394,9 +398,7 @@ fun DisplaySettingsScreen(
             title = { Text("自动校准开学日期") },
             text = {
                 Text(
-                    "依据：全部课程最早有课周，按当前周反推。\n\n" +
-                        "推算第一周周一为：$candidate\n" +
-                        "确认后写入并同步课表/今天/小组件。",
+                    "推算第一周周一为 $candidate，是否应用？",
                 )
             },
             confirmButton = {

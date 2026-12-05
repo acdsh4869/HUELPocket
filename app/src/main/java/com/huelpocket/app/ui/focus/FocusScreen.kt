@@ -518,8 +518,7 @@ private fun TagManageDialog(
             title = { Text("删除标签「${tag.name}」？") },
             text = {
                 Text(
-                    text = "以后不再出现在选择列表里。已经记下的专注记录不受影响，" +
-                        "那些记录里还会显示这个名字。",
+                    text = "不影响已有专注记录。",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -667,7 +666,6 @@ private fun TimerSettingsDialog(
     var autoBreak by remember(ui.prefs.autoStartBreak) { mutableStateOf(ui.prefs.autoStartBreak) }
     var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
 
-    val rp = ui.prefs.randomPrompts
     // 跟随番茄钟绑定到独立的 promptFollowPomodoro 字段，避免与独立提示音配置混淆
     var followPomodoro by remember(ui.prefs.promptFollowPomodoro) {
         mutableStateOf(ui.prefs.promptFollowPomodoro)
@@ -711,7 +709,7 @@ private fun TimerSettingsDialog(
                     NumberField("长休间隔", every, Modifier.weight(1f)) { every = it }
                 }
                 Text(
-                    text = "单位：分钟。长休间隔 = 每完成几个番茄进一次长休息。",
+                    text = "单位：分钟",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -727,8 +725,7 @@ private fun TimerSettingsDialog(
                 )
                 SwitchRow("跟随番茄钟响（仅专注段）", followPomodoro) { followPomodoro = it }
                 Text(
-                    "开着 = 专注段里按随机间隔响提示，暂停/休息不响；" +
-                        "每次响两声，间隔 ${rp.restSeconds} 秒。间隔和提示音在总览的「随机提示音」里设置。",
+                    "专注期间随机提示微休息，可到总览配置。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -922,7 +919,7 @@ private fun ManualRecordDialog(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
-                    text = "会记成一条已完成的专注，时长按你填的算。标签用当前选中的那个。",
+                    text = "按所选标签补记一条专注记录",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

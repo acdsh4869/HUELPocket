@@ -75,22 +75,38 @@ fun PlanEditDialog(
     onDelete: ((Plan) -> Unit)? = null,
     onStartFocus: ((Plan) -> Unit)? = null,
     semesterId: Int,
+    /** 新建时的默认类型：从「+ 加课」进入时是课程，从空白格进入时也默认课程 */
+    defaultKind: PlanKind = PlanKind.COURSE,
+    defaultWeekday: Int = 1,
+    defaultStartUnit: Int = 1,
+    defaultEndUnit: Int = 2,
+    /** true = 默认「临时单次（仅当前周）」，一键可切到「长期多周（全部/单周/双周 + 起止周）」 */
+    defaultOnlyCurrentWeek: Boolean = true,
 ) {
     val weeks = availableWeeks.ifEmpty { (1..18).toList() }
     val firstWeek = weeks.firstOrNull() ?: 1
     val lastWeek = weeks.lastOrNull() ?: 18
 
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
-    var kind by remember(initial) { mutableStateOf(initial?.kind ?: PlanKind.EVENT) }
+    var kind by remember(initial, defaultKind) { mutableStateOf(initial?.kind ?: defaultKind) }
     var teacher by remember(initial) { mutableStateOf(initial?.teacherName.orEmpty()) }
-    var weekday by remember(initial) { mutableStateOf(initial?.weekday ?: 1) }
-    var startUnit by remember(initial) { mutableStateOf(initial?.startUnit ?: 1) }
-    var endUnit by remember(initial) { mutableStateOf(initial?.endUnit ?: 2) }
-    var weekFrom by remember(initial) {
-        mutableStateOf((initial?.weeks?.minOrNull() ?: firstWeek).toString())
+    var weekday by remember(initial, defaultWeekday) { mutableStateOf(initial?.weekday ?: defaultWeekday) }
+    var startUnit by remember(initial, defaultStartUnit) { mutableStateOf(initial?.startUnit ?: defaultStartUnit) }
+    var endUnit by remember(initial, defaultStartUnit, defaultEndUnit) {
+        mutableStateOf(initial?.endUnit ?: defaultEndUnit.coerceAtLeast(defaultStartUnit))
     }
-    var weekTo by remember(initial) {
-        mutableStateOf((initial?.weeks?.maxOrNull() ?: lastWeek).toString())
+    // 新建时默认「临时单次（仅当前周）」：调一次课 / 补一节临时课是最高频的操作，
+    // 其余场景点一下「长期多周」就恢复成整学期。
+    val defaultSingleWeek = initial == null && defaultOnlyCurrentWeek
+    var weekFrom by remember(initial, currentWeek, defaultOnlyCurrentWeek) {
+        mutableStateOf(
+            (initial?.weeks?.minOrNull() ?: if (defaultSingleWeek) currentWeek else firstWeek).toString(),
+        )
+    }
+    var weekTo by remember(initial, currentWeek, defaultOnlyCurrentWeek) {
+        mutableStateOf(
+            (initial?.weeks?.maxOrNull() ?: if (defaultSingleWeek) currentWeek else lastWeek).toString(),
+        )
     }
     var weekMode by remember(initial) { mutableStateOf(inferWeekMode(initial, weeks)) }
     var room by remember(initial) { mutableStateOf(initial?.roomText.orEmpty()) }
@@ -131,13 +147,7 @@ fun PlanEditDialog(
                 }
                 if (kind == PlanKind.COURSE) {
                     Text(
-                        text = "课表里缺的课可以自己补上：格子、今天、桌面小组件都会显示，教务刷新不会冲掉。",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                } else {
-                    Text(
-                        text = "自己的安排（自习/社团/实验）也会同步到「今天」页和桌面小组件，一并显示。",
+                        text = "教务刷新不会覆盖",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -219,18 +229,32 @@ fun PlanEditDialog(
                 )
 
                 FieldLabel("周次")
+                // 两种粒度一眼分清：「临时单次」只动这一周，「长期多周」才是整学期/单双周。
+                val singleWeekSelected =
+                    weekMode == WeekMode.ALL && from == currentWeek && to == currentWeek
+                val multiWeekSelected =
+                    weekMode == WeekMode.ALL && from == firstWeek && to == lastWeek
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // 最常用的一档：只给"我现在看的这一周"排一件事，点一下就完事
-                    val onlyThisWeek = weekMode == WeekMode.ALL && from == currentWeek && to == currentWeek
                     FilterChip(
-                        selected = onlyThisWeek,
+                        selected = singleWeekSelected,
                         onClick = {
                             weekMode = WeekMode.ALL
                             weekFrom = currentWeek.toString()
                             weekTo = currentWeek.toString()
                         },
-                        label = { Text("仅当周（第 $currentWeek 周）") },
+                        label = { Text("临时单次（仅第 $currentWeek 周）") },
                     )
+                    FilterChip(
+                        selected = multiWeekSelected,
+                        onClick = {
+                            weekMode = WeekMode.ALL
+                            weekFrom = firstWeek.toString()
+                            weekTo = lastWeek.toString()
+                        },
+                        label = { Text("长期多周") },
+                    )
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     WeekMode.entries.forEach { mode ->
                         FilterChip(
                             selected = weekMode == mode,
@@ -366,12 +390,6 @@ fun PlanConflictDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "有些安排本来就是重叠的（比如一边上课一边自习），所以这里只提醒。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         },
         confirmButton = { TextButton(onClick = onConfirm) { Text("仍然保存") } },

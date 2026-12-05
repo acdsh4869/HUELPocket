@@ -36,13 +36,6 @@ import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.web.EasWebViewScreen
 import com.huelpocket.glassui.GlassTheme
 
-private data class Entry(
-    val title: String,
-    val subtitle: String,
-    val icon: ImageVector,
-    val url: String,
-)
-
 private const val EAS_HOME_URL = "https://xk.huel.edu.cn/jwglxt/xtgl/index_initMenu.html"
 
 /** 学习 tab：教务四卡（WebView 免登）+ 图书馆两卡（现有实现搬入），均为入口卡。 */
@@ -82,30 +75,30 @@ fun StudyScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Spacer(Modifier.height(8.dp))
-        SectionTitle("教务系统", "成绩、考试、空教室、培养方案等全部功能")
+        SectionTitle("教务系统")
         GlassCard(
             Modifier.fillMaxWidth(),
             onClick = { easHome = true },
             // 纵向 6dp：EntryRow 只留纵向 6dp，上下合计 12dp（旧值 16+16=32dp）
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            EntryRow(Icons.Filled.School, "教务系统", "官方页面内自行进入各功能")
+            EntryRow(Icons.Filled.School, "教务系统", "成绩、考试、空教室等")
         }
 
-        SectionTitle("图书馆", "扫码入馆 / 预约座位")
+        SectionTitle("图书馆")
         GlassCard(
             Modifier.fillMaxWidth(),
             onClick = { scanView = true },
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            EntryRow(Icons.Filled.QrCodeScanner, "扫码入馆", "直达原生扫码页，无中间层")
+            EntryRow(Icons.Filled.QrCodeScanner, "扫码入馆", "对准闸机或座位二维码")
         }
         GlassCard(
             Modifier.fillMaxWidth(),
             onClick = { seatView = true },
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
         ) {
-            EntryRow(Icons.Filled.EventSeat, "预约座位", "直达超星预约页，CAS 会话保持")
+            EntryRow(Icons.Filled.EventSeat, "预约座位")
         }
 
         Spacer(Modifier.height(LocalDockClearance.current))
@@ -113,15 +106,17 @@ fun StudyScreen() {
 }
 
 @Composable
-internal fun SectionTitle(title: String, subtitle: String) {
+internal fun SectionTitle(title: String, subtitle: String? = null) {
     Column {
         Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassTheme.colors.textTertiary)
+        if (!subtitle.isNullOrBlank()) {
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassTheme.colors.textTertiary)
+        }
     }
 }
 
 @Composable
-internal fun EntryRow(icon: ImageVector, title: String, subtitle: String) {
+internal fun EntryRow(icon: ImageVector, title: String, subtitle: String? = null) {
     Row(
         // 横向 16dp 由 GlassCard 的 contentPadding 给，这里只管纵向
         Modifier.padding(vertical = 6.dp),
@@ -139,7 +134,9 @@ internal fun EntryRow(icon: ImageVector, title: String, subtitle: String) {
         }
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassTheme.colors.textSecondary)
+            if (!subtitle.isNullOrBlank()) {
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = GlassTheme.colors.textSecondary)
+            }
         }
     }
 }

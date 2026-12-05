@@ -51,7 +51,6 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.QrScannerScreen
-import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
@@ -123,7 +122,6 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
             Box(Modifier.fillMaxSize()) {
                 EmbeddedWebViewScreen(
                     title = "预约座位",
-                    subtitle = "统一认证登录 → 自动进入座位预约",
                     url = LIBRARY_CAS_URL,
                     targetUrlAfterLogin = SEAT_ENTRY_URL,
                     landingUrlMarkers = LIBRARY_LANDING_MARKERS,
@@ -193,7 +191,6 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
         view == LibraryTabView.ScannedUrl.name && scannedUrl != null -> {
             EmbeddedWebViewScreen(
                 title = "扫码入馆",
-                subtitle = "已使用图书馆会话打开扫码结果",
                 url = scannedUrl.orEmpty(),
                 // 固定 poolKey 复用同一个扫码 WebView，避免每次扫新 URL 无限涨池泄漏内存
                 poolKey = "library_scan",

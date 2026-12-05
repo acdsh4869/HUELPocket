@@ -4,7 +4,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 
 /**
  * 随机提示与阶段结束的兜底闹钟。
@@ -100,11 +99,7 @@ class PromptAlarmScheduler(private val context: Context) {
         const val KIND_PHASE_END = 1
 
         /** 系统设置里的"闹钟和提醒"授权页，界面可以直接跳过去 */
-        fun exactAlarmSettingsIntent(): android.content.Intent? =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
-            } else {
-                null
-            }
+        fun exactAlarmSettingsIntent(): android.content.Intent =
+            android.content.Intent(android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM)
     }
 }

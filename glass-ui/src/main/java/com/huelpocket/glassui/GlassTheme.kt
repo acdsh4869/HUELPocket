@@ -12,8 +12,6 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.platform.LocalContext
-import com.huelpocket.glassui.internal.GlassOverlayHost
-import com.huelpocket.glassui.internal.LocalGlassOverlayHost
 
 /** 明暗模式。 */
 public enum class GlassThemeMode {
@@ -35,12 +33,12 @@ public enum class GlassBlurMode {
      */
     Auto,
 
-    /** 强制实时模糊（haze / RenderEffect）。玻璃随内容滚动实时采样。 */
+    /** 强制实时模糊 / 液态玻璃折射（API 33+ AGSL 透镜折射，API 32 RenderEffect 模糊）。 */
     Live,
 
     /**
-     * 强制静态降级：背景只截图并做一次 CPU 模糊，玻璃面按自身位置贴这张静态模糊图，再盖一层更实的半透明底色。
-     * 几乎不占 GPU，适合低端机 / 省电模式。
+     * 强制静态降级：关闭实时 GPU 模糊与折射，使用更实的半透明底色 + 方向光描边。
+     * 几乎不占 GPU，适合低端机 / API 31 / 省电模式。
      */
     Static,
 }
@@ -74,9 +72,7 @@ public fun GlassTheme(
         val base = if (dark) DarkGlassColors else LightGlassColors
         if (accentColor.isSpecified) base.copy(accent = accentColor) else base
     }
-    val overlayHost = LocalGlassOverlayHost.current ?: remember { GlassOverlayHost() }
     CompositionLocalProvider(
-        LocalGlassOverlayHost provides overlayHost,
         LocalGlassColors provides colors,
         LocalGlassMaterials provides if (dark) DarkGlassMaterials else LightGlassMaterials,
         LocalGlassIsDark provides dark,

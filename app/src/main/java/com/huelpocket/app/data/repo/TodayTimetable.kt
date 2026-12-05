@@ -1,8 +1,10 @@
 package com.huelpocket.app.data.repo
 
 import com.huelpocket.app.core.HuelSemester
+import com.huelpocket.app.core.WeekMath
 import com.huelpocket.app.core.WeekSettings
 import com.huelpocket.app.core.WeekSource
+import com.huelpocket.app.core.WeekStartDay
 import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
@@ -92,12 +94,24 @@ object TodayTimetable {
     ): WeekSettings {
         val saved = runCatching { prefs.weekSettings(semesterId) }
             .getOrDefault(WeekSettings())
-        if (saved.weekOneStart != null) return saved
+        // 落库/返回的基准必须是「第 1 周周一」：教务校历或用户设置可能给的是周中日期
+        // （周日/周二开学），不对齐的话周日会被算进下一周（周日课显示到下周/本周空着）。
+        val savedMonday = saved.weekOneStart?.let { WeekMath.startOfWeek(it, WeekStartDay.MONDAY) }
+        if (savedMonday != null) {
+            return if (savedMonday != saved.weekOneStart) {
+                val normalized = saved.copy(weekOneStart = savedMonday)
+                runCatching { prefs.saveWeekSettings(semesterId, normalized) }
+                normalized
+            } else {
+                saved
+            }
+        }
 
-        // 教务校历给的开学日期可信：直接采纳并标记已确认
+        // 教务校历给的开学日期可信：对齐到周一后直接采纳并标记已确认
         if (calendarStart != null) {
+            val calendarMonday = WeekMath.startOfWeek(calendarStart, WeekStartDay.MONDAY)
             val fromCalendar = saved.copy(
-                weekOneStart = calendarStart,
+                weekOneStart = calendarMonday,
                 totalWeeks = saved.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
                 confirmed = true,
                 source = WeekSource.CALENDAR,
@@ -107,7 +121,7 @@ object TodayTimetable {
         }
 
         val filled = saved.copy(
-            weekOneStart = HuelSemester.DEFAULT_WEEK_ONE_START,
+            weekOneStart = WeekMath.startOfWeek(HuelSemester.DEFAULT_WEEK_ONE_START, WeekStartDay.MONDAY),
             totalWeeks = saved.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
             confirmed = false,
             source = WeekSource.INFERRED,

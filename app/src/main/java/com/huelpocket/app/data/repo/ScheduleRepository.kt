@@ -13,6 +13,9 @@ import com.huelpocket.app.data.db.PeriodEntity
 import com.huelpocket.app.data.db.SemesterEntity
 import com.huelpocket.app.data.db.RoomOccupancyEntity
 import com.huelpocket.app.data.db.TimetableSyncEntity
+import com.huelpocket.app.data.prefs.ScheduleOverride
+import com.huelpocket.app.data.prefs.ScheduleOverrideScope
+import com.huelpocket.app.data.prefs.ScheduleOverrideStore
 import com.huelpocket.app.domain.RoomOccupation
 import com.huelpocket.app.data.eas.ZhengFangEasClient
 import com.huelpocket.app.domain.Course
@@ -23,7 +26,6 @@ import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.WeekAlignment
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import java.time.LocalDate
 
@@ -41,6 +43,8 @@ class ScheduleRepository(
     private val eas: ZhengFangEasClient,
     private val auth: AuthRepository,
     private val periodSettings: com.huelpocket.app.data.prefs.PeriodSettingsStore,
+    /** 本地调课覆盖层（临时加课 / 调课 / 停课 + 长期调整）；null = 未挂载（旧调用方 / 单测） */
+    private val scheduleOverrideStore: ScheduleOverrideStore? = null,
 ) {
 
     // ── 同步 ─────────────────────────────────────────────────────────────
@@ -99,70 +103,25 @@ class ScheduleRepository(
         val response = eas.fetchTimetable(year, term)
         val now = System.currentTimeMillis()
 
-        // 解析周次位图：oldzc 是位图，每一位表示一周
-        fun parseWeeks(oldzc: String, kch: String): List<Int> {
-            val bitmap = oldzc.toLongOrNull()
-            if (bitmap == null) {
-                // 体检 #9：非纯数字位图会静默丢掉整门课（课表/今天/小组件全消失且无日志）。
-                // 记日志 + 兜底全周（与 refreshSemesters 的默认 20 周口径一致），宁可多显示不可静默消失。
-                Log.w(TAG, "parseWeeks: oldzc 非数字位图，兜底 1..20 周 kch=$kch oldzc=$oldzc")
-                return (1..20).toList()
-            }
-            return (0 until 64).filter { (bitmap shr it) and 1L == 1L }.map { it + 1 }
-        }
+        val parsed = extractEasSessions(semesterId, response, now)
+        val sessionEntities = parsed.sessions
 
-        // 解析节次：HUEL 的 jc / jcs 字段唯一决定起止节
-        fun parseUnits(jc: String, jcs: String): Pair<Int, Int> =
-            HuelTimetable.parseUnits(jc = jc, jcs = jcs)
-
-        val sessionEntities = response.kbList.flatMap { course ->
-            val weeks = parseWeeks(course.oldzc, course.kch)
-            val (startUnit, endUnit) = parseUnits(course.jc, course.jcs)
-            val weekday = course.xqj.toIntOrNull() ?: 1
-
-            weeks.map { week ->
-                CourseSessionEntity(
-                    id = sessionIdOf(semesterId, course.kch, week, weekday, startUnit, null),
-                    courseKey = courseKeyOf(semesterId, course.kch),
-                    semesterId = semesterId,
-                    source = SOURCE_EAS,
-                    courseName = course.kcmc,
-                    weekIndex = week,
-                    weekday = weekday,
-                    startUnit = startUnit,
-                    endUnit = endUnit,
-                    date = null,
-                    startTime = null,  // HUEL 接口不提供具体时间
-                    endTime = null,
-                    teacherName = null,
-                    roomText = course.cdmc.ifEmpty { null },
-                    campusText = course.lh.ifEmpty { null },
-                    color = null,
-                    experiment = false,
-                    updatedAt = now,
-                )
-            }
-        }
-
-        // 一门课 = 按课程代码聚合
-        val courseEntities = response.kbList.groupBy { it.kch }.map { (code, list) ->
-            val first = list.first()
-            CourseEntity(
-                key = courseKeyOf(semesterId, code),
-                semesterId = semesterId,
-                code = code,
-                nameZh = first.kcmc,
-                credits = 0.0,  // HUEL 接口不提供学分
-                openDepartment = null,
-                teachersCsv = "",
-                updatedAt = now,
+        if (com.huelpocket.app.BuildConfig.DEBUG) {
+            val skippedTotal = parsed.skippedReasons.values.sum()
+            Log.d(
+                TAG,
+                "课表解析摘要：kbTotal=${parsed.kbTotal} sjkTotal=${parsed.sjkTotal} " +
+                    "parsedSessions=${sessionEntities.size} " +
+                    "kbSundayItems=${parsed.kbSundayItems} sjkSundayItems=${parsed.sjkSundayItems} " +
+                    "sundaySessions=${parsed.sundaySessions} skippedTotal=$skippedTotal " +
+                    "skippedReasons=${parsed.skippedReasons}",
             )
         }
 
         db.withTransaction {
             db.courseSessionDao().deleteEasBySemester(semesterId)
             db.courseDao().deleteBySemester(semesterId)
-            db.courseDao().upsertAll(courseEntities)
+            db.courseDao().upsertAll(parsed.courses)
             db.courseSessionDao().upsertAll(sessionEntities)
             // 本科也记同步状态：界面要显示"获取于 HH:MM"，缓存优先也要按 TTL 判断
             db.timetableSyncDao().upsert(
@@ -190,15 +149,6 @@ class ScheduleRepository(
 
     fun observeSemesters(): Flow<List<Semester>> =
         db.semesterDao().observeAll().map { list -> list.map { it.toDomain() } }
-
-    fun observeCourses(semesterId: Int): Flow<List<Course>> =
-        combine(
-            db.courseDao().observeBySemester(semesterId),
-            db.courseSessionDao().observeBySemester(semesterId),
-        ) { courses, sessions ->
-            buildCourses(courses, sessions.map { it.toDomain() }.withOverrides(semesterId))
-                .withNameOverrides(semesterId)
-        }
 
     fun observePeriods(): Flow<List<Period>> = periodSettings.periodsFlow
 
@@ -257,18 +207,6 @@ class ScheduleRepository(
         )
 
     /**
-     * 只有日期、没有周网格信息的记录（临时补课）：按日期算出「星期 + 教学周」。
-     *
-     * 星期直接用 ISO（周一=1…周日=7，与教务一致）；教学周用同一套对齐算法，
-     * 落到学期周次之外（比如假期补课）就返回 0 —— 那种记录只能按日期匹配显示，不硬塞进某一周。
-     */
-    private fun weekdayAndWeekOf(semester: Semester?, date: String?): Pair<Int, Int>? {
-        val d = date?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return null
-        val week = semester?.let { resolveCurrentWeek(it, d) } ?: 0
-        return d.dayOfWeek.value to week
-    }
-
-    /**
      * 某一天的课。
      *
      * **优先按真实日期匹配**（教务每条记录都带 date），这样学校调休/调课自动正确；
@@ -296,6 +234,8 @@ class ScheduleRepository(
     suspend fun sessionsOfWeek(semesterId: Int, weekIndex: Int): List<Session> =
         db.courseSessionDao().bySemester(semesterId)
             .map { it.toDomain() }
+            // 与 sessionsOfSemester / sessionsOn 同口径：用户改过的课名/教室要一起生效
+            .withOverrides(semesterId)
             .filter { it.weekIndex == weekIndex }
 
     /**
@@ -304,11 +244,6 @@ class ScheduleRepository(
      */
     suspend fun sessionsOfSemester(semesterId: Int): List<Session> =
         db.courseSessionDao().bySemester(semesterId).map { it.toDomain() }.withOverrides(semesterId)
-
-    fun observeSessionsOfWeek(semesterId: Int, weekIndex: Int): Flow<List<Session>> =
-        db.courseSessionDao().observeBySemester(semesterId).map { list ->
-            list.map { it.toDomain() }.withOverrides(semesterId).filter { it.weekIndex == weekIndex }
-        }
 
     suspend fun hasCourseData(semesterId: Int): Boolean =
         db.courseSessionDao().countBySemester(semesterId) > 0
@@ -430,6 +365,7 @@ class ScheduleRepository(
         return db.courseSessionDao().bySemester(semesterId)
             .filter { it.source == SOURCE_EAS }
             .map { it.toDomain() }
+            .withOverrides(semesterId)
             .filter {
                 it.weekday == spec.weekday &&
                     it.weekIndex in weeks &&
@@ -443,80 +379,6 @@ class ScheduleRepository(
     /** 已保存的学号 —— 用来推断入学年（学号前 4 位） */
     suspend fun settingsAccount(): String? = db.settingsDao().get()?.account
 
-    // ── 课表缓存：写入与同步状态（本科/研究生共用）──────────────────────
-
-    /**
-     * 把某个来源的课表整体写入（先按来源删、再插；**不会碰 `custom` 日程**）。
-     *
-     * 研究生走这条：`semesterId = GmsScheduleMapper.GRAD_SEMESTER_ID`、`source = "gms"`。
-     *
-     * @return true = 内容与上次不同（界面上课表确实变了）；false = 只是刷新了一遍，内容一模一样
-     *   —— 后者按用户要求**界面一个字都不该动**，但"获取时间"仍会更新。
-     */
-    suspend fun saveTimetable(
-        source: String,
-        semesterId: Int,
-        sessions: List<Session>,
-        courses: List<Course>,
-        fetchedAt: Long = System.currentTimeMillis(),
-    ): Boolean {
-        val hash = timetableHash(sessions)
-        val existing = db.timetableSyncDao().get(source, semesterId)
-        val changed = existing?.contentHash != hash
-        val courseEntities = courses.map { c ->
-            CourseEntity(
-                key = courseKeyOf(semesterId, c.code),
-                semesterId = semesterId,
-                code = c.code,
-                nameZh = c.nameZh,
-                credits = c.credits,
-                openDepartment = c.openDepartment,
-                teachersCsv = c.teachers.joinToString(","),
-                updatedAt = fetchedAt,
-            )
-        }
-        val sessionEntities = sessions.map { s ->
-            CourseSessionEntity(
-                id = s.id,
-                courseKey = courseKeyOf(semesterId, s.courseCode),
-                semesterId = semesterId,
-                source = source,
-                courseName = s.courseName,
-                weekIndex = s.weekIndex,
-                weekday = s.weekday,
-                startUnit = s.startUnit,
-                endUnit = s.endUnit,
-                date = s.date,
-                startTime = s.startTime,
-                endTime = s.endTime,
-                    teacherName = s.teacherName,
-                    roomText = s.roomText,
-                    campusText = s.campusText,
-                    color = s.color,
-                    experiment = s.experiment,
-                    updatedAt = fetchedAt,
-                )
-        }
-        db.withTransaction {
-            db.courseSessionDao().deleteBySemesterAndSource(semesterId, source)
-            db.courseDao().deleteBySemester(semesterId)
-            db.courseDao().upsertAll(courseEntities)
-            db.courseSessionDao().upsertAll(sessionEntities)
-            db.timetableSyncDao().upsert(
-                TimetableSyncEntity(
-                    source = source,
-                    semesterId = semesterId,
-                    fetchedAt = fetchedAt,
-                    lastError = null,
-                    lastErrorAt = null,
-                    contentHash = hash,
-                    cacheVersion = CACHE_VERSION,
-                ),
-            )
-        }
-        return changed
-    }
-
     /**
      * 最近一次成功抓取的时间（毫秒）；null = 从没成功过，或缓存结构版本已过时。
      *
@@ -527,17 +389,6 @@ class ScheduleRepository(
         if (row.cacheVersion != CACHE_VERSION) return null
         return row.fetchedAt.takeIf { it > 0L }
     }
-
-    /** 缓存结构版本；改字段就 +1，旧缓存会被当作不存在 */
-    private fun timetableHash(sessions: List<Session>): String = sessions
-        .map {
-            "${it.weekIndex}|${it.weekday}|${it.startUnit}|${it.endUnit}|" +
-                "${it.courseName}|${it.roomText.orEmpty()}|${it.teacherName.orEmpty()}"
-        }
-        .sorted()
-        .joinToString("\n")
-        .hashCode()
-        .toString()
 
     /** 记一次失败原因（供「失败但保留缓存」的提示用；不要吞掉调用方的异常） */
     suspend fun markSyncError(source: String, semesterId: Int, error: String) {
@@ -556,103 +407,61 @@ class ScheduleRepository(
     suspend fun cachedSessionCount(source: String, semesterId: Int): Int =
         db.courseSessionDao().bySemesterAndSource(semesterId, source).size
 
-    /** 读某个来源的缓存（返回领域模型；没有缓存就是空表） */
-    suspend fun cachedSessions(source: String, semesterId: Int): List<Session> =
-        db.courseSessionDao().bySemesterAndSource(semesterId, source)
-            .map { it.toDomain() }.withOverrides(semesterId)
-
     fun observeTimetableSync(source: String, semesterId: Int): Flow<TimetableSyncEntity?> =
         db.timetableSyncDao().observe(source, semesterId)
-
-    /**
-     * 清掉某个来源的缓存（退出登录时用）。
-     *
-     * 课表是按账号抓的，退出后不该留在设备上；`custom` 日程不在此列（那是用户自己的数据）。
-     */
-    suspend fun clearTimetable(source: String, semesterId: Int) {
-        db.withTransaction {
-            db.courseSessionDao().deleteBySemesterAndSource(semesterId, source)
-            db.courseDao().deleteBySemester(semesterId)
-            db.timetableSyncDao().clearBySource(source)
-            // 显示覆盖跟课表同生命周期：按账号抓的数据退出后不该留在设备上
-            if (source != SOURCE_CUSTOM) db.displayOverrideDao().deleteBySemester(semesterId)
-        }
-    }
-
-    // ── 显示覆盖（issue #6 保底）：用户自定义教务课程的显示 ──────────────
-
-    /** 某学期全部显示覆盖（详情页编辑用） */
-    suspend fun displayOverrides(semesterId: Int): List<DisplayOverrideEntity> =
-        db.displayOverrideDao().bySemester(semesterId)
-
-    /**
-     * 保存/清除课程名覆盖。[value] 空白 = 清除（恢复教务原名）。
-     * @return 落库后的值（null = 已无覆盖）
-     */
-    suspend fun saveDisplayNameOverride(semesterId: Int, courseCode: String, value: String?): String? {
-        val id = nameOverrideId(semesterId, courseCode)
-        val v = value?.trim().orEmpty()
-        if (v.isEmpty()) {
-            db.displayOverrideDao().deleteById(id)
-        } else {
-            db.displayOverrideDao().upsert(
-                DisplayOverrideEntity(
-                    id = id, semesterId = semesterId, courseCode = courseCode,
-                    kind = KIND_NAME, weekday = null, startUnit = null,
-                    value = v, updatedAt = System.currentTimeMillis(),
-                ),
-            )
-        }
-        return v.ifEmpty { null }
-    }
-
-    /**
-     * 保存/清除某时段的教室覆盖（同一门课不同时段可不同教室）。空白 = 清除。
-     *
-     * [weeks] 为 null = 该时段**全部周**（保存前清场：把该时段既有的分周覆盖一并删掉，
-     * 否则旧值会在没被新保存覆盖的周上阴魂不散）；非 null = 只作用这些教学周
-     * （单双周换教室的场景，编辑框会按教室分组各存一条）。
-     */
-    suspend fun saveDisplayRoomOverride(
-        semesterId: Int,
-        courseCode: String,
-        weekday: Int,
-        startUnit: Int,
-        weeks: List<Int>?,
-        value: String?,
-    ): String? {
-        val v = value?.trim().orEmpty()
-        if (weeks == null) {
-            // 「全部周」是该时段的唯一真相：先清光分周条目再落这一条
-            db.displayOverrideDao().deleteRoomBySlot(semesterId, courseCode, weekday, startUnit)
-        } else {
-            db.displayOverrideDao().deleteById(roomOverrideId(semesterId, courseCode, weekday, startUnit, null))
-        }
-        if (v.isNotEmpty()) {
-            db.displayOverrideDao().upsert(
-                DisplayOverrideEntity(
-                    id = roomOverrideId(semesterId, courseCode, weekday, startUnit, weeks),
-                    semesterId = semesterId, courseCode = courseCode,
-                    kind = KIND_ROOM, weekday = weekday, startUnit = startUnit,
-                    weeks = weeks?.joinToString(","),
-                    value = v, updatedAt = System.currentTimeMillis(),
-                ),
-            )
-        }
-        return v.ifEmpty { null }
-    }
-
-    /** 清掉一门课的全部覆盖（恢复默认） */
-    suspend fun clearDisplayOverrides(semesterId: Int, courseCode: String) =
-        db.displayOverrideDao().deleteByCourse(semesterId, courseCode)
 
     private suspend fun overridesOrNull(semesterId: Int): List<DisplayOverrideEntity>? =
         runCatching { db.displayOverrideDao().bySemester(semesterId) }.getOrNull()
 
+    private suspend fun scheduleOverridesOrNull(semesterId: Int): List<ScheduleOverride>? =
+        runCatching { scheduleOverrideStore?.bySemester(semesterId) }.getOrNull()
+
+    /**
+     * 读取课表时统一叠加两层覆盖：**显示覆盖（改名/改教室）→ 本地调课覆盖（调课/停课/改周）**。
+     *
+     * 顺序不能反：显示覆盖按教务原槽位 (weekday, startUnit) 命中，必须先应用；
+     * 调课覆盖会把课搬到新星期/节次并清掉 date，放在最后才不会被前一层重新按旧槽位命中。
+     */
     private suspend fun List<Session>.withOverrides(semesterId: Int): List<Session> {
-        val ovs = overridesOrNull(semesterId) ?: return this
-        if (ovs.isEmpty()) return this
-        return applyDisplayOverrides(this, ovs)
+        val display = overridesOrNull(semesterId).orEmpty()
+        val withDisplay = if (display.isEmpty()) this else applyDisplayOverrides(this, display)
+        val schedule = scheduleOverridesOrNull(semesterId).orEmpty()
+        if (schedule.isEmpty()) return withDisplay
+        return applyScheduleOverrides(withDisplay, schedule)
+    }
+
+    // ── 本地调课覆盖层（零 Room 变更，教务刷新永不覆盖）────────────────────
+
+    /** 某学期全部手动调课 / 停课记录 */
+    suspend fun scheduleOverrides(semesterId: Int): List<ScheduleOverride> =
+        scheduleOverrideStore?.bySemester(semesterId).orEmpty()
+
+    /** 全部手动调课记录（实时流；界面徽标用） */
+    fun observeScheduleOverrides(): Flow<List<ScheduleOverride>> =
+        scheduleOverrideStore?.flow ?: kotlinx.coroutines.flow.flowOf(emptyList())
+
+    /** 保存一条调课 / 停课覆盖（同 id 覆盖旧值） */
+    suspend fun saveScheduleOverride(override: ScheduleOverride) {
+        scheduleOverrideStore?.upsert(override)
+    }
+
+    suspend fun removeScheduleOverride(id: String) {
+        scheduleOverrideStore?.deleteById(id)
+    }
+
+    /** 恢复某课程某时段教务原样（清掉该槽位的单次 + 长期覆盖） */
+    suspend fun clearSlotOverrides(
+        semesterId: Int,
+        courseCode: String,
+        origWeekday: Int,
+        origStartUnit: Int,
+    ) {
+        scheduleOverrideStore?.clearSlot(semesterId, courseCode, origWeekday, origStartUnit)
+    }
+
+    /** 一键恢复整学期教务原样 */
+    suspend fun clearSemesterOverrides(semesterId: Int) {
+        scheduleOverrideStore?.clearSemester(semesterId)
     }
 
     /** 课程名覆盖作用于 [Course.nameZh]（详情页/总览的标题） */
@@ -662,17 +471,6 @@ class ScheduleRepository(
         val by = ovs.associate { it.courseCode to it.value }
         return map { c -> by[c.code]?.let { c.copy(nameZh = it) } ?: c }
     }
-
-    private fun nameOverrideId(semesterId: Int, courseCode: String) =
-        "$semesterId|$courseCode|$KIND_NAME"
-
-    private fun roomOverrideId(
-        semesterId: Int,
-        courseCode: String,
-        weekday: Int,
-        startUnit: Int,
-        weeks: List<Int>?,
-    ) = "$semesterId|$courseCode|$KIND_ROOM|$weekday|$startUnit|" + (weeks?.joinToString(",") ?: "all")
 
     // ── 空教室快照（只缓存当天；跨天即失效）────────────────────────────
 
@@ -756,6 +554,183 @@ class ScheduleRepository(
          * `weeks == null` 作用该时段全部周；否则只作用 [DisplayOverrideEntity.weeks]
          * 列的教学周（单双周换教室的课拆成两条互不干扰），**精确周优先于全部周**。
          */
+        // ── 本地调课覆盖层：纯函数（单测见 ScheduleOverrideTest）────────────────
+
+        /** 槽位定位键：学期 + 课程代码 + **教务原**星期 + **教务原**起始节次 */
+        private data class SlotKey(
+            val semesterId: Int,
+            val courseCode: String,
+            val origWeekday: Int,
+            val origStartUnit: Int,
+        )
+
+        /**
+         * 把本地调课覆盖应用到 Session 列表（纯函数）。
+         *
+         * 规则：
+         * - `source == custom` 的自定义课程 / 日程**完全不动**（那是用户自己加的，没有教务原样）；
+         * - 按 (semesterId, courseCode, origWeekday, origStartUnit) 分组，优先级
+         *   **SINGLE_WEEK > LONG_TERM > 教务原样**；
+         * - 长期停课：整槽位隐藏，但某一周若存在「单次不停课」覆盖，该周仍按单次覆盖显示
+         *   （解决「停课后卡片消失、再也点不回来」）；
+         * - 长期改周次（newWeeks != null）：以该槽位首条教务记录为模板按新周次展开，
+         *   再叠加每条单次覆盖（停课则移除该周、调课则覆写该周）；
+         * - 其余：逐条教务记录叠加（单次叠在长期之上）；
+         * - 星期 / 周次一旦变动就把 `date` 清空 —— 否则 `TodayTimetable.sessionsOn` 会按旧日期
+         *   把课匹配到原来的那天；
+         * - 所有被覆盖过的 Session 保留 `orig*` 原始槽位信息并写入 `overrideId`，
+         *   同时生成新的唯一 id，避免上层 `distinctBy { it.id }` 把不同周误去重。
+         */
+        fun applyScheduleOverrides(
+            sessions: List<Session>,
+            overrides: List<ScheduleOverride>,
+        ): List<Session> {
+            if (sessions.isEmpty() || overrides.isEmpty()) return sessions
+
+            val grouped = HashMap<SlotKey, MutableList<Session>>()
+            val order = ArrayList<SlotKey>()
+            for (s in sessions) {
+                if (s.source == SOURCE_CUSTOM) continue
+                val key = SlotKey(s.semesterId, s.courseCode, s.origWeekday, s.origStartUnit)
+                val list = grouped.getOrPut(key) { order += key; ArrayList() }
+                list += s
+            }
+            if (grouped.isEmpty()) return sessions
+
+            val overrideBySlot = overrides.groupBy {
+                SlotKey(it.semesterId, it.courseCode, it.origWeekday, it.origStartUnit)
+            }
+
+            val resolved = HashMap<SlotKey, List<Session>>()
+            for (key in order) {
+                val ovs = overrideBySlot[key].orEmpty()
+                val group = grouped[key].orEmpty()
+                resolved[key] = if (ovs.isEmpty()) group else resolveSlot(group, ovs)
+            }
+
+            val out = ArrayList<Session>(sessions.size)
+            val emitted = HashSet<SlotKey>()
+            for (s in sessions) {
+                if (s.source == SOURCE_CUSTOM) {
+                    out += s
+                    continue
+                }
+                val key = SlotKey(s.semesterId, s.courseCode, s.origWeekday, s.origStartUnit)
+                if (!emitted.add(key)) continue
+                out += resolved[key].orEmpty()
+            }
+            return out
+        }
+
+        /** 单个槽位的解析：长期停课 / 长期改周次 / 普通叠加 */
+        private fun resolveSlot(
+            sessions: List<Session>,
+            overrides: List<ScheduleOverride>,
+        ): List<Session> {
+            val long = overrides
+                .filter { it.scope == ScheduleOverrideScope.LONG_TERM }
+                .maxByOrNull { it.updatedAt }
+            val singles = overrides
+                .filter { it.scope == ScheduleOverrideScope.SINGLE_WEEK && it.targetWeek != null }
+                .groupBy { it.targetWeek!! }
+                .mapValues { (_, list) -> list.maxByOrNull { it.updatedAt }!! }
+            val template = sessions.minWithOrNull(
+                compareBy({ it.weekIndex }, { it.weekday }, { it.startUnit }),
+            ) ?: return sessions
+
+            // 1) 长期停课：整槽位隐藏；只有明确「单次不停课」的周仍按单次覆盖显示
+            if (long != null && long.canceled) {
+                val out = ArrayList<Session>()
+                val covered = HashSet<Int>()
+                for (s in sessions.sortedBy { it.weekIndex }) {
+                    covered += s.weekIndex
+                    val single = singles[s.weekIndex] ?: continue
+                    if (single.canceled) continue
+                    out += applyOverride(s, single)
+                }
+                // 单次指向教务本来没有的周（临时补课）：同样按模板显示（清空旧日期）
+                for ((week, single) in singles) {
+                    if (week in covered || single.canceled) continue
+                    out += applyOverride(template.copy(weekIndex = week, date = null), single)
+                }
+                return out.sortedBy { it.weekIndex }
+            }
+
+            // 2) 长期改周次：按 newWeeks 重排，再叠加单次覆盖
+            if (long != null && long.newWeeks != null) {
+                val weeks = long.newWeeks.filter { it > 0 }.distinct().sorted()
+                val weekSet = weeks.toHashSet()
+                val out = ArrayList<Session>()
+                for (week in weeks) {
+                    val single = singles[week]
+                    if (single?.canceled == true) continue
+                    var s = applyOverride(template.copy(weekIndex = week, date = null), long)
+                    if (single != null) s = applyOverride(s, single)
+                    out += s
+                }
+                for ((week, single) in singles) {
+                    if (week in weekSet || single.canceled) continue
+                    val base = applyOverride(template.copy(weekIndex = week, date = null), long)
+                    out += applyOverride(base, single)
+                }
+                return out.sortedBy { it.weekIndex }
+            }
+
+            // 3) 普通情形：逐条教务记录叠加（单次 > 长期 > 原样）；若单次覆盖指向原本无课的周，同样补出
+            val out = ArrayList<Session>()
+            val covered = HashSet<Int>()
+            for (s in sessions) {
+                covered += s.weekIndex
+                val single = singles[s.weekIndex]
+                if (single?.canceled == true) continue
+                var cur = if (long != null) applyOverride(s, long) else s
+                if (single != null) cur = applyOverride(cur, single)
+                out += cur
+            }
+            for ((week, single) in singles) {
+                if (week in covered || single.canceled) continue
+                var cur = template.copy(weekIndex = week, date = null)
+                if (long != null) cur = applyOverride(cur, long)
+                out += applyOverride(cur, single)
+            }
+            return out.sortedWith(compareBy({ it.weekIndex }, { it.weekday }, { it.startUnit }))
+        }
+
+        /** 应用单条覆盖（长期 / 单次通用；未指定的字段沿用上游，变动时段同步清旧日期与旧钟点） */
+        private fun applyOverride(s: Session, ov: ScheduleOverride): Session {
+            val weekday = ov.newWeekday ?: s.weekday
+            val start = ov.newStartUnit ?: s.startUnit
+            val end = ov.newEndUnit ?: s.endUnit
+            val unitsChanged = start != s.startUnit || end != s.endUnit
+            val moved = weekday != s.weekday || unitsChanged
+            return s.copy(
+                id = adjustedSessionId(s, ov),
+                courseName = ov.newCourseName?.takeIf { it.isNotBlank() } ?: s.courseName,
+                weekday = weekday,
+                startUnit = start,
+                endUnit = end,
+                roomText = when (ov.newRoomText) {
+                    null -> s.roomText
+                    else -> ov.newRoomText.trim().ifEmpty { null }
+                },
+                // 星期 / 节次一变，旧日期就属于旧的那天了，必须清掉；
+                // 节次一变，旧钟点也不再对应新节次，清掉后由作息表重新推导。
+                date = if (moved) null else s.date,
+                startTime = if (unitsChanged) null else s.startTime,
+                endTime = if (unitsChanged) null else s.endTime,
+                overrideId = ov.id,
+                origWeekday = s.origWeekday,
+                origStartUnit = s.origStartUnit,
+                origEndUnit = s.origEndUnit,
+                origCourseName = s.origCourseName,
+                origRoomText = s.origRoomText,
+            )
+        }
+
+        /** 覆盖后的唯一 id：同一槽位不同周 / 不同覆盖不会互相去重 */
+        private fun adjustedSessionId(s: Session, ov: ScheduleOverride): String =
+            "${s.id}@${ov.id}@w${s.weekIndex}-${s.weekday}-${s.startUnit}"
+
         fun applyDisplayOverrides(
             sessions: List<Session>,
             overrides: List<DisplayOverrideEntity>,
@@ -784,6 +759,173 @@ class ScheduleRepository(
                 ?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
                 ?.takeIf { it.isNotEmpty() }?.toSet()
 
+        // ── 教务响应 → 实体（纯函数，不依赖 Android Context，单测见 EasTimetableExtractTest）──
+
+        /** 课次解析失败时的兜底周次（与 [HuelTimetable.FALLBACK_WEEKS] 同口径） */
+        private fun weeksOf(oldzc: String, zcd: String): List<Int> = try {
+            HuelTimetable.parseWeeks(oldzc, zcd)
+        } catch (e: Exception) {
+            HuelTimetable.FALLBACK_WEEKS
+        }
+
+        /**
+         * 把一次教务课表响应解析成待落库的实体（**纯函数**，不碰 Room / Android）。
+         *
+         * 关键口径（每一条都对应一次真机上的「课表不显示」）：
+         * - `kbList`：绝不按 `1..6` 过滤、绝不截断晚课节次，周次/星期/节次全部交给
+         *   [HuelTimetable] 解析；
+         * - 课程代码回退链 `kch → jxb_id → kcmc`：空 `kch` 时若继续用空串做主键，
+         *   多门课会撞同一个 `courseKey` 互相覆盖（列表里只剩一门）；
+         * - `sjkList`（实践/实验/周末集中排课）：**有星期**的（如周日实验课）展开入库并
+         *   标 `experiment = true`；**没星期**的纯实践说明计入 `sjk_no_weekday` 跳过
+         *   （硬兜底成周一就会凭空多出一节周一课）。
+         */
+        internal fun extractEasSessions(
+            semesterId: Int,
+            response: ZhengFangEasClient.TimetableResponse,
+            now: Long,
+        ): EasParseResult {
+            val skipped = LinkedHashMap<String, Int>()
+            fun skip(key: String) {
+                skipped[key] = (skipped[key] ?: 0) + 1
+            }
+
+            val sessions = ArrayList<CourseSessionEntity>()
+            val courseByCode = LinkedHashMap<String, CourseEntity>()
+
+            /** 课程代码：`kch` 为空时逐级回退，避免多门课主键撞车 */
+            fun codeOf(kch: String, jxbId: String, kcmc: String): String =
+                kch.ifBlank { jxbId.ifBlank { kcmc.trim() } }
+
+            fun rememberCourse(code: String, name: String) {
+                if (code.isBlank()) return
+                courseByCode.getOrPut(code) {
+                    CourseEntity(
+                        key = courseKeyOf(semesterId, code),
+                        semesterId = semesterId,
+                        code = code,
+                        nameZh = name,
+                        credits = 0.0,  // HUEL 接口不提供学分
+                        openDepartment = null,
+                        teachersCsv = "",
+                        updatedAt = now,
+                    )
+                }
+            }
+
+            fun addSessions(
+                code: String,
+                name: String,
+                weekday: Int,
+                weeks: List<Int>,
+                startUnit: Int,
+                endUnit: Int,
+                roomText: String,
+                campusText: String,
+                experiment: Boolean,
+            ) {
+                weeks.forEach { week ->
+                    sessions += CourseSessionEntity(
+                        id = sessionIdOf(semesterId, code, week, weekday, startUnit, null),
+                        courseKey = courseKeyOf(semesterId, code),
+                        semesterId = semesterId,
+                        source = SOURCE_EAS,
+                        courseName = name,
+                        weekIndex = week,
+                        weekday = weekday,
+                        startUnit = startUnit,
+                        endUnit = endUnit,
+                        date = null,
+                        startTime = null,  // HUEL 接口不提供具体时间
+                        endTime = null,
+                        teacherName = null,
+                        roomText = roomText.ifEmpty { null },
+                        campusText = campusText.ifEmpty { null },
+                        color = null,
+                        experiment = experiment,
+                        updatedAt = now,
+                    )
+                }
+            }
+
+            var kbSundayItems = 0
+            response.kbList.forEach { course ->
+                val name = course.kcmc.trim()
+                if (name.isEmpty()) {
+                    skip("kb_blank_name")
+                    return@forEach
+                }
+                val code = codeOf(course.kch, course.jxb_id, course.kcmc)
+                // xqj → xqjmcMap[xqj] → xqjmc；"0" / "星期日" 都归到 7
+                val weekday = HuelTimetable.parseWeekday(
+                    course.xqj,
+                    course.xqjmc,
+                    response.xqjmcMap[course.xqj],
+                )
+                if (weekday == 7) kbSundayItems++
+                val weeks = weeksOf(course.oldzc, course.zcd)
+                val (startUnit, endUnit) = HuelTimetable.parseUnits(course.jc, course.jcs)
+                rememberCourse(code, name)
+                addSessions(
+                    code = code,
+                    name = name,
+                    weekday = weekday,
+                    weeks = weeks,
+                    startUnit = startUnit,
+                    endUnit = endUnit,
+                    roomText = course.cdmc,
+                    campusText = course.lh,
+                    experiment = false,
+                )
+            }
+
+            var sjkSundayItems = 0
+            response.sjkList.forEach { p ->
+                val name = p.kcmc.trim()
+                if (name.isEmpty()) {
+                    skip("sjk_blank_name")
+                    return@forEach
+                }
+                // 纯实践说明没有星期时段：不能硬兜底成周一，否则会凭空多出一节周一课
+                val weekday = HuelTimetable.resolveWeekdayOrNull(
+                    p.xqj,
+                    p.xqjmc,
+                    response.xqjmcMap[p.xqj],
+                )
+                if (weekday == null) {
+                    skip("sjk_no_weekday")
+                    return@forEach
+                }
+                if (weekday == 7) sjkSundayItems++
+                val code = codeOf(p.kch, p.jxb_id, p.kcmc)
+                val weeks = weeksOf(p.oldzc, p.zcd.ifBlank { p.qsjsz })
+                val (startUnit, endUnit) = HuelTimetable.parseUnits(p.jc, p.jcs)
+                rememberCourse(code, name)
+                addSessions(
+                    code = code,
+                    name = name,
+                    weekday = weekday,
+                    weeks = weeks,
+                    startUnit = startUnit,
+                    endUnit = endUnit,
+                    roomText = p.cdmc,
+                    campusText = p.lh,
+                    experiment = true,
+                )
+            }
+
+            return EasParseResult(
+                sessions = sessions,
+                courses = courseByCode.values.toList(),
+                kbTotal = response.kbList.size,
+                sjkTotal = response.sjkList.size,
+                kbSundayItems = kbSundayItems,
+                sjkSundayItems = sjkSundayItems,
+                sundaySessions = sessions.count { it.weekday == 7 },
+                skippedReasons = skipped,
+            )
+        }
+
         /**
          * 课表缓存结构版本；改字段就 +1，旧缓存会被当作不存在。
          *
@@ -794,10 +936,13 @@ class ScheduleRepository(
          * v4（2026-10-28）：HUEL 节次优先按 `jc`/`jcs` 解析，作息表改为 13 节。
          * v5（2026-10-28）：`parseUnits` 去掉节次上限门禁——此前超范围节次被误判成
          * (1,1) 存进缓存，课程全部漂移到第 1 行；升版本强制按新规则重拉重解析。
+         * v6（2026-11-xx）：新增 `sjkList`（实践/实验/周末集中排课）入库 + 星期/节次解析
+         * 加固（`jcs` 占位符回退 `jc`、末位数字/英文星期）+ 周次基准对齐到周一。
+         * 旧缓存里周日实验课根本没有记录，不升版本会继续显示「周日没课」。
          * 升版本的效果：`lastFetchedAt` 视为无缓存 → 立即触发一次后台刷新；
          * 旧缓存仍先显示（内容哈希没变的界面纹丝不动，变了才更新）。
          */
-        const val CACHE_VERSION = 5
+        const val CACHE_VERSION = 6
 
         /** 空教室快照保留天数（今天 + 往后 6 天） */
         const val ROOM_KEEP_DAYS = 7
@@ -831,6 +976,29 @@ class ScheduleRepository(
 }
 
 // ── 实体 ↔ 领域模型 ─────────────────────────────────────────────────────
+
+/**
+ * 一次教务课表响应的解析结果（[ScheduleRepository.extractEasSessions] 的返回值）。
+ *
+ * 统计字段（`kbTotal` / `*SundayItems` / `skippedReasons`）用于 debug 摘要日志与单测：
+ * 「周日有课但课表不显示」这类问题必须能一眼看出是**没拉到**还是**拉到了但解析丢了**。
+ */
+internal data class EasParseResult(
+    val sessions: List<CourseSessionEntity>,
+    val courses: List<CourseEntity>,
+    /** kbList 原始条数 */
+    val kbTotal: Int,
+    /** sjkList 原始条数 */
+    val sjkTotal: Int,
+    /** kbList 里解析为周日的条数 */
+    val kbSundayItems: Int,
+    /** sjkList 里解析为周日的条数 */
+    val sjkSundayItems: Int,
+    /** 展开后落到周日的课次条数 */
+    val sundaySessions: Int,
+    /** 跳过原因 → 条数（如 `sjk_no_weekday`） */
+    val skippedReasons: Map<String, Int>,
+)
 
 private fun SemesterEntity.toDomain() = Semester(
     id = id,

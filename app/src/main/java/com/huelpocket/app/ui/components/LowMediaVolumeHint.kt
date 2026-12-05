@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -167,7 +168,7 @@ private fun rememberMediaVolumePercent(context: Context): Int? {
     } ?: return null
 
     var percent by remember(am) {
-        mutableStateOf(am.readMusicVolumePercent())
+        mutableIntStateOf(am.readMusicVolumePercent())
     }
 
     DisposableEffect(am) {

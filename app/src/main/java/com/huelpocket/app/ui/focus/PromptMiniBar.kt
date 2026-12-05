@@ -1,6 +1,7 @@
 package com.huelpocket.app.ui.focus
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -26,9 +28,12 @@ import com.huelpocket.app.focus.StandaloneUiFactory
 import com.huelpocket.glassui.GlassLevel
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.glassui.LiquidBackdropState
+import com.huelpocket.glassui.LiquidGlassStyle
+import com.huelpocket.glassui.LiquidGlassSurface
 
 /**
- * 迷你悬浮条：会话在跑、但用户不在全屏倒计时页时，贴在 dock 上方的一条胶囊。
+ * 迷你悬浮条：会话在跑、但用户不在全屏倒计时页时，贴在 dock 上方的一条液态玻璃胶囊。
  *
  * 只负责"看得见 + 一键暂停/停止 + 点开全屏页"，不持有任何状态。
  */
@@ -39,17 +44,15 @@ fun PromptMiniBar(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit,
+    backdrop: LiquidBackdropState? = null,
 ) {
-    GlassSurface(
-        shape = GlassTheme.shapes.capsule,
-        level = GlassLevel.Chrome,
-        contentColor = GlassTheme.colors.textPrimary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .height(40.dp)
-            .clickable { onOpen() },
-    ) {
+    val barModifier = Modifier
+        .fillMaxWidth()
+        .padding(horizontal = 20.dp)
+        .height(40.dp)
+        .clickable { onOpen() }
+
+    val content: @Composable BoxScope.() -> Unit = {
         Row(
             Modifier
                 .fillMaxSize()
@@ -90,5 +93,44 @@ fun PromptMiniBar(
                 )
             }
         }
+    }
+
+    val capsule = GlassTheme.shapes.capsule
+    if (backdrop != null) {
+        val isDark = GlassTheme.isDark
+        val colors = GlassTheme.colors
+        val surfaceColor = MaterialTheme.colorScheme.surface
+        val containerHigh = MaterialTheme.colorScheme.surfaceContainerHigh
+        val miniStyle = remember(isDark, colors, surfaceColor, containerHigh) {
+            LiquidGlassStyle(
+                blurRadius = 10.dp,
+                refractionHeight = 11.dp,
+                refractionAmount = 14.dp,
+                dispersion = 0.10f,
+                saturation = if (isDark) 1.30f else 1.38f,
+                tint = if (isDark) containerHigh.copy(alpha = 0.48f) else surfaceColor.copy(alpha = 0.44f),
+                staticTint = if (isDark) containerHigh.copy(alpha = 0.86f) else surfaceColor.copy(alpha = 0.82f),
+                rimLight = colors.rimLight,
+                rimShadow = colors.rimShadow,
+                innerShadowAlpha = if (isDark) 0.16f else 0.10f,
+                fallbackBackdropColor = surfaceColor,
+            )
+        }
+        LiquidGlassSurface(
+            backdrop = backdrop,
+            shape = capsule,
+            style = miniStyle,
+            contentColor = colors.textPrimary,
+            modifier = barModifier,
+            content = content,
+        )
+    } else {
+        GlassSurface(
+            shape = capsule,
+            level = GlassLevel.Chrome,
+            contentColor = GlassTheme.colors.textPrimary,
+            modifier = barModifier,
+            content = content,
+        )
     }
 }

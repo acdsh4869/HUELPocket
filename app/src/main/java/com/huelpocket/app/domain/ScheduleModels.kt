@@ -67,7 +67,28 @@ data class Session(
     val color: String?,
     /** 实验/见习类排课（print-data 的 experiment 标志；issue #7 补全的那批课） */
     val experiment: Boolean = false,
-)
+
+    // ── 本地调课覆盖层的元信息（全部带默认值，不破坏任何已有调用）──────────
+    /**
+     * 命中哪条本地调课覆盖（[com.huelpocket.app.data.prefs.ScheduleOverride.id]）。
+     * null = 完全是教务原样（或自定义日程）。
+     */
+    val overrideId: String? = null,
+    /**
+     * 教务原始星期。
+     *
+     * 即使这门课被长期改到别的星期/节次，点开它依然能靠它 + [origStartUnit]
+     * 精准找到原始槽位，继续二次编辑或「恢复教务原样」。
+     */
+    val origWeekday: Int = weekday,
+    val origStartUnit: Int = startUnit,
+    val origEndUnit: Int = endUnit,
+    val origCourseName: String = courseName,
+    val origRoomText: String? = roomText,
+) {
+    /** 是否被本地手动调整过（网格上标「已调整」用） */
+    val isAdjusted: Boolean get() = overrideId != null
+}
 
 /** 一门课（把同一门课的多个上课时段聚在一起） */
 data class Course(

@@ -45,7 +45,8 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = UiPrefs())
             HUELPocketTheme(
                 darkMode = prefs.darkMode,
-                preset = prefs.themePreset,
+                style = prefs.themeStyle,
+                palette = prefs.colorPalette,
             ) {
                 // 首次启动先看用户须知（勾选确认后写 flag，之后不再弹）；关于页可重看全文
                 var firstRunAck by remember {
@@ -63,7 +64,11 @@ class MainActivity : ComponentActivity() {
                         onDismiss = {},
                     )
                 } else {
-                    AppNav(initialRoute = widgetRoute, routeToken = routeToken)
+                    AppNav(
+                        uiPrefs = prefs,
+                        initialRoute = widgetRoute,
+                        routeToken = routeToken,
+                    )
                 }
             }
         }

@@ -1,6 +1,9 @@
 package com.huelpocket.app.ui.life
 
 import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 每种洗衣模式的默认时长（分钟）+ 用户自定义值。
@@ -69,6 +72,20 @@ internal object WashTimerStore {
     private const val PREFS = "wash_timers"
     private const val KEY = "list"
 
+    /** 已通知去重：`"${'$'}{w.id}:${'$'}{w.endAt()}"` → 时间戳（48 小时后惰性清理） */
+    private const val NOTIFIED_PREFS = "wash_notified"
+    private const val NOTIFIED_KEY = "list"
+    private const val NOTIFIED_TTL = 48 * 60 * 60_000L
+
+    /**
+     * 变更版本号：每次 [write] 自增。
+     *
+     * 首页「洗衣倒计时」卡与生活页读的是同一份自动计时列表，两边都订阅它即可实时同步
+     * （不需要事件总线，也不需要把列表塞进 DataStore）。
+     */
+    private val _changeVersion = MutableStateFlow(0L)
+    val changes: StateFlow<Long> = _changeVersion.asStateFlow()
+
     // 行格式：id|machine|mode|minutes|startAt|orderNo|abnormal
     fun read(context: Context): List<LocalWash> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -113,6 +130,7 @@ internal object WashTimerStore {
             ).joinToString("|")
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, raw).apply()
+        _changeVersion.value++
     }
 
     /** 这个订单是否处理过（查订单台账，唯一判据；台账不随计时器删除） */
@@ -145,17 +163,62 @@ internal object WashTimerStore {
         return item
     }
 
-    /** 用官方 remainTime 校准本地开始时间（显示层以官方为准） */
-    fun calibrate(context: Context, orderNo: String, remainSeconds: Int) {
-        if (orderNo.isBlank() || remainSeconds <= 0) return
+    /**
+     * 用官方 remainTime 校准本地开始时间（显示层以官方为准）。
+     *
+     * @return `oldEndAt to newEndAt`（毫秒）；没有可校准的计时返回 null。
+     *         调用方据此判断是否需要重排闹钟（见 [com.huelpocket.app.reminder.LaundryTimerLogic.shouldRecalibrateAlarm]）。
+     */
+    fun calibrate(
+        context: Context,
+        orderNo: String,
+        remainSeconds: Int,
+        now: Long = System.currentTimeMillis(),
+    ): Pair<Long, Long>? {
+        if (orderNo.isBlank() || remainSeconds <= 0) return null
+        var changed: Pair<Long, Long>? = null
         val list = read(context).map { w ->
             if (w.orderNo == orderNo && !w.abnormal) {
-                w.copy(startAt = System.currentTimeMillis() - (w.minutes * 60_000L - remainSeconds * 1000L))
+                val oldEndAt = w.endAt()
+                val next = w.copy(startAt = now - (w.minutes * 60_000L - remainSeconds * 1000L))
+                // 校准量级可能极小（轮询抖动），内容没变就不写盘 —— 避免无意义的版本号抖动
+                if (next.startAt != w.startAt) changed = oldEndAt to next.endAt()
+                next
             } else {
                 w
             }
         }
-        write(context, list)
+        if (changed != null) write(context, list)
+        return changed
+    }
+
+    /**
+     * 顺延某台自动洗衣机的结束时刻（「+5 分钟」）。
+     *
+     * 只平移 `startAt`、保留 `minutes`，这样 `endAt()` 精确等于目标时刻，不产生取整误差。
+     *
+     * @return 顺延后的新项；id 不存在或该项已被标记异常时返回 null（异常单不该再被顺延）
+     */
+    fun extend(
+        context: Context,
+        id: Long,
+        extraMinutes: Int = 5,
+        now: Long = System.currentTimeMillis(),
+    ): LocalWash? {
+        val extra = extraMinutes.coerceAtLeast(1)
+        var updated: LocalWash? = null
+        val list = read(context).map { w ->
+            if (w.id == id && !w.abnormal) {
+                val newEndAt = maxOf(w.endAt(), now) + extra * 60_000L
+                val next = w.copy(startAt = newEndAt - w.minutes * 60_000L)
+                updated = next
+                next
+            } else {
+                w
+            }
+        }
+        if (updated != null) write(context, list)
+        return updated
     }
 
     fun markAbnormal(context: Context, orderNo: String, abnormal: Boolean = true) {
@@ -174,6 +237,47 @@ internal object WashTimerStore {
 
     fun remove(context: Context, id: Long) {
         write(context, read(context).filterNot { it.id == id })
+    }
+
+    // ── 已通知去重 ────────────────────────────────────────────────────
+
+    /**
+     * 这台洗衣机的**这个结束时刻**是否已经提醒过。
+     *
+     * 键里带 `endAt()`：顺延 +5 分钟会得到新的结束时刻，因此顺延后仍会正常再提醒一次；
+     * 而同一个结束时刻绝不会重复弹通知（闹钟与前台归零可能同时命中）。
+     */
+    fun isNotified(context: Context, wash: LocalWash): Boolean =
+        readNotified(context).containsKey(notifiedKey(wash))
+
+    fun markNotified(context: Context, wash: LocalWash) {
+        val map = readNotified(context)
+        map[notifiedKey(wash)] = System.currentTimeMillis()
+        writeNotified(context, map)
+    }
+
+    private fun notifiedKey(wash: LocalWash): String = wash.id.toString() + ":" + wash.endAt()
+
+    /** 读已通知台账，顺手惰性清理 48 小时以上的条目（不额外加定时任务） */
+    private fun readNotified(context: Context): MutableMap<String, Long> {
+        val raw = context.getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE)
+            .getString(NOTIFIED_KEY, null) ?: return mutableMapOf()
+        val now = System.currentTimeMillis()
+        val map = mutableMapOf<String, Long>()
+        raw.split("\n").forEach { line ->
+            val p = line.split("|")
+            if (p.size < 2) return@forEach
+            val ts = p[1].toLongOrNull() ?: return@forEach
+            if (now - ts > NOTIFIED_TTL) return@forEach
+            map[p[0]] = ts
+        }
+        return map
+    }
+
+    private fun writeNotified(context: Context, map: Map<String, Long>) {
+        val raw = map.entries.joinToString("\n") { (k, ts) -> k + "|" + ts }
+        context.getSharedPreferences(NOTIFIED_PREFS, Context.MODE_PRIVATE).edit()
+            .putString(NOTIFIED_KEY, raw).apply()
     }
 
     /** 清掉已经到点的 */

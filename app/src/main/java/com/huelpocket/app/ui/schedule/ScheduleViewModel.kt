@@ -7,6 +7,7 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.core.HuelSemester
 import com.huelpocket.app.core.toUserMessage
 import com.huelpocket.app.data.auth.AuthRepository
+import com.huelpocket.app.data.prefs.ScheduleOverride
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.data.repo.TodayTimetable
 import com.huelpocket.app.domain.Course
@@ -15,6 +16,7 @@ import com.huelpocket.app.domain.Plan
 import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
+import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.ui.widget.Widgets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +60,9 @@ data class ScheduleUiState(
 
     // 当前教学周状态（开学前 / 学期内 / 假期）
     val weekStatus: HuelSemester.Status? = null,
+
+    // 本学期的手动调课 / 停课记录（徽标与「调课记录」弹层用）
+    val overrides: List<ScheduleOverride> = emptyList(),
 
     // 错误
     val error: String? = null,
@@ -155,12 +160,14 @@ class ScheduleViewModel : ViewModel() {
             val courses = repo.courses(semester.id)
             val sessions = repo.sessionsOfSemester(semester.id)
             val fetchedAt = repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, semester.id)
+            val overrides = repo.scheduleOverrides(semester.id)
 
             _state.update {
                 it.copy(
                     courses = courses,
                     sessions = sessions,
                     dataFetchedAt = fetchedAt,
+                    overrides = overrides,
                 )
             }
         }
@@ -171,13 +178,20 @@ class ScheduleViewModel : ViewModel() {
         try {
             repo.refreshSemesters()
 
-            val current = repo.currentSemester()
-            current?.let { semester ->
+            // 优先刷新**当前选中/当前学期**：用户切到旧学期或刚重登后，若只刷新数据库
+            // 当前学期，选中学期就永远拿不到新数据（“重新同步了但课表还是没变”）。
+            val target = selectedSemesterId
+                ?.let { id -> repo.semesters().firstOrNull { it.id == id } }
+                ?: repo.currentSemester()
+            target?.let { semester ->
                 repo.refreshCourseTable(semester.id)
+                // 重算周次 + UI（学期可能刚变，开学日期/总周数也要跟着更新）
                 loadCachedData()
-                // 课表同步成功后立刻刷新桌面小组件，不等 30 分钟周期
+                // 课表同步成功后立刻刷新桌面小组件，不等 30 分钟周期；
+                // 上课提醒依赖课表内容，同一处一并重排闹钟（失败静默，不影响课表刷新主链路）
                 AppGraph.appContextOrNull()?.let { ctx ->
                     runCatching { Widgets.refreshAll(ctx) }
+                    runCatching { ClassReminderScheduler.reschedule(ctx) }
                 }
             }
 
@@ -274,6 +288,7 @@ class ScheduleViewModel : ViewModel() {
             val courses = repo.courses(semester.id)
             val sessions = repo.sessionsOfSemester(semester.id)
             val fetchedAt = repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, semester.id)
+            val overrides = repo.scheduleOverrides(semester.id)
             // 与 loadCachedData 同口径，只是目标学期换成用户选中的
             val today = LocalDate.now()
             val weekStatus = TodayTimetable.weekStatus(repo, uiPrefs, today, semester)
@@ -285,6 +300,7 @@ class ScheduleViewModel : ViewModel() {
                     courses = courses,
                     sessions = sessions,
                     dataFetchedAt = fetchedAt,
+                    overrides = overrides,
                     weekStatus = weekStatus,
                     realWeek = weekStatus.displayWeek,
                     totalWeeks = weekStatus.totalWeeks,
@@ -352,9 +368,71 @@ class ScheduleViewModel : ViewModel() {
     // ── 自定义日程 ──────────────────────────────────────────────────────
     suspend fun customPlans(semesterId: Int): List<Plan> = repo.customPlans(semesterId)
 
-    suspend fun savePlan(spec: PlanSpec): String = repo.savePlan(spec)
+    /**
+     * 新建 / 修改自定义日程。
+     *
+     * 日程也是课表里的一节课（`source = "custom"`），会进「下一节课」的计算，
+     * 所以写库成功后必须重排上课提醒 —— 否则新加的日程不会提醒、改过时间的还在按旧时间响。
+     */
+    suspend fun savePlan(spec: PlanSpec): String {
+        val code = repo.savePlan(spec)
+        syncAfterWrite()
+        return code
+    }
 
-    suspend fun deletePlan(semesterId: Int, code: String) = repo.deletePlan(semesterId, code)
+    /** 删除自定义日程：删掉的日程不该再提醒，同样重排 */
+    suspend fun deletePlan(semesterId: Int, code: String) {
+        repo.deletePlan(semesterId, code)
+        syncAfterWrite()
+    }
+
+    // ── 本地调课覆盖层（临时调课 / 停课 + 长期调整）─────────────────────
+
+    /**
+     * 保存一条调课 / 停课覆盖，并**立刻全局联动**：
+     * 周课表网格与 `overrides` 徽标（[loadCachedData]）、桌面小组件、上课提醒闹钟。
+     */
+    suspend fun saveScheduleOverride(override: ScheduleOverride) {
+        repo.saveScheduleOverride(override)
+        syncAfterWrite()
+    }
+
+    /** 删掉一条覆盖（= 该条恢复教务原样），同样立刻联动 */
+    suspend fun removeScheduleOverride(id: String) {
+        repo.removeScheduleOverride(id)
+        syncAfterWrite()
+    }
+
+    /** 恢复某课程某时段教务原样（单次 + 长期一起清） */
+    suspend fun clearSlotOverrides(
+        semesterId: Int,
+        courseCode: String,
+        origWeekday: Int,
+        origStartUnit: Int,
+    ) {
+        repo.clearSlotOverrides(semesterId, courseCode, origWeekday, origStartUnit)
+        syncAfterWrite()
+    }
+
+    /** 一键恢复整学期教务原样 */
+    suspend fun clearSemesterOverrides(semesterId: Int) {
+        repo.clearSemesterOverrides(semesterId)
+        syncAfterWrite()
+    }
+
+    /**
+     * 任何一次课表写入之后的统一收尾：
+     * 1. 重读缓存 → 周课表网格与 `overrides` 立即刷新（无需手动下拉）；
+     * 2. 桌面小组件重绘（否则桌面还是旧课表）；
+     * 3. 上课提醒重排（否则调到新时间的课还在按旧时间响、停掉的课还在提醒）。
+     */
+    private suspend fun syncAfterWrite() {
+        loadCachedData()
+        AppGraph.appContextOrNull()?.let { ctx ->
+            runCatching { Widgets.refreshAll(ctx) }
+            runCatching { ClassReminderScheduler.reschedule(ctx) }
+        }
+    }
 
     suspend fun planConflicts(semesterId: Int, spec: PlanSpec): List<Session> =
         repo.planConflicts(semesterId, spec)

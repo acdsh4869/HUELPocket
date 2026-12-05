@@ -1,5 +1,6 @@
 package com.huelpocket.app.ui.schedule
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
@@ -22,6 +24,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.core.ScheduleText
 import com.huelpocket.app.data.prefs.CourseNoteStore
+import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.today.TimelineEntry
@@ -53,6 +57,11 @@ data class CourseDetailTarget(
     val timeLabel: String,
     val fullRoom: String?,
     val teacherName: String?,
+    /**
+     * 对应的上课记录（周课表点开时有；「今天」时间轴只有展示字段）。
+     * 有它才能做调课 / 停课 / 恢复教务原样 —— 那几个操作都需要原始槽位信息。
+     */
+    val session: Session? = null,
 ) {
     companion object {
         fun fullRoomOf(session: Session): String? {
@@ -92,6 +101,7 @@ data class CourseDetailTarget(
                 timeLabel = timeLabelOf(session, periods),
                 fullRoom = fullRoomOf(session),
                 teacherName = session.teacherName?.takeIf { it.isNotBlank() },
+                session = session,
             )
 
         fun fromTimelineEntry(entry: TimelineEntry): CourseDetailTarget? {
@@ -122,6 +132,13 @@ fun CourseDetailSheet(
     notes: Map<String, String>,
     onSaveNote: (key: String, note: String) -> Unit,
     onDismiss: () -> Unit,
+    /** 自定义课程 / 日程：编辑与删除（null = 不展示，今天页旧调用不受影响） */
+    onEditCustomPlan: ((Session) -> Unit)? = null,
+    onDeleteCustomPlan: ((Session) -> Unit)? = null,
+    /** 教务课程：仅调本次 / 长期修改 / 恢复教务原样 */
+    onAdjustSingleWeek: ((Session) -> Unit)? = null,
+    onAdjustLongTerm: ((Session) -> Unit)? = null,
+    onRestoreOriginal: ((Session) -> Unit)? = null,
 ) {
     if (targets.isEmpty()) return
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -182,6 +199,86 @@ fun CourseDetailSheet(
                     label = "教师",
                     value = teacher,
                 )
+            }
+
+            // ── 调课 / 停课操作区 ──────────────────────────────────────────
+            // 只有从周课表点开（带 session）时才有；「今天」时间轴不传回调，这里整块不出现。
+            target.session?.let { session ->
+                val isCustom = session.source == ScheduleRepository.SOURCE_CUSTOM
+                if (isCustom) {
+                    if (onEditCustomPlan != null || onDeleteCustomPlan != null) {
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                        Text(
+                            text = "自定义课程",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            onEditCustomPlan?.let { edit ->
+                                OutlinedButton(onClick = { edit(session) }) { Text("编辑") }
+                            }
+                            onDeleteCustomPlan?.let { delete ->
+                                OutlinedButton(onClick = { delete(session) }) {
+                                    Text("删除", color = MaterialTheme.colorScheme.error)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val hasActions = onAdjustSingleWeek != null ||
+                        onAdjustLongTerm != null ||
+                        onRestoreOriginal != null
+                    if (hasActions) {
+                        HorizontalDivider(Modifier.padding(vertical = 2.dp))
+                        if (session.overrideId != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = "已手动调整",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .background(
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                                            RoundedCornerShape(6.dp),
+                                        )
+                                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    text = "原：" +
+                                        ScheduleText.weekdayName(session.origWeekday) +
+                                        " 第 ${session.origStartUnit}-${session.origEndUnit} 节",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            onAdjustSingleWeek?.let { adjust ->
+                                OutlinedButton(onClick = { adjust(session) }) {
+                                    Text("仅调整本次（第 ${session.weekIndex} 周）")
+                                }
+                            }
+                            onAdjustLongTerm?.let { adjust ->
+                                OutlinedButton(onClick = { adjust(session) }) {
+                                    Text("长期修改")
+                                }
+                            }
+                        }
+                        onRestoreOriginal?.let { restore ->
+                            if (session.overrideId != null) {
+                                OutlinedButton(
+                                    onClick = { restore(session) },
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("恢复教务原样")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             HorizontalDivider(Modifier.padding(vertical = 2.dp))

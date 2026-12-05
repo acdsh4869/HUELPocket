@@ -57,6 +57,4 @@ dependencies {
     api("androidx.compose.foundation:foundation")
     api("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:${property("glassui.activityCompose")}")
-    // haze 只在内部使用，公开 API 不出现任何 haze 类型 → implementation
-    implementation("dev.chrisbanes.haze:haze:${property("glassui.haze")}")
 }

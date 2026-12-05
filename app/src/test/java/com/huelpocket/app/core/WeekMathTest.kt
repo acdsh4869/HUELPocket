@@ -55,6 +55,91 @@ class WeekMathTest {
     }
 
     @Test
+    fun `周日当天算当前周次不跨周`() {
+        // 基准 2026-09-07（周一）；2026-12-06 是周日，属于第 13 周
+        val sunday = LocalDate.of(2026, 12, 6)
+        assertEquals("2026-12-06 是周日", java.time.DayOfWeek.SUNDAY, sunday.dayOfWeek)
+        val week = WeekMath.weekIndexAt(weekOne, sunday)
+        assertEquals("12-06 应算第 13 周", 13, week)
+        // 同一 ISO 周的周一到周日必须同属第 13 周（周日绝不跳 N+1）
+        val monday = LocalDate.of(2026, 11, 30)
+        assertEquals("11-30 是周一", java.time.DayOfWeek.MONDAY, monday.dayOfWeek)
+        (0L..6L).forEach { offset ->
+            val day = monday.plusDays(offset)
+            assertEquals("第 13 周内 $day 必须算第 13 周", 13, WeekMath.weekIndexAt(weekOne, day))
+        }
+        assertEquals("下周一才进入第 14 周", 14, WeekMath.weekIndexAt(weekOne, monday.plusDays(7)))
+    }
+
+    @Test
+    fun `第 1 周周一到周日同属第 1 周`() {
+        (0L..6L).forEach { offset ->
+            val day = weekOne.plusDays(offset)
+            assertEquals("第 1 周内 $day 必须算第 1 周", 1, WeekMath.weekIndexAt(weekOne, day))
+        }
+        assertEquals("第 2 周周一", 2, WeekMath.weekIndexAt(weekOne, weekOne.plusDays(7)))
+    }
+
+    @Test
+    fun `非周一开学日也要对齐到周一再算周次`() {
+        // 周日传入（2026-09-06）：ISO 周（周一~周日）以该周周一 08-31 为第 1 周周一；
+        // 08-31..09-06 同属第 1 周，09-07..09-13 同属第 2 周（与 WeekAlignment 口径一致）。
+        val sundayStart = LocalDate.of(2026, 9, 6)
+        assertEquals("08-31 周一属第 1 周", 1, WeekMath.weekIndexAt(sundayStart, LocalDate.of(2026, 8, 31)))
+        assertEquals("09-06 周日仍属第 1 周", 1, WeekMath.weekIndexAt(sundayStart, sundayStart))
+        assertEquals("09-07 次日周一进入第 2 周", 2, WeekMath.weekIndexAt(sundayStart, LocalDate.of(2026, 9, 7)))
+        assertEquals("09-13 周日仍属第 2 周（绝不跨周到第 3 周）", 2, WeekMath.weekIndexAt(sundayStart, LocalDate.of(2026, 9, 13)))
+        assertEquals("09-14 下周一进入第 3 周", 3, WeekMath.weekIndexAt(sundayStart, LocalDate.of(2026, 9, 14)))
+
+        // 周二开学（2026-09-01）：对齐后基准是 08-31 周一，08-31..09-06 同属第 1 周
+        val tuesdayStart = LocalDate.of(2026, 9, 1)
+        assertEquals("周二开学日属第 1 周", 1, WeekMath.weekIndexAt(tuesdayStart, tuesdayStart))
+        (0L..6L).forEach { offset ->
+            val day = LocalDate.of(2026, 8, 31).plusDays(offset)
+            assertEquals("周二基准下 $day 仍算第 1 周", 1, WeekMath.weekIndexAt(tuesdayStart, day))
+        }
+        assertEquals("周二基准下周日不跳周", 1, WeekMath.weekIndexAt(tuesdayStart, LocalDate.of(2026, 9, 6)))
+        assertEquals("下周一进入第 2 周", 2, WeekMath.weekIndexAt(tuesdayStart, LocalDate.of(2026, 9, 7)))
+    }
+
+    @Test
+    fun `非周一开学日的 dateOf 也对齐到周一`() {
+        // 周日传入（09-06）：对齐到所在 ISO 周周一 08-31，第 1 周 = 08-31..09-06，第 2 周 = 09-07..09-13
+        val sundayStart = LocalDate.of(2026, 9, 6)
+        assertEquals(LocalDate.of(2026, 8, 31), WeekMath.dateOf(sundayStart, 1, 1, WeekStartDay.MONDAY))
+        assertEquals(LocalDate.of(2026, 9, 6), WeekMath.dateOf(sundayStart, 1, 7, WeekStartDay.MONDAY))
+        assertEquals(LocalDate.of(2026, 9, 13), WeekMath.dateOf(sundayStart, 2, 7, WeekStartDay.MONDAY))
+        // 周二开学日（09-01）：同样对齐到 08-31 周一，第 2 周周日是 09-13
+        val tuesdayStart = LocalDate.of(2026, 9, 1)
+        assertEquals(LocalDate.of(2026, 9, 13), WeekMath.dateOf(tuesdayStart, 2, 7, WeekStartDay.MONDAY))
+    }
+
+    @Test
+    fun `HuelSemester_status 在周日边界一致`() {
+        // 2026-12-06 周日：仍是第 13 周（IN_TERM），不能变成假期/下一周
+        val sunday = LocalDate.of(2026, 12, 6)
+        val sundayStatus = HuelSemester.status(
+            weekOneStart = weekOne,
+            totalWeeks = 20,
+            today = sunday,
+            needsConfirmation = false,
+        )
+        assertEquals("周日仍是学期中", HuelSemester.Phase.IN_TERM, sundayStatus.phase)
+        assertEquals("周日显示周次不跳周", 13, sundayStatus.displayWeek)
+        assertEquals("周日原始周次不跳周", 13, sundayStatus.rawWeek)
+
+        // 周三开学日（09-09）：同周周日（09-13）仍属第 1 周，不因周中开学而在周日多跳一周
+        val wednesdayStartStatus = HuelSemester.status(
+            weekOneStart = LocalDate.of(2026, 9, 9),
+            totalWeeks = 20,
+            today = LocalDate.of(2026, 9, 13),
+            needsConfirmation = false,
+        )
+        assertEquals("周三开学基准下同周周日 09-13 仍是第 1 周", 1, wednesdayStartStatus.displayWeek)
+        assertEquals("且仍是学期中", HuelSemester.Phase.IN_TERM, wednesdayStartStatus.phase)
+    }
+
+    @Test
     fun `周一起算的偏移量`() {
         assertEquals(0, WeekMath.offsetOf(1, WeekStartDay.MONDAY))
         assertEquals(6, WeekMath.offsetOf(7, WeekStartDay.MONDAY))

@@ -10,6 +10,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +48,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -51,7 +58,6 @@ import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
-import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
@@ -108,6 +114,8 @@ fun EmbeddedWebViewScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceColorArgb = surfaceColor.toArgb()
     val resolvedPoolKey = poolKey ?: url
     val currentUrl by rememberUpdatedState(url)
     val currentOnPageFinished by rememberUpdatedState(onPageFinished)
@@ -147,6 +155,8 @@ fun EmbeddedWebViewScreen(
     // 加载进度（100 = 完成；复用已有页面时在 obtain 后立即同步为 webView.progress）；白屏探测
     var loadProgress by remember(resolvedPoolKey, poolGeneration) { mutableIntStateOf(0) }
     var blankDetected by remember(resolvedPoolKey) { mutableStateOf(false) }
+    // 首帧/重载不透明遮罩：页面真正画出内容前盖住旧帧与白底
+    var pageVisualReady by remember(resolvedPoolKey) { mutableStateOf(false) }
 
     fun markLoadStarted() {
         loadTimedOut = false
@@ -209,6 +219,7 @@ fun EmbeddedWebViewScreen(
                         // 连续两次空 且 加载进度已满 → 判白屏
                         if (emptyStreak >= 2 && loadProgress >= 100) {
                             blankDetected = true
+                            pageVisualReady = true
                             return@launch
                         }
                     }
@@ -266,9 +277,13 @@ fun EmbeddedWebViewScreen(
     }
 
     val webView = remember(resolvedPoolKey, poolGeneration) {
-        EmbeddedWebViewPool.obtain(context, resolvedPoolKey).apply {
+        EmbeddedWebViewPool.obtain(context, resolvedPoolKey, backgroundColorArgb = surfaceColorArgb).apply {
             // 复用池里已有页面时直接同步真实加载进度，避免 loadProgress=0 导致 15s 误判超时
             loadProgress = if (this.url != null) this.progress else 0
+            // 同 URL 复用秒出（不闪遮罩）；换 URL 或首开先遮罩掩盖旧帧/白底
+            pageVisualReady = this.url != null &&
+                EmbeddedWebViewPool.lastInitialUrl(resolvedPoolKey) == url &&
+                this.progress >= 80
             canGoBack = this.canGoBack()
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, startUrl: String?, favicon: Bitmap?) {
@@ -414,7 +429,33 @@ fun EmbeddedWebViewScreen(
                             }
                         }
                     }
+                    // 所有桥注入/定向跳转判定完毕：无需继续盖住页面时立即撑开遮罩
+                    if (!bridgeInFlight) {
+                        pageVisualReady = true
+                    }
                     super.onPageFinished(view, newUrl)
+                }
+
+                /**
+                 * 首帧内容已上屏（比 onPageFinished 更早，SPA 也能及时撕遮罩）。
+                 * 仍在桥注入中，或当前是即将被注入/定向跳转的过渡页时保持遮罩。
+                 */
+                override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
+                    val bridge = currentSessionBridge
+                    val bridgeToken = bridge?.tokenProvider()
+                    val bridgePending = bridge != null &&
+                        commitUrl?.contains("/plat/login") == true &&
+                        bridgeToken != null &&
+                        injectedToken[0] != bridgeToken &&
+                        injectionCount < 2
+                    val jumpPending = currentTargetUrlAfterLogin != null &&
+                        commitUrl != null &&
+                        currentLandingUrlMarkers.any { commitUrl.contains(it, ignoreCase = true) } &&
+                        targetJumps < 2
+                    if (!bridgeInFlight && !bridgePending && !jumpPending) {
+                        pageVisualReady = true
+                    }
+                    super.onPageCommitVisible(view, commitUrl)
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
@@ -457,6 +498,7 @@ fun EmbeddedWebViewScreen(
                         mainFrameFailed = true
                         loadActive = false
                         bridgeInFlight = false
+                        pageVisualReady = true
                     }
                     super.onReceivedError(view, request, error)
                 }
@@ -496,6 +538,7 @@ fun EmbeddedWebViewScreen(
             loadTimedOut = true
             loadActive = false
             bridgeInFlight = false
+            pageVisualReady = true
             logCardDebug("加载超时（15s 未达 onPageFinished）: $currentUrl")
         }
     }
@@ -505,6 +548,19 @@ fun EmbeddedWebViewScreen(
         if (!bridgeInFlight) return@LaunchedEffect
         delay(10_000L)
         bridgeInFlight = false
+        pageVisualReady = true
+    }
+
+    // 首帧遮罩安全兜底：异常跳转/事件缺失时 8s 后强制撑开，不让转圈卡死
+    LaunchedEffect(pageVisualReady, bridgeInFlight, resolvedPoolKey) {
+        if (pageVisualReady && !bridgeInFlight) return@LaunchedEffect
+        delay(8_000L)
+        pageVisualReady = true
+    }
+
+    // 主题/深浅色切换时同步 WebView 底色，避免加载间隙或半透明帧露出白底
+    LaunchedEffect(webView, surfaceColorArgb) {
+        webView.setBackgroundColor(surfaceColorArgb)
     }
 
     // 首次进入 / 目标 URL 变化加载；切 Tab 回来若初始 URL 未变且页面已加载则直接复用不刷新；
@@ -521,6 +577,7 @@ fun EmbeddedWebViewScreen(
                 bridgeInFlight = false
                 injectionCount = 0
                 injectedToken[0] = null
+                pageVisualReady = false
                 EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
                 markLoadStarted()
                 webView.loadUrl(url)
@@ -531,6 +588,7 @@ fun EmbeddedWebViewScreen(
                 blankDetected = false
                 loadTimedOut = false
                 bridgeInFlight = false
+                pageVisualReady = false
                 markLoadStarted()
                 if (webView.url == null) {
                     EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
@@ -545,6 +603,7 @@ fun EmbeddedWebViewScreen(
                 blankDetected = false
                 loadTimedOut = false
                 bridgeInFlight = false
+                pageVisualReady = false
                 EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
                 markLoadStarted()
                 webView.loadUrl(url)
@@ -596,10 +655,9 @@ fun EmbeddedWebViewScreen(
         }
     }
 
-    // 底部留白取 max(imeBottom, navigationBarsBottom, dockClearance)，杜绝软键盘遮挡与双重留白
+    // 底部留白取 max(imeBottom, navigationBarsBottom)；本页始终隐藏悬浮 Dock，无需再叠加 dock 余量
     val bottomInsets = WindowInsets.ime
         .union(WindowInsets.navigationBars)
-        .union(WindowInsets(bottom = LocalDockClearance.current))
         .only(WindowInsetsSides.Bottom)
 
     Box(
@@ -652,22 +710,13 @@ fun EmbeddedWebViewScreen(
                     )
                 }
 
-                // 桥注入进行中：遮住登录页（防闪现），显示轻量加载态
-                if (bridgeInFlight) {
-                    Box(
-                        Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            androidx.compose.material3.CircularProgressIndicator()
-                            Text(
-                                "正在进入…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
+                // 首帧/桥注入不透明遮罩：主题底色盖住登录页闪现与白底（入场无动画，退场 180ms 淡出）
+                EmbeddedLoadingOverlay(
+                    visible = (!pageVisualReady || bridgeInFlight) &&
+                        !mainFrameFailed && !loadTimedOut && !blankDetected,
+                    surfaceColor = surfaceColor,
+                    bridgeInFlight = bridgeInFlight,
+                )
 
                 // 加载进度条（SPA 分包慢时给反馈，100% 后消失）
                 if (loadProgress in 1..99) {
@@ -768,6 +817,44 @@ fun EmbeddedWebViewScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 内嵌 WebView 不透明加载遮罩。
+ *
+ * 单独抽成非 [androidx.compose.foundation.layout.ColumnScope] 上下文，
+ * 以免误调 `ColumnScope.AnimatedVisibility` 重载。
+ */
+@Composable
+private fun EmbeddedLoadingOverlay(
+    visible: Boolean,
+    surfaceColor: androidx.compose.ui.graphics.Color,
+    bridgeInFlight: Boolean,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = EnterTransition.None,
+        exit = fadeOut(tween(180)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(surfaceColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                if (bridgeInFlight) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        "正在进入…",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }

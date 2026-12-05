@@ -24,6 +24,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,7 +69,7 @@ fun SubjectPickerSheet(
     }.collectAsStateWithLifecycle()
 
     // 预选中：优先按 id 命中，退一步按名字命中（id 可能来自别的设备的旧记录）
-    var selectedId by remember(initialTagId, initialTagName) { mutableStateOf(initialTagId ?: 0L) }
+    var selectedId by remember(initialTagId, initialTagName) { mutableLongStateOf(initialTagId ?: 0L) }
     var selectedName by remember(initialTagId, initialTagName) { mutableStateOf(initialTagName) }
 
     var creating by remember { mutableStateOf(false) }
@@ -87,7 +88,7 @@ fun SubjectPickerSheet(
         ) {
             Text("这次学什么", style = MaterialTheme.typography.titleMedium)
             Text(
-                text = "选一个科目，专注时长会记到它名下；不选就记到「${FocusStats.DEFAULT_SUBJECT}」。",
+                text = "不选则记为「${FocusStats.DEFAULT_SUBJECT}」",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

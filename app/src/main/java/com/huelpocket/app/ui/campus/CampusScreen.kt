@@ -29,10 +29,12 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MeetingRoom
+import androidx.compose.material.icons.filled.NotificationImportant
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -64,10 +66,15 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.data.prefs.UiPrefs
+import com.huelpocket.app.data.prefs.isDefaultHomeLayout
+import com.huelpocket.app.reminder.CLASS_REMINDER_LEAD_OPTIONS
+import com.huelpocket.app.ui.schedule.ClassReminderSheet
 import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.today.HomeLayoutSheet
 import kotlinx.coroutines.launch
 
 /**
@@ -123,6 +130,13 @@ fun CampusScreen(
     val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
     val showDot = AppUpdate.shouldShowDot(currentVersion, remoteRelease?.version, mutedVersion)
     var showUpdateDialog by remember { mutableStateOf(false) }
+
+    // 首页布局：与课表日视图右上角共用同一个弹窗，副标题直接给出当前摘要
+    var showHomeLayoutSheet by remember { mutableStateOf(false) }
+    // 上课提醒：设置页与这里共用同一份核心内容（底部弹窗版）
+    var showClassReminderSheet by remember { mutableStateOf(false) }
+    val uiPrefs by AppGraph.uiPrefsStore.flow
+        .collectAsStateWithLifecycle(initialValue = UiPrefs())
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("设置") }) },
@@ -187,12 +201,10 @@ fun CampusScreen(
                         onOpenLogin,
                     )
                 } else {
-                    val accountLabel = profile?.xh?.takeIf { it.isNotBlank() }
-                        ?: storedAccount?.takeIf { it.isNotBlank() }
                     Entry(
                         Icons.Filled.Person,
                         "账号",
-                        if (accountLabel != null) "已登录（$accountLabel）· 切换账号或退出" else "已登录 · 切换账号或退出",
+                        "切换账号或退出",
                         { showAccountDialog = true },
                     )
                 }
@@ -219,10 +231,31 @@ fun CampusScreen(
                 Entry(
                     Icons.Filled.Schedule,
                     "节次时间与开学日期",
-                    "查看 13 节作息，确认教学周起点",
+                    "作息时间与教学周",
                     onOpenDisplaySettings,
                 )
-                Entry(Icons.Filled.Palette, "主题", "灰玻璃黑白默认，其他配色可选", onOpenAppearance)
+                Entry(Icons.Filled.Palette, "外观与主题", "调色盘与深浅色", onOpenAppearance)
+                Entry(
+                    Icons.Filled.NotificationImportant,
+                    "上课提醒",
+                    // 副标题直接给结论：不用点进去就知道提醒是开是关、提前多少
+                    if (!uiPrefs.classReminderEnabled) {
+                        "已关闭"
+                    } else {
+                        "提前 ${uiPrefs.classReminderLeadMinutes} 分钟提醒"
+                    },
+                    { showClassReminderSheet = true },
+                )
+                Entry(
+                    Icons.Filled.Tune,
+                    "首页布局",
+                    if (isDefaultHomeLayout(uiPrefs.homeModuleOrder, uiPrefs.hiddenHomeModules)) {
+                        "默认 ${uiPrefs.homeModuleOrder.size} 个模块"
+                    } else {
+                        "已显示 ${uiPrefs.visibleHomeModules.size}/${uiPrefs.homeModuleOrder.size} 个模块"
+                    },
+                    { showHomeLayoutSheet = true },
+                )
             }
 
             GroupTitle("系统")
@@ -234,7 +267,7 @@ fun CampusScreen(
                     if (showDot) {
                         "发现新版本 v${remoteRelease?.version} · 点击查看"
                     } else {
-                        "当前 v$currentVersion · 点这里手动检查"
+                        "当前 v$currentVersion"
                     },
                     { showUpdateDialog = true },
                     badge = showDot,
@@ -256,7 +289,7 @@ fun CampusScreen(
                     buildString {
                         append("当前已登录")
                         if (accountLabel != null) append("（$accountLabel）")
-                        append("。退出或切换账号将清除本机保存的教务会话、自动续登凭证与教务网页 Cookie。")
+                        append("。退出将清除本机登录状态。")
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -291,6 +324,20 @@ fun CampusScreen(
                     }
                 }
             },
+        )
+    }
+
+    if (showHomeLayoutSheet) {
+        HomeLayoutSheet(
+            uiPrefs = uiPrefs,
+            onDismiss = { showHomeLayoutSheet = false },
+        )
+    }
+
+    if (showClassReminderSheet) {
+        ClassReminderSheet(
+            uiPrefs = uiPrefs,
+            onDismiss = { showClassReminderSheet = false },
         )
     }
 

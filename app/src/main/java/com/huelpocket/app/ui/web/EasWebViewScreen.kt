@@ -9,6 +9,11 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,10 +31,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -39,6 +46,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -50,11 +58,11 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
-import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -148,7 +156,7 @@ private const val EAS_COOKIE_URL = "https://xk.huel.edu.cn/jwglxt"
 fun EasWebViewScreen(
     title: String,
     url: String,
-    subtitle: String = "数据来自教务系统官方页面",
+    subtitle: String? = null,
     onBack: (() -> Unit)? = null,
 ) {
     // 全屏教务 WebView 期间隐藏底部悬浮 Dock
@@ -156,10 +164,14 @@ fun EasWebViewScreen(
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    val surfaceColorArgb = surfaceColor.toArgb()
     var canGoBack by remember { mutableStateOf(false) }
     var mainFrameFailed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var sessionReloading by remember { mutableStateOf(false) }
+    // 首帧/重载/自动重登不透明遮罩：页面真正画出内容前用主题底色盖住旧帧与白底
+    var pageVisualReady by remember { mutableStateOf(false) }
     // 主线程同步防重入标记：beginLogin 异步往返期间若再次触发 onPageFinished，绝不重置守卫或并发重登
     val reloginInFlight = remember(url) { booleanArrayOf(false) }
     // 自动重登每屏只做一次：注入失败（密码已改/会话服务异常）时避免无限重载
@@ -217,8 +229,13 @@ fun EasWebViewScreen(
         return lastInjected != null && lastInjected != sessionId
     }
 
+    // 已发起加载的 URL 去重表（[0]）；与 webView 同生命周期
+    val lastDispatchedUrl = remember(url, poolGeneration) { arrayOfNulls<String>(1) }
+
     val webView = remember(url, poolGeneration) {
-        EmbeddedWebViewPool.obtain(context, EAS_POOL_KEY).apply {
+        EmbeddedWebViewPool.obtain(context, EAS_POOL_KEY, backgroundColorArgb = surfaceColorArgb).apply {
+            // 池复用：已加载好的页面二次打开秒出，不闪遮罩（首开/换页则为 false）
+            pageVisualReady = this.url != null && this.progress >= 80
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
@@ -232,6 +249,10 @@ fun EasWebViewScreen(
 
                 override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
                     installTypingGuardIfLoginPage(view, commitUrl)
+                    // 已画出首帧内容且不是在重登/换会话/登录页：立即撤遮罩，不等到 onPageFinished
+                    if (!reloginInFlight[0] && !sessionReloading && !isEasLoginPage(commitUrl)) {
+                        pageVisualReady = true
+                    }
                     super.onPageCommitVisible(view, commitUrl)
                 }
 
@@ -242,6 +263,8 @@ fun EasWebViewScreen(
                     // 仅当没有异步 beginLogin 协程在途时，才解除重载守卫（防异步期间二次 onPageFinished 并发重入）
                     if (!reloginInFlight[0]) {
                         sessionReloading = false
+                        // 无凭证/无重登流程需要手动登录：立即撤遮罩，不让转圈卡住
+                        pageVisualReady = true
                     }
 
                     // ① WebView → App：用户直接在官方页登录成功后，把页面自己拿到的会话
@@ -302,6 +325,8 @@ fun EasWebViewScreen(
                                         // 二次复核：重登往返期间用户可能已手动登录离开登录页，或已开始输入 → 放弃重载
                                         if (isEasLoginPage(view.url) && !hasUserInput(view)) {
                                             triggeredReload = true
+                                            pageVisualReady = false
+                                            lastDispatchedUrl[0] = url
                                             view.loadUrl(url)
                                         }
                                     }
@@ -338,7 +363,11 @@ fun EasWebViewScreen(
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame) mainFrameFailed = true
+                    if (request.isForMainFrame) {
+                        mainFrameFailed = true
+                        sessionReloading = false
+                        pageVisualReady = true
+                    }
                     super.onReceivedError(view, request, error)
                 }
             }
@@ -351,24 +380,53 @@ fun EasWebViewScreen(
      *
      * 已经停在已登录页面且会话没变时**绝不重载** —— 重载会丢滚动位置、
      * 丢表单输入，观感上就是「切个 Tab 回来页面自己刷了一遍」。
+     *
+     * 首帧去重：ON_RESUME 与 LaunchedEffect 会连续各调一次，此时 `webView.url` 仍为 null，
+     * 旧实现会连发两次 loadUrl（双请求 / 白闪 / 竞态）。现在交给 [shouldDispatchEasLoad] 卡死。
      */
     fun ensureSessionThenLoad() {
         val changed = injectSessionCookie(webView)
         val current = webView.url
-        if (current == null || (changed && isEasLoginPage(current))) {
+        if (shouldDispatchEasLoad(
+                currentWebViewUrl = current,
+                lastDispatchedUrl = lastDispatchedUrl[0],
+                targetUrl = url,
+                sessionChanged = changed,
+            )
+        ) {
+            pageVisualReady = false
+            lastDispatchedUrl[0] = url
             webView.loadUrl(url)
         }
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { ensureSessionThenLoad() }
 
-    androidx.compose.runtime.LaunchedEffect(url, reloadKey, poolGeneration) {
+    LaunchedEffect(url, reloadKey, poolGeneration) {
         if (reloadKey > 0) {
             mainFrameFailed = false
-            if (webView.url == null) ensureSessionThenLoad() else webView.reload()
+            pageVisualReady = false
+            if (webView.url == null) {
+                ensureSessionThenLoad()
+            } else {
+                lastDispatchedUrl[0] = webView.url
+                webView.reload()
+            }
         } else {
             ensureSessionThenLoad()
         }
+    }
+
+    // 主题/深浅色切换时同步 WebView 底色，避免加载间隙或半透明帧露出白底
+    LaunchedEffect(webView, surfaceColorArgb) {
+        webView.setBackgroundColor(surfaceColorArgb)
+    }
+
+    // 遮罩安全兜底：异常重定向 / 跳离主帧导致事件缺失时，8s 后强制撑开
+    LaunchedEffect(pageVisualReady, sessionReloading) {
+        if (pageVisualReady && !sessionReloading) return@LaunchedEffect
+        delay(8_000L)
+        pageVisualReady = true
     }
 
     // 返回优先级：网页历史 → 关闭二级页回所属 tab；绝不直接跳回总览
@@ -388,10 +446,9 @@ fun EasWebViewScreen(
         }
     }
 
-    // 底部留白取 max(imeBottom, navigationBarsBottom, dockClearance)，杜绝软键盘遮挡与双重留白
+    // 底部留白取 max(imeBottom, navigationBarsBottom)；本页始终隐藏悬浮 Dock，无需再叠加 dock 余量
     val bottomInsets = WindowInsets.ime
         .union(WindowInsets.navigationBars)
-        .union(WindowInsets(bottom = LocalDockClearance.current))
         .only(WindowInsetsSides.Bottom)
 
     Box(
@@ -415,8 +472,10 @@ fun EasWebViewScreen(
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
                         Text(title, style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(2.dp))
-                        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (!subtitle.isNullOrBlank()) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
                     }
                 }
             }
@@ -426,6 +485,14 @@ fun EasWebViewScreen(
                 key(webView) {
                     AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
                 }
+
+                // 不透明主题色加载遮罩：首帧/重载/自动重登期间盖住旧帧与白底（入场无动画，退场 180ms 淡出）
+                EasLoadingOverlay(
+                    visible = (!pageVisualReady || sessionReloading) && !mainFrameFailed,
+                    surfaceColor = surfaceColor,
+                    message = if (sessionReloading) "正在同步登录状态…" else "正在加载教务页面…",
+                )
+
                 if (mainFrameFailed) {
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         GlassCard(Modifier.fillMaxWidth()) {
@@ -448,9 +515,67 @@ fun EasWebViewScreen(
     }
 }
 
+/**
+ * 教务 WebView 不透明加载遮罩。
+ *
+ * 单独抽成非 [androidx.compose.foundation.layout.ColumnScope] 上下文，
+ * 以免误调 `ColumnScope.AnimatedVisibility` 重载。
+ */
+@Composable
+private fun EasLoadingOverlay(
+    visible: Boolean,
+    surfaceColor: androidx.compose.ui.graphics.Color,
+    message: String,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = EnterTransition.None,
+        exit = fadeOut(tween(180)),
+    ) {
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(surfaceColor),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator()
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
 /** 教务登录页（会话失效时会被踢到这里） */
 internal fun isEasLoginPage(url: String?): Boolean =
     url?.contains("login_slogin.html") == true
+
+/**
+ * 是否应该发起一次教务 `loadUrl(targetUrl)`（纯函数，便于单测锁定口径）。
+ *
+ * 背景：进入页面时 `LifecycleEventEffect(ON_RESUME)` 与 `LaunchedEffect` 会各调一次
+ * `ensureSessionThenLoad()`。首帧 `webView.url` 仍是 null，旧实现在两处都直接
+ * `loadUrl`，导致**双请求 + 白闪 + onPageFinished 竞态**。
+ *
+ * 判定：
+ * - `currentWebViewUrl == null && lastDispatchedUrl != targetUrl` → true（首次加载，去重后只发一次）；
+ * - `sessionChanged && isEasLoginPage(currentWebViewUrl)` → true（新会话覆盖登录页，需要刷新）；
+ * - 其余（页面已加载、或已发过同一目标 URL）→ false，杜绝重复 loadUrl。
+ */
+internal fun shouldDispatchEasLoad(
+    currentWebViewUrl: String?,
+    lastDispatchedUrl: String?,
+    targetUrl: String,
+    sessionChanged: Boolean,
+): Boolean {
+    if (currentWebViewUrl == null) return lastDispatchedUrl != targetUrl
+    return sessionChanged && isEasLoginPage(currentWebViewUrl)
+}
 
 /** 是否落在教务（xk.huel.edu.cn/jwglxt）页面 —— 业务页与登录页都算 */
 internal fun isEasJwglxtPage(url: String?): Boolean {

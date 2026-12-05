@@ -41,6 +41,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.BuildConfig
 import com.huelpocket.app.core.crypto.EncryptedPrefs
 import com.huelpocket.app.data.ecard.PangguaiClient
+import com.huelpocket.app.reminder.LaundryReminderScheduler
+import com.huelpocket.app.reminder.LaundryTimerLogic
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
@@ -117,6 +119,13 @@ data class PangguaiMineUiState(
     val localWashes: List<LocalWash> = emptyList(),
     /** 付款成功后的「关门」提示条；按订单号只显示一次 */
     val doorNotice: String? = null,
+    /**
+     * 自动开了倒计时的一次性提示（界面弹一次 Toast 后调 [PangguaiMineViewModel.consumeAutoStartedNotice] 清掉）。
+     *
+     * 放在 UI 状态而不是直接弹 Toast：ViewModel 拿不到 Activity context，
+     * 也避免在 IO 线程里触碰 UI。
+     */
+    val autoStartedNotice: String? = null,
 )
 
 /**
@@ -132,6 +141,7 @@ class PangguaiMineViewModel : ViewModel() {
 
     private val client = PangguaiClient()
     private var auth: PangguaiAuth? = null
+    private var observingWashes = false
     private val _state = MutableStateFlow(PangguaiMineUiState())
     val state: StateFlow<PangguaiMineUiState> = _state.asStateFlow()
 
@@ -141,6 +151,18 @@ class PangguaiMineViewModel : ViewModel() {
     /** 启动：恢复登录态（所有加密存储读取迁至 Dispatchers.IO，避免切到生活页首帧卡顿） */
     fun init(context: Context) {
         val appContext = context.applicationContext
+        if (!observingWashes) {
+            observingWashes = true
+            // 监听首页「洗衣倒计时」卡对 WashTimerStore 的顺延/结束操作，两边实时同步
+            viewModelScope.launch {
+                WashTimerStore.changes.collect {
+                    val latest = withContext(Dispatchers.IO) { WashTimerStore.read(appContext) }
+                    if (_state.value.localWashes != latest) {
+                        _state.value = _state.value.copy(localWashes = latest)
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             val (localWashes, token, phone) = withContext(Dispatchers.IO) {
                 // 迁移：把现存计时器的 orderNo 补写进订单台账（不重置计时器）
@@ -308,6 +330,8 @@ class PangguaiMineViewModel : ViewModel() {
     private fun autoStartTimers(context: Context, orders: List<PangguaiClient.ActiveOrder>) {
         val now = System.currentTimeMillis()
         var changed = false
+        // 本次新建的计时器：用于「已自动开始「xx」倒计时，预计 HH:mm 提醒取衣」提示
+        val started = mutableListOf<Pair<String, Long>>()
         orders.forEach { o ->
             val mode = o.mode.ifBlank { o.goodsName }
             if (mode.isBlank() || o.payTimeMillis <= 0) return@forEach
@@ -325,6 +349,7 @@ class PangguaiMineViewModel : ViewModel() {
                 startAt = now,
                 orderNo = o.orderNo,
             )
+            started += mode to (now + minutes * 60_000L)
             // 台账记 started：之后即使计时器被 prune 删除，也不会重复建
             OrderLedger.mark(context, o.orderNo, OrderLedger.STARTED)
             // 关门提醒只在「刚下单 10 分钟内」弹：首次观测最晚可能是付款后 6 小时，
@@ -340,7 +365,23 @@ class PangguaiMineViewModel : ViewModel() {
             changed = true
         }
         if (changed) {
-            _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
+            _state.value = _state.value.copy(
+                localWashes = WashTimerStore.read(context),
+                // 只提第一台：多台同时开时一句就够，剩下的在列表里看得到
+                autoStartedNotice = started.firstOrNull()?.let { (mode, endAt) ->
+                    "已自动开始「" + mode + "」倒计时，预计 " +
+                        LaundryTimerLogic.formatEndClock(endAt) + " 提醒取衣"
+                },
+            )
+            // 新建了自动计时 → 立即排自动洗衣闹钟（否则要等下一次轮询/重启才响）
+            LaundryReminderScheduler.rescheduleAutoWashes(context)
+        }
+    }
+
+    /** 消费「已自动开始倒计时」提示（界面弹过一次 Toast 后清零，不重复弹） */
+    fun consumeAutoStartedNotice() {
+        if (_state.value.autoStartedNotice != null) {
+            _state.value = _state.value.copy(autoStartedNotice = null)
         }
     }
 
@@ -390,6 +431,8 @@ class PangguaiMineViewModel : ViewModel() {
         if (timers.isEmpty()) return
         val map = PangguaiStore.readMachineGoods(context)
         var changed = false
+        // 闹钟是否需要重排：只有偏差 > 30 秒（或异常状态变化）才置 true，循环结束后只排一次
+        var alarmNeedsReschedule = false
         // 同一台机器可能挂多条计时器（换单/换模式），details 每轮只查一次，避免重复请求
         val detailCache = HashMap<Long, PangguaiClient.MachineDetail?>()
         timers.forEach { w ->
@@ -412,7 +455,15 @@ class PangguaiMineViewModel : ViewModel() {
             val busy = d.deviceErrorCode == 2 || d.deviceErrorMsg.contains("工作中")
             when {
                 d.remainSeconds > 0 -> {
-                    if (!w.abnormal) WashTimerStore.calibrate(context, w.orderNo, d.remainSeconds)
+                    if (!w.abnormal) {
+                        // 校准后拿 oldEndAt to newEndAt：偏差 ≤ 30 秒的轮询抖动不重排闹钟
+                        val shifted = WashTimerStore.calibrate(context, w.orderNo, d.remainSeconds)
+                        if (shifted != null &&
+                            LaundryTimerLogic.shouldRecalibrateAlarm(shifted.first, shifted.second)
+                        ) {
+                            alarmNeedsReschedule = true
+                        }
+                    }
                     changed = true
                 }
                 busy && System.currentTimeMillis() >= w.endAt() && !w.abnormal -> {
@@ -420,6 +471,8 @@ class PangguaiMineViewModel : ViewModel() {
                     // 台账标 abnormal：该订单永不再建（清掉计时器也不会复活）
                     OrderLedger.mark(context, w.orderNo, OrderLedger.ABNORMAL)
                     changed = true
+                    // 异常项不参与提醒，必须把可能已排的闹钟改到别的机器上
+                    alarmNeedsReschedule = true
                 }
                 !busy && System.currentTimeMillis() >= w.endAt() -> {
                     // 到点且机器空闲：台账记 done（保留 24h，防同单复活）
@@ -427,12 +480,18 @@ class PangguaiMineViewModel : ViewModel() {
                     if (w.abnormal) {
                         WashTimerStore.remove(context, w.id)
                         changed = true
+                        // 异常计时器被移除：提醒链上少了一台，需重排
+                        alarmNeedsReschedule = true
                     }
                 }
             }
         }
         if (changed) {
             _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
+        }
+        // 整个循环只排一次闹钟：校准每 15 秒跑一轮，逐条重排就是白屏刷 AlarmManager
+        if (alarmNeedsReschedule) {
+            LaundryReminderScheduler.rescheduleAutoWashes(context)
         }
     }
 
@@ -449,6 +508,40 @@ class PangguaiMineViewModel : ViewModel() {
     fun removeLocalTimer(context: Context, id: Long) {
         WashTimerStore.remove(context, id)
         _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
+        // 结束一台 = 提醒链上少了一台，立即重排（否则闹钟还会在旧时刻响一声）
+        LaundryReminderScheduler.rescheduleAutoWashes(context)
+    }
+
+    /** 顺延一条自动计时（「+5 分钟」）：改结束时刻后立即重排自动洗衣闹钟 */
+    fun extendLocalTimer(context: Context, id: Long, extraMinutes: Int = 5) {
+        WashTimerStore.extend(context, id, extraMinutes)
+        _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
+        LaundryReminderScheduler.rescheduleAutoWashes(context)
+    }
+
+    /**
+     * 从官方收银台（PayAct）切回前台后的短窗口追查。
+     *
+     * 为什么需要：付款成功后官方订单列表有延迟，付款页返回时 `order/list` 可能还是空的，
+     * 用户会看到「暂无使用洗衣机」。这里立即查一次，再在 3 秒 / 8 秒各补一次；
+     * 一旦自动开了计时器（或已存在计时器）就提前结束轮询，不做无意义的剩余请求。
+     *
+     * 全部包在 viewModelScope 里：页面销毁即取消，不会泄漏。
+     */
+    fun pollAfterPayment(context: Context) {
+        val appContext = context.applicationContext
+        val beforeIds = WashTimerStore.read(appContext).map { it.id }.toSet()
+        viewModelScope.launch {
+            // 0s / +3s / +5s（合计 0s / 3s / 8s）追查新订单；已有别的运行中洗衣机时也只认新 ID
+            val intervals = longArrayOf(0L, 3_000L, 5_000L)
+            for ((index, wait) in intervals.withIndex()) {
+                if (wait > 0L) delay(wait)
+                if (index > 0 && WashTimerStore.read(appContext).any { it.id !in beforeIds }) {
+                    return@launch
+                }
+                refresh(appContext)
+            }
+        }
     }
 
     /** 进行中的洗衣机订单：官方 orderType=3 是饮水/预付费单，名字带饮水/淋浴/吹风/烘干的一律排除 */
@@ -613,8 +706,7 @@ fun PangguaiLoginScreen(
             }
 
             Text(
-                "验证码由胖乖官方短信下发；App 只保存登录令牌（加密存储），不保存密码，" +
-                    "也不会代你下单或支付。",
+                "仅保存本地登录令牌，不代下单",
                 style = MaterialTheme.typography.bodySmall,
                 color = GlassTheme.colors.textTertiary,
             )

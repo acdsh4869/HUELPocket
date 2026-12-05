@@ -71,9 +71,15 @@ object WeekMath {
 
     /**
      * 今天属于第几周（1 起）。开学前会返回 0 或负数，调用方自己钳进合法区间。
+     *
+     * ⚠️ 必须先把 `weekOneStart` 对齐到该周周一再算：教务校历/用户设置的开学日期
+     * 可能落在周中（周日、周二…）。旧实现直接用原始日期做除法，周日开学的学期
+     * 会把周日算成下一周的第 1 天 → 「周日有课却显示成下周/本周空着」。
+     * 对齐后周一~周日严格同属一个 ISO 周，周日绝不提前跳周。
      */
     fun weekIndexAt(weekOneStart: LocalDate, today: LocalDate): Int {
-        val days = ChronoUnit.DAYS.between(weekOneStart, today)
+        val baseMonday = startOfWeek(weekOneStart, WeekStartDay.MONDAY)
+        val days = ChronoUnit.DAYS.between(baseMonday, today)
         return Math.floorDiv(days, 7L).toInt() + 1
     }
 
@@ -83,7 +89,7 @@ object WeekMath {
         week: Int,
         weekday: Int,
         startDay: WeekStartDay,
-    ): LocalDate = weekOneStart
+    ): LocalDate = startOfWeek(weekOneStart, startDay)
         .plusWeeks((week - 1).toLong())
         .plusDays(offsetOf(weekday, startDay).toLong())
 

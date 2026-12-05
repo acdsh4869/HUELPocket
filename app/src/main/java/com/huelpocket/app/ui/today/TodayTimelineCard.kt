@@ -55,6 +55,7 @@ import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.schedule.CourseDetailTarget
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -64,6 +65,18 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+
+/**
+ * 同 [runCatching]，但**不吞掉 [kotlinx.coroutines.CancellationException]**：
+ * 协程取消必须向上传播，否则 `loadJob?.cancel()` 失效，旧的一轮会把新状态覆盖回去。
+ */
+private inline fun <T> runCatchingCancellable(fallback: T, block: () -> T): T = try {
+    block()
+} catch (cancelled: kotlinx.coroutines.CancellationException) {
+    throw cancelled
+} catch (_: Throwable) {
+    fallback
+}
 
 /** 「今天」时间轴的界面状态 */
 data class TodayTimelineUi(
@@ -101,13 +114,17 @@ class TodayTimelineViewModel : ViewModel() {
     /** 最近一次加载出的当日课程列表，供前景整分 ticker 轻量刷新 nowMin / nextHint */
     private var cachedCourses: List<TimelineEntry> = emptyList()
 
+    /** 正在跑的加载任务：reload() 频繁触发时先取消上一轮，避免并发查库互相覆盖状态 */
+    private var loadJob: Job? = null
+
     init {
-        viewModelScope.launch { load() }
+        reload()
     }
 
     /** 从课表/专注页切回来时调用 —— 时间轴是会变的 */
     fun reload() {
-        viewModelScope.launch { load() }
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch { load() }
     }
 
     /** 前景整分对齐刷新：仅更新当前分钟与下一节/进行中提示，不重复查库 */
@@ -130,17 +147,18 @@ class TodayTimelineViewModel : ViewModel() {
         val naturalDayEnd = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
         // 本科 + 研究生统一口径：研究生账号没有学期行，也要能看到今天的课
-        val sessions = runCatching {
+        val sessions = runCatchingCancellable(emptyList<Session>()) {
             com.huelpocket.app.data.repo.TodayTimetable
                 .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today)
-        }.getOrDefault(emptyList())
+        }
         val periods = AppGraph.periodSettingsStore.periods()
 
         // 时间轴专注记录严格按自然日 [today 00:00, tomorrow 00:00) 截断，
         // 避免凌晨 00:00–03:59 把昨天的专注投影到今天时间轴上（保留跨零点延续到今天的尾部片段）。
         val queryFrom = naturalDayStart - 6 * 3_600_000L
-        val records = runCatching { AppGraph.focusRepository.recordsSince(queryFrom) }
-            .getOrDefault(emptyList())
+        val records = runCatchingCancellable(emptyList<com.huelpocket.app.domain.FocusRecord>()) {
+            AppGraph.focusRepository.recordsSince(queryFrom)
+        }
             .filter { record ->
                 if (record.phase != Phase.FOCUS) return@filter false
                 val endMs = maxOf(record.endedAt, record.startedAt + record.actualSeconds * 1_000L)
@@ -166,12 +184,12 @@ class TodayTimelineViewModel : ViewModel() {
             .sortedBy { it.startMin }
 
         // 明天的课概览：没课的空态给"明天第一节"，有课的日子给"明天 N 节"脚注
-        val tomorrowEntries = runCatching {
+        val tomorrowEntries = runCatchingCancellable(emptyList<TimelineEntry>()) {
             com.huelpocket.app.data.repo.TodayTimetable
                 .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today.plusDays(1))
                 .mapNotNull { courseEntry(it, periods, null, emptyMap()) }
                 .sortedBy { it.startMin }
-        }.getOrDefault(emptyList())
+        }
         val tomorrowHint = if (courseEntries.isEmpty()) {
             tomorrowEntries.firstOrNull()
                 ?.let { "明天 ${TodayTimeline.clock(it.startMin)}《${it.title}》" }

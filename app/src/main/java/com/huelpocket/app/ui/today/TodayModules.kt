@@ -100,11 +100,6 @@ fun TodayCustomScheduleCard(
                     }
                 }
             }
-            Text(
-                text = "这些是你自己在课表里加的日程，点进去可以改时间或删掉。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

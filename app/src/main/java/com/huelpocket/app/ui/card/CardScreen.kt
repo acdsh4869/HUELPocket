@@ -13,8 +13,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -33,6 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -300,6 +302,33 @@ internal fun cardStatusText(expiredDate: String?, lost: Boolean): String = when 
     else -> "正常"
 }
 
+/**
+ * 卡状态的**展示语义**（纯枚举，不碰 Compose）：决定圆点与胶囊用哪套语义色。
+ *
+ * 与 [cardStatusText] 一一对应，抽出来是为了能单测配色分支、也让 UI 侧不再拼字符串比较。
+ */
+internal enum class CardVisualStatus {
+    /** 正常使用中 */
+    NORMAL,
+
+    /** 已过期（expdate 已到/已过） */
+    EXPIRED,
+
+    /** 已挂失 */
+    LOST,
+}
+
+/**
+ * 由原始字段算出展示语义（纯函数，单测友好）。
+ *
+ * 优先级与 [cardStatusText] 严格一致：已挂失 > 已过期 > 正常。
+ */
+internal fun cardVisualStatusOf(expiredDate: String?, lost: Boolean): CardVisualStatus = when {
+    lost -> CardVisualStatus.LOST
+    expiredDate?.takeIf { it.isNotBlank() }?.let { isExpiredDate(it) } == true -> CardVisualStatus.EXPIRED
+    else -> CardVisualStatus.NORMAL
+}
+
 /** expdate 形如 2027-09-01 / 20270901，宽松解析到「天」级别比较 */
 private fun isExpiredDate(expdate: String): Boolean = runCatching {
     val digits = expdate.filter { it.isDigit() }
@@ -317,7 +346,7 @@ private fun isExpiredDate(expdate: String): Boolean = runCatching {
  * 组内不再堆叠多张同权重的 GlassCard。
  *
  * 三态齐全：加载中进度；无 token / 会话失效 → 引导去官方页登录一次（App 内无登录表单）；
- * 有数据（含缓存）→ 余额 / 卡状态（同行右侧一个 Logout 图标 = 清除登录）
+ * 有数据（含缓存）→ 余额 / 卡状态（纯展示的语义色胶囊）
  * + 缓存与失败标注 + 重试。有效期不再占一行（expiredDate 仍参与卡状态计算）。
  * 金额只读展示 —— 充值/缴费/挂失一律走「进入官方页面」整行。
  * 下拉刷新由宿主（生活页）的 PullToRefreshBox 承担，这里只渲染内容。
@@ -396,13 +425,12 @@ fun LifeCardSection(
                 TableDivider()
                 TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
                 TableDivider()
-                // 卡状态与清除登录合并成一行；有效期不再占行，expiredDate 仍参与 cardStatusText
-                StatusRowWithLogout(
+                // 卡状态纯展示行：只显示标签 + 语义色圆点 + 胶囊，右侧不再挂「清除登录」图标
+                // （那个图标没有视觉反馈、语义模糊；CardViewModel.clearSession() 保留给设置页/引导卡用）
+                CardStatusRow(
                     label = "卡状态",
-                    value = cardStatusText(state.expiredDate, state.lost),
-                    onClick = { vm.clearSession() },
+                    status = cardVisualStatusOf(state.expiredDate, state.lost),
                 )
-
                 // 表脚：缓存标注 / 会话失效 / 失败重试（清除登录已上移到卡状态行）
                 Column(
                     Modifier
@@ -410,21 +438,21 @@ fun LifeCardSection(
                         .padding(horizontal = 16.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    if (state.fromCache) {
+                    if (state.needsRelogin) {
+                        // 会话失效优先：只留一行，避免与缓存提示叠成两行重复
                         Text(
-                            "数据可能延迟（展示的是上次查询结果）",
+                            "登录已过期，当前显示缓存数据",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = GlassTheme.colors.textSecondary,
+                        )
+                    } else if (state.fromCache) {
+                        Text(
+                            "数据可能延迟",
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassTheme.colors.textTertiary,
                         )
                     }
-                    if (state.needsRelogin) {
-                        // 有缓存但 token 失效：提示去官方页重新登录一次
-                        Text(
-                            "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textSecondary,
-                        )
-                    } else if (state.lastQueryFailed) {
+                    if (state.lastQueryFailed && !state.needsRelogin) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -493,16 +521,35 @@ private fun NavRow(icon: ImageVector, label: String, onClick: () -> Unit) {
 }
 
 /**
- * 卡状态行：左侧「卡状态 + 取值」，右侧一个 Logout 图标按钮承担原来的「清除登录」文字行。
- * IconButton 自带 48dp 触控区，图标本身只有 22dp，不抢主操作的视觉权重。
+ * 卡状态行：纯展示语义组件。
+ *
+ * 左「标签」右「状态胶囊」——胶囊 = 语义色圆点 + 低透明度同色底 + 清晰文字，
+ * 三个状态各用一套 [GlassTheme.colors] 语义色（禁止硬编码色值）：
+ *  · 正常 → [GlassTheme.colors.positive]（语义绿）
+ *  · 已过期 → 警告色：glass-ui 目前没有 warning token，取 [MaterialTheme.colorScheme.tertiary]
+ *  · 已挂失 → [GlassTheme.colors.danger]（警示红）
+ *
+ * 文字一律用 [GlassTheme.colors.textPrimary]（不直接拿语义色当正文色）：
+ * 浅色模式下正绿/警告橙在白玻璃上做小字号正文对比度不够，深色模式下同样偏刺眼；
+ * 把语义色只用在圆点与 14% 底上，文字保持一级色 → 浅色与深色模式都可读。
  */
 @Composable
-private fun StatusRowWithLogout(label: String, value: String, onClick: () -> Unit) {
+private fun CardStatusRow(label: String, status: CardVisualStatus) {
+    val accent = when (status) {
+        CardVisualStatus.NORMAL -> GlassTheme.colors.positive
+        CardVisualStatus.EXPIRED -> MaterialTheme.colorScheme.tertiary
+        CardVisualStatus.LOST -> GlassTheme.colors.danger
+    }
+    val text = when (status) {
+        CardVisualStatus.NORMAL -> "正常"
+        CardVisualStatus.EXPIRED -> "已过期"
+        CardVisualStatus.LOST -> "已挂失"
+    }
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 48.dp)
-            .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -512,18 +559,26 @@ private fun StatusRowWithLogout(label: String, value: String, onClick: () -> Uni
             color = GlassTheme.colors.textSecondary,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            value,
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-            color = GlassTheme.colors.textPrimary,
-        )
-        IconButton(onClick = onClick) {
-            Icon(
-                Icons.AutoMirrored.Filled.Logout,
-                contentDescription = "清除登录",
-                tint = GlassTheme.colors.textTertiary,
-                modifier = Modifier.size(22.dp),
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(percent = 50))
+                .background(accent.copy(alpha = 0.14f))
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            // 圆点：实心语义色，作为状态的第一眼识别锚点
+            Box(
+                Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+            Text(
+                text,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = FontWeight.Medium,
+                color = GlassTheme.colors.textPrimary,
             )
         }
     }

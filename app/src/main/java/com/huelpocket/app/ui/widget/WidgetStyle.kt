@@ -5,17 +5,13 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.widget.RemoteViews
 import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.huelpocket.app.R
 import com.huelpocket.app.data.prefs.CourseColorMode
 import com.huelpocket.app.data.prefs.DarkMode
-import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
-import com.huelpocket.app.ui.theme.MaterialYouScheme
-import com.huelpocket.app.ui.theme.neutralGlassColorScheme
+import com.huelpocket.app.ui.theme.resolveAppColorScheme
 
 /** 小组件实际用到的几个颜色（都由 App 的主题算出来，不是另挑一套） */
 data class WidgetColors(
@@ -39,7 +35,7 @@ data class WidgetColors(
  * 组件真正显示的颜色是**从 App 当前主题算出来的**：
  *
  * ```
- * UiPrefs.themePreset + UiPrefs.darkMode  →  ColorScheme  →  bg / text / dim / accent
+ * UiPrefs.themeStyle + UiPrefs.colorPalette + UiPrefs.darkMode  →  ColorScheme  →  bg / text / dim / accent
  * ```
  *
  * 主题预设那一套已经有现成的实现（`ui/theme/MaterialYouScheme`，和 App 内部完全同一个来源），
@@ -70,32 +66,22 @@ object WidgetStyle {
     }
 
     /**
-     * 当前主题的整套配色。
-     *
-     * 显式区分默认 [ThemePreset.GLASS]（灰玻璃黑白主题，复用 `Theme.kt` 的 [neutralGlassColorScheme]）
-     * 与 [ThemePreset.DYNAMIC]（Android 12+ 动态壁纸取色），其余预设按种子色生成 M3 配色。
+     * 当前主题的整套配色：与 `Theme.kt` 共用同一份 [resolveAppColorScheme]，
+     * 统一消费 `(prefs.themeStyle, prefs.colorPalette, dark)`，确保 App 与桌面小组件 100% 同源。
      */
-    fun scheme(context: Context, prefs: UiPrefs, dark: Boolean): ColorScheme = when (prefs.themePreset) {
-        ThemePreset.GLASS -> neutralGlassColorScheme(dark)
-        ThemePreset.DYNAMIC ->
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        else -> {
-            val seed = prefs.themePreset.seedArgb
-            if (seed == null) {
-                neutralGlassColorScheme(dark)
-            } else {
-                MaterialYouScheme.fromSeed(seed, dark)
-            }
-        }
-    }
+    fun scheme(context: Context, prefs: UiPrefs, dark: Boolean): ColorScheme =
+        resolveAppColorScheme(
+            context = context,
+            palette = prefs.colorPalette,
+            dark = dark,
+        )
 
     fun colors(context: Context, prefs: UiPrefs): WidgetColors {
         val dark = isDark(context, prefs)
         val s = scheme(context, prefs, dark)
         val dim = s.onSurfaceVariant.toArgb()
         return WidgetColors(
-            // surfaceContainer：M3 里"卡片"那一层的容器色，比 surface 稍微实一点，
-            // 放在花花绿绿的壁纸上不会糊成一片
+            // surfaceContainer：M3 里“卡片”那一层的容器色，放在壁纸上清晰可读
             bg = s.surfaceContainer.toArgb(),
             text = s.onSurface.toArgb(),
             dim = dim,

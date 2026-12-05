@@ -11,11 +11,10 @@ import com.huelpocket.app.data.eas.ZhengFangEasClient
 import com.huelpocket.app.data.prefs.CardBalanceStore
 import com.huelpocket.app.data.prefs.CourseNoteStore
 import com.huelpocket.app.data.prefs.FocusPrefsStore
-import com.huelpocket.app.data.prefs.LoginPrefsStore
 import com.huelpocket.app.data.prefs.PeriodSettingsStore
 import com.huelpocket.app.data.prefs.PromptPlanStore
+import com.huelpocket.app.data.prefs.ScheduleOverrideStore
 import com.huelpocket.app.data.prefs.UiPrefsStore
-import com.huelpocket.app.data.room.RoomCatalog
 import com.huelpocket.app.data.repo.FocusRepository
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.core.net.HttpClients
@@ -92,8 +91,13 @@ object AppGraph {
     /** 节次作息唯一活跃数据源：设置页 / 课表 / 今天 / 小组件共用 */
     val periodSettingsStore: PeriodSettingsStore by lazy { PeriodSettingsStore(appContext) }
 
-    /** 登录流程的跨页面状态（目前只有"上一次发验证码的时刻"，用于冷却倒计时接着算） */
-    val loginPrefsStore: LoginPrefsStore by lazy { LoginPrefsStore(appContext) }
+    /**
+     * 本地调课覆盖层（临时加课 / 调课 / 停课 + 长期调整）。
+     *
+     * 独立 DataStore（`schedule_overrides`），**不动 Room**：教务刷新只删 `source = eas` 的行，
+     * 用户的手动调整全部留在这一层，所以重同步后照样完好。
+     */
+    val scheduleOverrideStore: ScheduleOverrideStore by lazy { ScheduleOverrideStore(appContext) }
 
     /**
      * 校园卡余额的本地缓存。
@@ -102,9 +106,6 @@ object AppGraph {
      * 详见 `CardBalanceStore` 的注释。
      */
     val cardBalanceStore: CardBalanceStore by lazy { CardBalanceStore(appContext) }
-
-    /** 宿舍房间表（assets/rooms.json）：电费页的"选楼栋 → 选房间"用它 */
-    val roomCatalog: RoomCatalog by lazy { RoomCatalog(appContext) }
 
     val zhengFangClient: ZhengFangClient by lazy {
         ZhengFangClient(HttpClients.zhengfang, json) { tokenStore.zfSessionId }
@@ -167,7 +168,13 @@ object AppGraph {
     }
 
     val scheduleRepository: ScheduleRepository by lazy {
-        ScheduleRepository(db, zhengFangEasClient, authRepository, periodSettingsStore)
+        ScheduleRepository(
+            db = db,
+            eas = zhengFangEasClient,
+            auth = authRepository,
+            periodSettings = periodSettingsStore,
+            scheduleOverrideStore = scheduleOverrideStore,
+        )
     }
 
     val focusRepository: FocusRepository by lazy { FocusRepository(db) }

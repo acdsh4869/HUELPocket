@@ -392,7 +392,7 @@ fun PromptStandaloneScreen(
                         Spacer(Modifier.height(InnerGap))
 
                         Text(
-                            text = "听到第一声闭眼微休息 ${rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS} 秒，听到第二声后继续任务。",
+                            text = "第一声闭眼微休 ${rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS} 秒，第二声继续",
                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -464,14 +464,6 @@ fun PromptStandaloneScreen(
                                 ) { Text("停止") }
                             }
                         }
-
-                        Spacer(Modifier.height(InnerGap))
-
-                        Text(
-                            text = "结束后按实际计时生成专注记录（暂停不计入），计入首页专注足迹与科目统计。",
-                            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 18.sp),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        )
                     }
                 }
             }

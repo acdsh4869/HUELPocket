@@ -189,7 +189,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 )
                 LinkText(
                     segments = listOf(LinkSpan("acdsh4869/HUELPocket", REPO_URL)),
-                    style = BodyStyle(),
+                    style = bodyStyle(),
                 )
             }
 
@@ -264,7 +264,7 @@ private fun BulletItem(text: String) {
 /** 带加粗 / 链接片段的圆点项，`segments` 语义同 [LinkText] */
 @Composable
 private fun BulletItem(segments: List<Any>) {
-    BulletRow { LinkText(segments = segments, style = BodyStyle()) }
+    BulletRow { LinkText(segments = segments, style = bodyStyle()) }
 }
 
 @Composable
@@ -283,14 +283,14 @@ private fun BulletRow(content: @Composable () -> Unit) {
 
 /** 卡片正文统一样式：14sp + 22sp 行高 */
 @Composable
-private fun BodyStyle(): TextStyle =
+private fun bodyStyle(): TextStyle =
     MaterialTheme.typography.bodyMedium.copy(lineHeight = BodyLineHeight)
 
 @Composable
 private fun BodyText(text: String) {
     Text(
         text = text,
-        style = BodyStyle(),
+        style = bodyStyle(),
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }

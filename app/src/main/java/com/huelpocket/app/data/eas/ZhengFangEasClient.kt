@@ -83,6 +83,37 @@ class ZhengFangEasClient(
         val oldzc: String = "",          // 周次位图
         val oldjc: String = "",          // 起止周
         val jxbzc: String = "",          // 班级
+        // 星期名称（如 "星期日"）：部分响应只有 xqjmc 没有 xqj，或 xqj 为 "0" 表示周日，
+        // 只靠 xqj.toIntOrNull() 会把周日课整列丢掉。默认空串 = 完全兼容旧响应与单测。
+        val xqjmc: String = "",
+        // 周次文本（如 "1-16周"、"5周"、"1-15周(单)"、"1-4周,7-10周"）：
+        // oldzc 非数字/为 "0" 时靠它回退解析，避免整门课静默消失。
+        val zcd: String = "",
+    )
+
+    /**
+     * 实践 / 实验 / 周末集中排课的条目（响应里的 `sjkList`）。
+     *
+     * 这批课**不在 `kbList` 里**：周日实验课、集中实践周等只出现在这里，
+     * 旧实现直接忽略 → 「周日有课但课表不显示」。字段名与正方实测一致，
+     * 全部给空串默认值，缺字段的响应不会解析失败。
+     */
+    @Serializable
+    data class PracticeCourseItem(
+        val kcmc: String = "",           // 课程名
+        val kch: String = "",            // 课程号
+        val jxbmc: String = "",          // 教学班名
+        val jxb_id: String = "",         // 教学班 ID
+        val jc: String = "",             // 节次（如 "11-12节"）
+        val jcs: String = "",            // 节次（如 "11-12"）
+        val xqj: String = "",            // 星期几
+        val xqjmc: String = "",          // 星期名称（如 "星期日"）
+        val cdmc: String = "",           // 教室
+        val lh: String = "",             // 楼号
+        val oldzc: String = "",          // 周次位图
+        val zcd: String = "",            // 周次文本（如 "1-16周"）
+        val qsjsz: String = "",          // 起止节次（部分响应只有这个字段）
+        val sjkcgs: String = "",         // 上课时间描述（纯实践说明时没有星期）
     )
 
     @Serializable
@@ -93,6 +124,8 @@ class ZhengFangEasClient(
         val xsxx: StudentInfo? = null,
         val xqjmcMap: Map<String, String> = emptyMap(),
         val kbList: List<CourseItem> = emptyList(),
+        // 实践/实验/周末集中排课：周日实验课等只出现在这里（默认空表 = 兼容旧响应与单测）
+        val sjkList: List<PracticeCourseItem> = emptyList(),
     )
 
     @Serializable

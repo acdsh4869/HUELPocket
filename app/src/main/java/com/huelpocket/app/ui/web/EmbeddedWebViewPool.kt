@@ -115,10 +115,20 @@ internal object EmbeddedWebViewPool {
         initialUrls.remove(key)
     }
 
-    fun obtain(activityContext: Context, key: String): WebView {
+    /**
+     * 取（或新建）一个池实例。
+     *
+     * [backgroundColorArgb] 非空时，无论新建还是复用命中都会立刻 [WebView.setBackgroundColor]：
+     * WebView 默认背景是白色，深色/暖色主题下首帧会先闪一下白底再出页面；
+     * 与宿主 `MaterialTheme.colorScheme.surface` 对齐后，白屏/半透明帧不再突兀。
+     */
+    fun obtain(activityContext: Context, key: String, backgroundColorArgb: Int? = null): WebView {
         webViews[key]?.let { existing ->
             (existing.parent as? ViewGroup)?.removeView(existing)
             (existing.context as? MutableContextWrapper)?.baseContext = activityContext
+            if (backgroundColorArgb != null) {
+                existing.setBackgroundColor(backgroundColorArgb)
+            }
             return existing
         }
 
@@ -128,6 +138,9 @@ internal object EmbeddedWebViewPool {
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
             )
+            if (backgroundColorArgb != null) {
+                setBackgroundColor(backgroundColorArgb)
+            }
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
