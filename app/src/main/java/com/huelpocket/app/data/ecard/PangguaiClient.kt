@@ -7,7 +7,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
@@ -190,7 +189,9 @@ class PangguaiClient(
         if (com.huelpocket.app.BuildConfig.DEBUG) {
             Log.i(TAG, "skus 原始响应: " + root.toString().take(800))
         }
-        val arr = root["data"]?.jsonArray ?: return@withContext emptyList()
+        // 用安全转换：data 可能是 JsonNull 或非数组，直接 jsonArray 会抛 IllegalArgumentException
+        val arr = root["data"] as? kotlinx.serialization.json.JsonArray
+            ?: return@withContext emptyList()
         arr.mapNotNull { el ->
             runCatching {
                 val o = el.jsonObject

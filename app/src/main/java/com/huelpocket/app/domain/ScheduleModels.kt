@@ -13,6 +13,13 @@ data class Semester(
     /** 该学期包含哪些教学周（升序），如 1..18 */
     val weekIndices: List<Int>,
     val isCurrent: Boolean,
+    /**
+     * 教务学期编码（如 `"2026-3"` / `"2026-16"`）。
+     *
+     * 默认空串以兼容所有既有构造调用；有了它才能把学期归一成
+     * [TermKey]（学年 + 学期号）做过滤与严格排序，见 [SemesterCatalog]。
+     */
+    val code: String = "",
 ) {
     val weekCount: Int get() = weekIndices.size
     val firstWeek: Int? get() = weekIndices.minOrNull()

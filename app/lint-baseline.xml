@@ -563,28 +563,6 @@
     </issue>
 
     <issue
-        id="ProduceStateDoesNotAssignValue"
-        message="produceState calls should assign `value` inside the producer lambda"
-        errorLine1="    val source by produceState&lt;Bitmap?>(initialValue = null, sourceUri, useSavedSource) {"
-        errorLine2="                  ~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/huelpocket/app/ui/schedule/BackgroundCropScreen.kt"
-            line="93"
-            column="19"/>
-    </issue>
-
-    <issue
-        id="ProduceStateDoesNotAssignValue"
-        message="produceState calls should assign `value` inside the producer lambda"
-        errorLine1="    produceState&lt;ImageBitmap?>(initialValue = null, path, version) {"
-        errorLine2="    ~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/huelpocket/app/ui/schedule/ScheduleBackground.kt"
-            line="92"
-            column="5"/>
-    </issue>
-
-    <issue
         id="SpUsage"
         message="Should use &quot;`sp`&quot; instead of &quot;`dp`&quot; for text sizes (`@dimen/widget_row_name` is defined as `13dp` in `values/dimens.xml`"
         errorLine1="            android:textSize=&quot;@dimen/widget_row_name&quot;"
@@ -1359,17 +1337,6 @@
             file="src/main/java/com/huelpocket/app/focus/PromptEngine.kt"
             line="1156"
             column="5"/>
-    </issue>
-
-    <issue
-        id="AutoboxingStateCreation"
-        message="Prefer `mutableFloatStateOf` instead of `mutableStateOf`"
-        errorLine1="    var scale by remember { mutableStateOf(1f) }"
-        errorLine2="                            ~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/com/huelpocket/app/ui/schedule/BackgroundCropScreen.kt"
-            line="120"
-            column="29"/>
     </issue>
 
     <issue

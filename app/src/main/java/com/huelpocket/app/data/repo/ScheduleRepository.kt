@@ -23,6 +23,7 @@ import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Plan
 import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.Semester
+import com.huelpocket.app.domain.SemesterCatalog
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.WeekAlignment
 import kotlinx.coroutines.flow.Flow
@@ -57,25 +58,48 @@ class ScheduleRepository(
         val currentYear = list.years.firstOrNull { it.selected }?.value ?: list.years.firstOrNull()?.value ?: return
         val currentTerm = list.terms.firstOrNull { it.selected }?.value ?: list.terms.firstOrNull()?.value ?: return
 
+        val currentYearLabel = list.years.firstOrNull { it.value == currentYear }?.label.orEmpty()
+        val currentTermLabel = list.terms.firstOrNull { it.value == currentTerm }?.label.orEmpty()
+        // 锚点学期：优先用服务端下发的当前学年/学期解析；解析不出来（编码异常）再按日期推断
+        val anchor = SemesterCatalog.parseTermKey(
+            code = "$currentYear-$currentTerm",
+            schoolYear = currentYearLabel,
+            nameZh = if (currentTermLabel.isNotBlank()) "$currentYearLabel 第${currentTermLabel}学期" else "",
+        ) ?: SemesterCatalog.inferAnchor(LocalDate.now())
+
         val now = System.currentTimeMillis()
         db.withTransaction {
+            // 本地已有数据的学期必须保留（旧课表 / 离线缓存），不能被“只留最近几个学年”误删
+            val existingDataIds = semesterIdsWithData()
             // HUEL 学期列表：学年 + 学期编码组合成学期 ID
             val semesters = mutableListOf<SemesterEntity>()
             list.years.forEach { year ->
                 list.terms.forEach { term ->
                     val id = "${year.value}_${term.value}".hashCode()
-                    semesters.add(SemesterEntity(
-                        id = id,
-                        code = "${year.value}-${term.value}",
-                        nameZh = "${year.label} 第${term.label}学期",
-                        schoolYear = year.label,
-                        startDate = null,  // HUEL 接口不提供具体日期
-                        endDate = null,
-                        weekStartOnSunday = false,
-                        weekIndicesCsv = (1..20).joinToString(","),  // 默认20周
-                        isCurrent = (year.value == currentYear && term.value == currentTerm),
-                        updatedAt = now,
-                    ))
+                    val code = "${year.value}-${term.value}"
+                    val nameZh = "${year.label} 第${term.label}学期"
+                    val isCurrent = (year.value == currentYear && term.value == currentTerm)
+                    // 不写入未来多年、也没有任何数据的第3学期；当前学期与本地有数据的照旧保留
+                    val keep = SemesterCatalog.shouldInclude(
+                        key = SemesterCatalog.parseTermKey(code, year.label, nameZh),
+                        isCurrent = isCurrent,
+                        hasLocalData = id in existingDataIds,
+                        anchor = anchor,
+                    )
+                    if (keep) {
+                        semesters.add(SemesterEntity(
+                            id = id,
+                            code = code,
+                            nameZh = nameZh,
+                            schoolYear = year.label,
+                            startDate = null,  // HUEL 接口不提供具体日期
+                            endDate = null,
+                            weekStartOnSunday = false,
+                            weekIndicesCsv = (1..20).joinToString(","),  // 默认20周
+                            isCurrent = isCurrent,
+                            updatedAt = now,
+                        ))
+                    }
                 }
             }
             db.semesterDao().upsertAll(semesters)
@@ -148,20 +172,44 @@ class ScheduleRepository(
     // ── 读取 ─────────────────────────────────────────────────────────────
 
     fun observeSemesters(): Flow<List<Semester>> =
-        db.semesterDao().observeAll().map { list -> list.map { it.toDomain() } }
+        db.semesterDao().observeAll().map { list ->
+            val domains = list.map { it.toDomain() }
+            // 与 semesters() 同口径：过滤掉未来多年 / 无数据的第3学期，并严格排序
+            SemesterCatalog.filterAndSort(
+                semesters = domains,
+                semesterIdsWithData = semesterIdsWithData(),
+            )
+        }
 
     fun observePeriods(): Flow<List<Period>> = periodSettings.periodsFlow
 
     /** 番茄钟标签候选：课名 */
     fun observeCourseNames(): Flow<List<String>> = db.courseDao().observeAllNames()
 
-    suspend fun semesters(): List<Semester> = db.semesterDao().all().map { it.toDomain() }
+    /**
+     * 学期列表（已过滤 + 严格排序：学年倒序 → 学期倒序）。
+     *
+     * @param includeSemesterId 无论如何都要保留的学期（用户当前选中 / 正在查看的）
+     */
+    suspend fun semesters(includeSemesterId: Int? = null): List<Semester> {
+        val all = db.semesterDao().all().map { it.toDomain() }
+        return SemesterCatalog.filterAndSort(
+            semesters = all,
+            semesterIdsWithData = semesterIdsWithData(),
+            alwaysKeepIds = setOfNotNull(includeSemesterId),
+        )
+    }
+
+    /** 本地已有课表数据（上课记录或课程）的学期 ID 集合 */
+    private suspend fun semesterIdsWithData(): Set<Int> =
+        db.courseSessionDao().semesterIdsWithSessions().toSet() +
+            db.courseDao().semesterIdsWithCourses().toSet()
 
     suspend fun semester(id: Int): Semester? =
         db.semesterDao().all().firstOrNull { it.id == id }?.toDomain()
 
     suspend fun currentSemester(): Semester? =
-        db.semesterDao().current()?.toDomain() ?: db.semesterDao().all().firstOrNull()?.toDomain()
+        db.semesterDao().current()?.toDomain() ?: semesters().firstOrNull()
 
     suspend fun courses(semesterId: Int): List<Course> = loadCourses(semesterId)
 
@@ -313,13 +361,10 @@ class ScheduleRepository(
         val wanted = com.huelpocket.app.domain.PlanKind.codePrefix(spec.kind)
         // 类型记在 code 前缀上：编辑时如果换了类型（日程↔课程），前缀也要跟着换，
         // 否则读回来的 kind 还是旧的（2026-10-25 真机验证时踩到）
-        val code = spec.code
-            ?.takeIf { it.isNotBlank() }
+        val oldCode = spec.code?.takeIf { it.isNotBlank() }
+        val code = oldCode
             ?.let { if (it.startsWith(wanted)) it else wanted + it.drop(1) }
             ?: newPlanCode(spec.kind)
-        val dao = db.courseSessionDao()
-        // 先删旧行：改了周次/时段之后不能留下孤儿记录
-        dao.deleteByCourseKey(courseKeyOf(spec.semesterId, code))
 
         val periods = periods().associateBy { it.indexNo }
         val startTime = periods[spec.startUnit]?.startText
@@ -348,7 +393,17 @@ class ScheduleRepository(
                 updatedAt = now,
             )
         }
-        if (rows.isNotEmpty()) dao.upsertAll(rows)
+        val dao = db.courseSessionDao()
+        // 单事务内删旧写新：切换「课程 ↔ 日程」前缀变更时先删原 oldCode，再清目标 code，避免重复残留或中途失败丢数据
+        db.withTransaction {
+            if (oldCode != null) {
+                dao.deleteByCourseKey(courseKeyOf(spec.semesterId, oldCode))
+            }
+            if (code != oldCode) {
+                dao.deleteByCourseKey(courseKeyOf(spec.semesterId, code))
+            }
+            if (rows.isNotEmpty()) dao.upsertAll(rows)
+        }
         return code
     }
 
@@ -410,11 +465,21 @@ class ScheduleRepository(
     fun observeTimetableSync(source: String, semesterId: Int): Flow<TimetableSyncEntity?> =
         db.timetableSyncDao().observe(source, semesterId)
 
-    private suspend fun overridesOrNull(semesterId: Int): List<DisplayOverrideEntity>? =
-        runCatching { db.displayOverrideDao().bySemester(semesterId) }.getOrNull()
+    private suspend fun overridesOrNull(semesterId: Int): List<DisplayOverrideEntity>? = try {
+        db.displayOverrideDao().bySemester(semesterId)
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
 
-    private suspend fun scheduleOverridesOrNull(semesterId: Int): List<ScheduleOverride>? =
-        runCatching { scheduleOverrideStore?.bySemester(semesterId) }.getOrNull()
+    private suspend fun scheduleOverridesOrNull(semesterId: Int): List<ScheduleOverride>? = try {
+        scheduleOverrideStore?.bySemester(semesterId)
+    } catch (ce: kotlinx.coroutines.CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
+    }
 
     /**
      * 读取课表时统一叠加两层覆盖：**显示覆盖（改名/改教室）→ 本地调课覆盖（调课/停课/改周）**。
@@ -1009,6 +1074,7 @@ private fun SemesterEntity.toDomain() = Semester(
     weekStartOnSunday = weekStartOnSunday,
     weekIndices = weekIndicesCsv.split(",").mapNotNull { it.trim().toIntOrNull() }.sorted(),
     isCurrent = isCurrent,
+    code = code,
 )
 
 private fun CourseSessionEntity.toDomain() = Session(

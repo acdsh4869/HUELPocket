@@ -193,8 +193,11 @@ fun PromptStandaloneScreen(
     var pickerFor by remember { mutableStateOf<Int?>(null) }
     // 选完科目后真正要用的配置（科目属于本次会话，不是全局设置）
     var pendingConfig by remember { mutableStateOf<RandomPromptConfig?>(null) }
+    // 是否来自冲突弹窗「替换并开始」：延后到选科目确认后再原子替换，取消抽屉不误杀原会话
+    var pendingReplace by remember { mutableStateOf(false) }
 
-    val running = guard == PromptGuard.RUNNING || guard == PromptGuard.PREPARING || guard == PromptGuard.PAUSED
+    // 只看独立会话自身是否激活：番茄钟跟随模式的提示音不该隐藏本页「开始」或误跳空壳倒计时页
+    val running = standalone.active
 
     // 点「开始」后会话真的跑起来了就跳到全屏倒计时页。
     // 只在"本页开始时还没跑"的情况下跳：从主页再进来时应该看到表单 + 「查看进行中」，不抢焦点。
@@ -448,6 +451,7 @@ fun PromptStandaloneScreen(
                                         vm.saveRandomPrompts(config)
                                         // 先选科目再真的开始：科目是每段会话的选择，不是全局设置
                                         pendingConfig = config
+                                        pendingReplace = false
                                         pickerFor = dur
                                     },
                                     modifier = Modifier.weight(1f),
@@ -493,18 +497,22 @@ fun PromptStandaloneScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.stopStandalonePrompt()
                     conflict = null
-                    // 替换后重新走一次"选科目 → 开始"，科目不能被静默丢掉
-                    pickerFor = duration.toIntOrNull() ?: 90
-                    pendingConfig = RandomPromptConfig(
-                        enabled = true,
-                        minMinutes = rpMin.toIntOrNull() ?: 3,
-                        maxMinutes = rpMax.toIntOrNull() ?: 8,
-                        restSeconds = rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS,
-                        soundId = RandomPrompts.FIXED_FIRST_SOUND.stableId,
-                        soundIdSecond = RandomPrompts.FIXED_SECOND_SOUND.stableId,
+                    // 保留用户当前选择的音色，且把替换动作延后到「选科目确认」后再原子执行，
+                    // 避免取消选科目抽屉时已把原有运行中的会话误杀。
+                    val (dur, cfg) = readConfig() ?: (
+                        (duration.toIntOrNull() ?: 90) to RandomPromptConfig(
+                            enabled = true,
+                            minMinutes = rpMin.toIntOrNull() ?: 3,
+                            maxMinutes = rpMax.toIntOrNull() ?: 8,
+                            restSeconds = rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS,
+                            soundId = firstSound.ifBlank { RandomPrompts.FIXED_FIRST_SOUND.stableId },
+                            soundIdSecond = secondSound.ifBlank { RandomPrompts.FIXED_SECOND_SOUND.stableId },
+                        )
                     )
+                    pickerFor = dur
+                    pendingConfig = cfg
+                    pendingReplace = true
                 }) { Text("替换并开始") }
             },
             dismissButton = {
@@ -523,18 +531,22 @@ fun PromptStandaloneScreen(
             onDismiss = {
                 pickerFor = null
                 pendingConfig = null
+                pendingReplace = false
             },
             onConfirm = { tagId, tagName ->
                 val cfg = pickerCfg.copy(
                     tagId = tagId ?: 0L,
                     tagName = tagName,
                 )
+                val doReplace = pendingReplace
                 pickerFor = null
                 pendingConfig = null
+                pendingReplace = false
                 vm.saveRandomPrompts(cfg)
                 vm.startStandalone(
                     durationMinutes = pickerMinutes,
                     config = cfg,
+                    replace = doReplace,
                     onConflict = { conflict = it },
                     onStarted = { /* 跳转由上面的 activeAtEntry 逻辑负责 */ },
                 )

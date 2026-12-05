@@ -315,6 +315,19 @@ class PromptPlanStore(context: Context, private val json: Json) {
 
     suspend fun clearStandalone() = store.edit { it.remove(KEY_STANDALONE) }
 
+    // ── 媒体服务启动熔断标记（防启动死循环） ─────────────────────────
+
+    /** 上一次拉起 FocusMediaService 后尚未收到就绪回报的 sessionId；0 = 无未确认启动 */
+    suspend fun loadPendingMediaBootSessionId(): Long = store.data.map { p ->
+        p[KEY_PENDING_BOOT_SID] ?: 0L
+    }.first()
+
+    suspend fun markMediaBootPending(sessionId: Long) = store.edit { p ->
+        if (sessionId > 0L) p[KEY_PENDING_BOOT_SID] = sessionId else p.remove(KEY_PENDING_BOOT_SID)
+    }
+
+    suspend fun clearMediaBootPending() = store.edit { it.remove(KEY_PENDING_BOOT_SID) }
+
     private suspend fun raw(): PromptPlan? = store.data.map { p ->
         p[KEY_PLAN]?.let { runCatching { json.decodeFromString<PromptPlan>(it) }.getOrNull() }
     }.first()
@@ -324,5 +337,6 @@ class PromptPlanStore(context: Context, private val json: Json) {
         // 那边的 companion 是 private，跨类看不见
         val KEY_PLAN = stringPreferencesKey("rp_plan")
         val KEY_STANDALONE = stringPreferencesKey("rp_standalone")
+        val KEY_PENDING_BOOT_SID = longPreferencesKey("rp_pending_boot_sid")
     }
 }

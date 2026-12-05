@@ -16,6 +16,9 @@
     <!-- 随机提示音：主链路是前台媒体播放（媒体类 FGS 必须单独声明这个权限，
          只声明 FOREGROUND_SERVICE 会在 Android 14+ 直接崩溃）。 -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- ExoPlayer 开启 WAKE_MODE_LOCAL 保持息屏期间随机提示音准点发声所需；
+         缺失会在 FocusMediaService.onStartCommand 调 acquireWakeLock 时抛 SecurityException。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 兜底闹钟用精确闹钟；用户没授权时代码会退回非精确并在界面说明"可能延迟"。
          本 App 走 GitHub / 网盘分发，不上应用商店，所以这里不做"闹钟类应用"的资格申辩。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />

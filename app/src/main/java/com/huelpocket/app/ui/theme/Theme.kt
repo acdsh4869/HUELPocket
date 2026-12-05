@@ -1,6 +1,8 @@
 package com.huelpocket.app.ui.theme
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.LocalTextStyle
@@ -11,10 +13,13 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import com.huelpocket.app.data.prefs.ColorPalette
 import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.ThemeStyle
@@ -53,6 +58,19 @@ fun HUELPocketTheme(
     val colorScheme = rememberAppColorScheme(palette = palette, dark = dark)
     val dockStyle = remember(style) { style.toDockSurfaceStyle() }
 
+    // 系统栏图标颜色跟着主题走：否则浅色主题下状态栏仍是白字（背景是白底 → 看不见），
+    // 深色主题下又变成黑字。这里只改「图标明暗」，不改系统栏背景。
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = view.context.findActivity()?.window ?: return@SideEffect
+            WindowCompat.getInsetsController(window, view).apply {
+                isAppearanceLightStatusBars = !dark
+                isAppearanceLightNavigationBars = !dark
+            }
+        }
+    }
+
     MaterialTheme(
         colorScheme = colorScheme,
         typography = AppTypography,
@@ -78,6 +96,19 @@ fun HUELPocketTheme(
             }
         },
     )
+}
+
+/**
+ * 从（可能被包了多层 [ContextWrapper] 的）Context 里找到宿主 Activity。
+ * Compose 的 LocalContext 在部分场景下是 ContextThemeWrapper，直接 as Activity 会崩。
+ */
+private fun Context.findActivity(): Activity? {
+    var ctx: Context? = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
 }
 
 /**

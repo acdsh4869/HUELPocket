@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,22 +25,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,7 +96,7 @@ private val DAY_COL_MIN_WIDTH = 46.dp
 
 private val HEADER_HEIGHT = 44.dp
 
-/** 「+ 加课」/ 空白格点击时携带的预填信息 */
+/** 空白格 / 「添加课程」弹窗携带的预填信息 */
 private data class PlanEditorRequest(
     val initial: Plan? = null,
     val weekday: Int = 1,
@@ -121,14 +118,12 @@ private data class AdjustRequest(
  * 课表页：周课表网格 + 周次切换。
  *
  * HUEL 版本：简化实现。左右箭头切周，网格按星期×节次展示课程。
+ * 固定嵌在「课表」Tab 的周视图里，不自带 Scaffold / 顶栏。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     onOpenLogin: () -> Unit,
-    onOpenOverview: (Int) -> Unit,
     onOpenDisplaySettings: () -> Unit,
-    embedded: Boolean = false,
     vm: ScheduleViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
@@ -168,7 +163,7 @@ fun ScheduleScreen(
         customPlans = runCatching { vm.customPlans(target.id) }.getOrDefault(emptyList())
     }
 
-    /** 空白格 / 「+ 加课」：直接带出该格的星期、起始节与当前周 */
+    /** 空白格点击 / 空白态「添加课程」：直接带出该格的星期、起始节与当前周 */
     fun openPlanEditor(weekday: Int, startUnit: Int, endUnit: Int = startUnit) {
         val clampedStart = startUnit.coerceIn(1, maxUnit)
         planRequest = PlanEditorRequest(
@@ -237,78 +232,76 @@ fun ScheduleScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // 嵌入模式（课表 Tab）的紧凑顶栏：学期选择 + 刷新 + 设置
-            if (embedded) {
-                var semesterMenu by remember { mutableStateOf(false) }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            // 紧凑顶栏：学期选择 + 导出 + 刷新（周视图固定嵌在课表 Tab 里，不自带 Scaffold）
+            var semesterMenu by remember { mutableStateOf(false) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.weight(1f)) {
+                    TextButton(
+                        onClick = { semesterMenu = true },
+                        // 横向内边距收到 4dp：左侧学期名要能完整显示「2026-2027 第1学期」
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                    ) {
+                        Text(
+                            semester?.nameZh ?: "选择学期",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    androidx.compose.material3.DropdownMenu(
+                        expanded = semesterMenu,
+                        onDismissRequest = { semesterMenu = false },
+                        // 学期多时菜单不会铺满全屏
+                        modifier = Modifier.heightIn(max = 320.dp),
+                    ) {
+                        state.semesters.forEach { semesterOption ->
+                            val selected = semesterOption.id == semester?.id
+                            androidx.compose.material3.DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        semesterOption.nameZh,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        fontWeight = if (selected) FontWeight.SemiBold else null,
+                                    )
+                                },
+                                onClick = {
+                                    semesterMenu = false
+                                    vm.selectSemesterById(semesterOption.id)
+                                },
+                            )
+                        }
+                    }
+                }
+                IconButton(
+                    onClick = ::exportCourseTable,
+                    enabled = canExport,
                 ) {
-                    Box(Modifier.weight(1f)) {
-                        TextButton(onClick = { semesterMenu = true }) {
-                            Text(
-                                semester?.nameZh ?: "选择学期",
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        androidx.compose.material3.DropdownMenu(
-                            expanded = semesterMenu,
-                            onDismissRequest = { semesterMenu = false },
-                        ) {
-                            state.semesters.forEach { semesterOption ->
-                                androidx.compose.material3.DropdownMenuItem(
-                                    text = { Text(semesterOption.nameZh) },
-                                    onClick = {
-                                        semesterMenu = false
-                                        vm.selectSemesterById(semesterOption.id)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    IconButton(
-                        onClick = { openPlanEditor(1, 1, 2) },
-                        enabled = semester != null,
-                    ) {
+                    Icon(
+                        Icons.Filled.Share,
+                        contentDescription = "导出课程表",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+                IconButton(
+                    onClick = { vm.refresh() },
+                    enabled = !state.refreshing,
+                ) {
+                    if (state.refreshing) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                    } else {
                         Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "添加课程",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    IconButton(
-                        onClick = ::exportCourseTable,
-                        enabled = canExport,
-                    ) {
-                        Icon(
-                            Icons.Filled.Share,
-                            contentDescription = "导出课程表",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                    IconButton(
-                        onClick = { vm.refresh() },
-                        enabled = !state.refreshing,
-                    ) {
-                        if (state.refreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                        } else {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "刷新",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                    }
-                    IconButton(onClick = onOpenDisplaySettings) {
-                        Icon(
-                            Icons.Filled.Tune,
-                            contentDescription = "设置",
+                            Icons.Filled.Refresh,
+                            contentDescription = "刷新",
                             tint = MaterialTheme.colorScheme.onSurface,
                         )
                     }
@@ -442,76 +435,9 @@ fun ScheduleScreen(
         }
     }
 
-    if (embedded) {
-        // 宿主 ScheduleTabScreen 已消费 statusBarsPadding，这里不再重复叠加顶部状态栏留白
-        Box(Modifier.fillMaxSize()) {
-            content(androidx.compose.foundation.layout.PaddingValues(0.dp))
-        }
-    } else {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = {
-                        Column {
-                            Text("课表", style = MaterialTheme.typography.titleLarge)
-                            semester?.let {
-                                Text(
-                                    it.nameZh,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            state.weekStatus?.let {
-                                Text(
-                                    it.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                        }
-                    },
-                    actions = {
-                        // 加课（临时单次 / 长期多周都从这里进）
-                        IconButton(
-                            onClick = { openPlanEditor(1, 1, 2) },
-                            enabled = semester != null,
-                        ) {
-                            Icon(
-                                Icons.Filled.Add,
-                                contentDescription = "添加课程",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        // 导出
-                        IconButton(onClick = ::exportCourseTable, enabled = canExport) {
-                            Icon(
-                                Icons.Filled.Share,
-                                contentDescription = "导出课程表",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                        }
-                        // 刷新
-                        IconButton(onClick = { vm.refresh() }, enabled = !state.refreshing) {
-                            if (state.refreshing) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                            } else {
-                                Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "刷新",
-                                tint = MaterialTheme.colorScheme.onSurface,
-                            )
-                            }
-                        }
-                        // 设置
-                        IconButton(onClick = onOpenDisplaySettings) {
-                            Icon(Icons.Filled.Tune, contentDescription = "设置")
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            content(padding)
-        }
+    // 宿主 ScheduleTabScreen 已消费 statusBarsPadding，这里不再重复叠加顶部状态栏留白
+    Box(Modifier.fillMaxSize()) {
+        content(androidx.compose.foundation.layout.PaddingValues(0.dp))
     }
 
     selectedCourses?.let { targets ->
@@ -669,17 +595,6 @@ fun ScheduleScreen(
             onSave = { override ->
                 adjustRequest = null
                 editScope.launch { runCatching { vm.saveScheduleOverride(override) } }
-            },
-            onRestore = { session ->
-                adjustRequest = null
-                editScope.launch {
-                    vm.clearSlotOverrides(
-                        semesterId = session.semesterId,
-                        courseCode = session.courseCode,
-                        origWeekday = session.origWeekday,
-                        origStartUnit = session.origStartUnit,
-                    )
-                }
             },
         )
     }

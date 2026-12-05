@@ -1,8 +1,11 @@
 package com.huelpocket.app.focus
 
+import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -63,95 +66,115 @@ class FocusMediaService : MediaSessionService() {
         super.onCreate()
         isAlive = true
         // 复用番茄钟的通知通道（静音、低优先级）：常驻说明不响铃、不弹横幅
-        com.huelpocket.app.core.AppGraph.pomodoroNotifications.ensureChannels()
-        val exo = ExoPlayer.Builder(this)
-            .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_LOCAL)
-            .setMediaSourceFactory(defaultMediaSourceFactory())
-            .build()
-        exo.setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_SONIFICATION)
-                .build(),
-            /* handleAudioFocus = */ true,
-        )
-        exo.addListener(
-            object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    android.util.Log.i("FocusMedia", "isPlaying=$isPlaying positionMs=${exo.currentPosition}")
-                    PromptRuntime.mediaActive = isPlaying
-                    // 只有真的在播才叫 RUNNING；其他一律如实报
-                    if (isPlaying) {
-                        PromptRuntime.setGuard(
-                            if (playWhenReady) PromptGuard.RUNNING else PromptGuard.PAUSED,
+        runCatching { com.huelpocket.app.core.AppGraph.pomodoroNotifications.ensureChannels() }
+        val wakeMode = if (PromptRestoreGuard.shouldUseLocalWakeMode(hasWakeLockPermission())) {
+            C.WAKE_MODE_LOCAL
+        } else {
+            android.util.Log.w(TAG, "WAKE_LOCK permission unavailable, falling back to WAKE_MODE_NONE")
+            C.WAKE_MODE_NONE
+        }
+        var createdPlayer: ExoPlayer? = null
+        try {
+            val exo = ExoPlayer.Builder(this)
+                .setHandleAudioBecomingNoisy(true)
+                .setWakeMode(wakeMode)
+                .setMediaSourceFactory(defaultMediaSourceFactory())
+                .build()
+            createdPlayer = exo
+            exo.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_SONIFICATION)
+                    .build(),
+                /* handleAudioFocus = */ true,
+            )
+            exo.addListener(
+                object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        android.util.Log.i("FocusMedia", "isPlaying=$isPlaying positionMs=${exo.currentPosition}")
+                        PromptRuntime.mediaActive = isPlaying
+                        // 只有真的在播才叫 RUNNING；其他一律如实报
+                        if (isPlaying) {
+                            PromptEngineHolder.reportReady()
+                            PromptRuntime.setGuard(
+                                if (playWhenReady) PromptGuard.RUNNING else PromptGuard.PAUSED,
+                            )
+                        }
+                    }
+
+                    override fun onPlaybackStateChanged(state: Int) {
+                        android.util.Log.i(
+                            "FocusMedia",
+                            "state=$state positionMs=${exo.currentPosition} totalBuffered=${exo.bufferedPosition} items=${exo.mediaItemCount}",
                         )
-                    }
-                }
-
-                override fun onPlaybackStateChanged(state: Int) {
-                    android.util.Log.i(
-                        "FocusMedia",
-                        "state=$state positionMs=${exo.currentPosition} totalBuffered=${exo.bufferedPosition} items=${exo.mediaItemCount}",
-                    )
-                    when (state) {
-                        Player.STATE_READY -> {
-                            // READY + playWhenReady 才是"保障运行中"
-                            if (playWhenReady) PromptRuntime.setGuard(PromptGuard.RUNNING)
-                        }
-
-                        Player.STATE_ENDED -> {
-                            // 序列播完 = 提示会话自然走完，收尾
-                            PromptRuntime.setGuard(PromptGuard.STOPPED)
-                            stopForegroundSafely()
-                        }
-
-                        Player.STATE_IDLE -> {
-                            // 被停/被释放后的空闲
-                            if (PromptRuntime.mediaActive == false) {
-                                // 播放器死了或没起来 → 如实降级
+                        when (state) {
+                            Player.STATE_READY -> {
+                                PromptEngineHolder.reportReady()
+                                // READY + playWhenReady 才是"保障运行中"
+                                if (playWhenReady) PromptRuntime.setGuard(PromptGuard.RUNNING)
                             }
+
+                            Player.STATE_ENDED -> {
+                                // 序列播完 = 提示会话自然走完，收尾
+                                PromptRuntime.setGuard(PromptGuard.STOPPED)
+                                stopForegroundSafely()
+                            }
+
+                            Player.STATE_IDLE -> {
+                                // 被停/被释放后的空闲
+                                if (PromptRuntime.mediaActive == false) {
+                                    // 播放器死了或没起来 → 如实降级
+                                }
+                            }
+
+                            Player.STATE_BUFFERING -> Unit
+
+                            else -> Unit
                         }
-
-                        Player.STATE_BUFFERING -> Unit
-
-                        else -> Unit
                     }
-                }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    android.util.Log.i("FocusMedia", "onPlayerError ${error.errorCodeName}: ${error.message}")
-                    PromptRuntime.mediaActive = false
-                    PromptRuntime.setGuard(PromptGuard.ERROR)
-                    PromptEngineHolder.reportFailure(error.errorCodeName)
-                }
+                    override fun onPlayerError(error: PlaybackException) {
+                        android.util.Log.i("FocusMedia", "onPlayerError ${error.errorCodeName}: ${error.message}")
+                        PromptRuntime.mediaActive = false
+                        PromptRuntime.setGuard(PromptGuard.ERROR)
+                        PromptEngineHolder.reportFailure(error.errorCodeName)
+                    }
 
-                /**
-                 * 条目切换日志：这是「到底有没有真的在放素材」的唯一可靠证据。
-                 *
-                 * 之前的排查里，`isPlaying=true` + `items` 对得上，却被当成“在出声”——
-                 * 实际上那个条目是个 SilenceMediaSource。所以这里把条目序号和
-                 * 是否落在素材上一起打出来，静音条目与素材条目一眼可辨。
-                 */
-                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                    val idx = exo.currentMediaItemIndex
-                    val tl = timeline
-                    val kind = tl?.itemKindAt(idx)?.name ?: "?"
-                    android.util.Log.i(
-                        "FocusMedia",
-                        "transition → item=$idx/${
-                            (exo.mediaItemCount - 1).coerceAtLeast(0)
-                        } kind=$kind reason=$reason playing=${exo.isPlaying}",
-                    )
-                    // 条目一变就刷新常驻通知：它决定「已专注」还是「微休息中」
-                    refreshPromptNotification()
-                }
-            },
-        )
-        player = exo
-        mediaSession = MediaSession.Builder(this, exo)
-            .setSessionActivity(openPromptPendingIntent())
-            .build()
+                    /**
+                     * 条目切换日志：这是「到底有没有真的在放素材」的唯一可靠证据。
+                     *
+                     * 之前的排查里，`isPlaying=true` + `items` 对得上，却被当成“在出声”——
+                     * 实际上那个条目是个 SilenceMediaSource。所以这里把条目序号和
+                     * 是否落在素材上一起打出来，静音条目与素材条目一眼可辨。
+                     */
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        val idx = exo.currentMediaItemIndex
+                        val tl = timeline
+                        val kind = tl?.itemKindAt(idx)?.name ?: "?"
+                        android.util.Log.i(
+                            "FocusMedia",
+                            "transition → item=$idx/${
+                                (exo.mediaItemCount - 1).coerceAtLeast(0)
+                            } kind=$kind reason=$reason playing=${exo.isPlaying}",
+                        )
+                        // 条目一变就刷新常驻通知：它决定「已专注」还是「微休息中」
+                        refreshPromptNotification()
+                    }
+                },
+            )
+            mediaSession = MediaSession.Builder(this, exo)
+                .setSessionActivity(openPromptPendingIntent())
+                .build()
+            player = exo
+        } catch (t: Throwable) {
+            android.util.Log.e(TAG, "FocusMediaService onCreate failed", t)
+            runCatching { createdPlayer?.release() }
+            player = null
+            mediaSession = null
+            PromptRuntime.mediaActive = false
+            PromptRuntime.setGuard(PromptGuard.ERROR)
+            PromptEngineHolder.reportFailure("媒体播放器初始化失败：${t.message ?: t.javaClass.simpleName}")
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
@@ -175,7 +198,13 @@ class FocusMediaService : MediaSessionService() {
                 foregroundPromoted = true
             }
         }
-        val exo = player ?: return super.onStartCommand(intent, flags, startId)
+        if (PromptRestoreGuard.shouldDelegateToSuperOnStartCommand(intent?.action)) {
+            return super.onStartCommand(intent, flags, startId)
+        }
+        val exo = player ?: run {
+            failAndStop("媒体播放器不可用")
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_START -> {
                 val resId = intent.getIntExtra(EXTRA_RES_ID, 0)
@@ -187,10 +216,8 @@ class FocusMediaService : MediaSessionService() {
                 playWhenReady = intent.getBooleanExtra(EXTRA_PLAY, true)
                 // 第二声缺失不兜底成第一声：那会把配置错误藏成静默的单声
                 if (resId <= 0 || resIdSecond <= 0 || totalSeconds <= 0 || offsets.size != clipDurations.size) {
-                    PromptRuntime.mediaActive = false
-                    PromptEngineHolder.reportFailure("启动参数不完整")
-                    stopForegroundSafely()
-                    return super.onStartCommand(intent, flags, startId)
+                    failAndStop("启动参数不完整")
+                    return START_NOT_STICKY
                 }
 
                 val startClipMs = intent.getLongExtra(EXTRA_START_CLIP_MS, 0L)
@@ -203,13 +230,8 @@ class FocusMediaService : MediaSessionService() {
                         startClipMs = startClipMs,
                     )
                 }.getOrElse { err ->
-                    PromptRuntime.mediaActive = false
-                    PromptRuntime.setGuard(PromptGuard.ERROR)
-                    PromptEngineHolder.reportFailure(
-                        "时间轴构建失败：${err.message ?: err.javaClass.simpleName}",
-                    )
-                    stopForegroundSafely()
-                    return super.onStartCommand(intent, flags, startId)
+                    failAndStop("时间轴构建失败：${err.message ?: err.javaClass.simpleName}")
+                    return START_NOT_STICKY
                 }
                 timeline = tl
                 // 通知的走表基准：从「已专注 elapsed」倒推墙钟起点，
@@ -226,34 +248,49 @@ class FocusMediaService : MediaSessionService() {
                         "startClip=${startClipMs}ms total=${totalSeconds}s elapsed=${startElapsedMs}ms " +
                         "mediaVolume=${mediaVolumePercent()}%",
                 )
-                val sources = buildMediaSources(tl, firstFactory, secondFactory)
-
-                // 交替的静音与素材条目：只有 clip 是真的，静音是合成 MediaSource
-                exo.setMediaSources(sources)
-                exo.playWhenReady = playWhenReady
-                exo.prepare()
-
-                // 从墙钟 elapsed 对齐到序列条目/位置（恢复/重播不重播旧提示）
-                if (startElapsedMs > 0) {
-                    seekToElapsed(exo, tl, startElapsedMs)
+                try {
+                    val sources = buildMediaSources(tl, firstFactory, secondFactory)
+                    startPlaybackSafely(
+                        exo = exo,
+                        tl = tl,
+                        sources = sources,
+                        startElapsedMs = startElapsedMs,
+                        shouldPlay = playWhenReady,
+                    )
+                } catch (t: Throwable) {
+                    android.util.Log.e(TAG, "ACTION_START playback failed", t)
+                    failAndStop("媒体播放启动失败：${t.message ?: t.javaClass.simpleName}", exo)
+                    return START_NOT_STICKY
                 }
                 // 一切顺利也不先自称 RUNNING —— onPlaybackStateChanged 回来再标
             }
 
             ACTION_RESUME -> {
                 playWhenReady = true
-                exo.playWhenReady = true
-                // 暂停期间的时间不算专注：把基准往后平移
-                if (pausedAtMs > 0L) {
-                    chronoBaseMs += (System.currentTimeMillis() - pausedAtMs).coerceAtLeast(0L)
-                    pausedAtMs = 0L
+                try {
+                    try {
+                        exo.playWhenReady = true
+                    } catch (se: SecurityException) {
+                        android.util.Log.w(TAG, "ACTION_RESUME hit SecurityException, retrying with WAKE_MODE_NONE", se)
+                        runCatching { exo.setWakeMode(C.WAKE_MODE_NONE) }
+                        exo.playWhenReady = true
+                    }
+                    // 暂停期间的时间不算专注：把基准往后平移
+                    if (pausedAtMs > 0L) {
+                        chronoBaseMs += (System.currentTimeMillis() - pausedAtMs).coerceAtLeast(0L)
+                        pausedAtMs = 0L
+                    }
+                    refreshPromptNotification()
+                } catch (t: Throwable) {
+                    android.util.Log.e(TAG, "ACTION_RESUME failed", t)
+                    failAndStop("恢复播放失败：${t.message ?: t.javaClass.simpleName}", exo)
+                    return START_NOT_STICKY
                 }
-                refreshPromptNotification()
             }
 
             ACTION_PAUSE -> {
                 playWhenReady = false
-                exo.playWhenReady = false
+                runCatching { exo.playWhenReady = false }
                 if (pausedAtMs <= 0L) pausedAtMs = System.currentTimeMillis()
                 PromptRuntime.mediaActive = false
                 PromptRuntime.setGuard(PromptGuard.PAUSED)
@@ -262,12 +299,14 @@ class FocusMediaService : MediaSessionService() {
 
             ACTION_SEEK -> {
                 val elapsedMs = intent.getLongExtra(EXTRA_ELAPSED_MS, 0L)
-                timeline?.let { tl -> seekToElapsed(exo, tl, elapsedMs) }
+                runCatching { timeline?.let { tl -> seekToElapsed(exo, tl, elapsedMs) } }
             }
 
             ACTION_STOP -> {
-                exo.stop()
-                exo.clearMediaItems()
+                runCatching {
+                    exo.stop()
+                    exo.clearMediaItems()
+                }
                 timeline = null
                 PromptRuntime.mediaActive = false
                 PromptRuntime.setGuard(PromptGuard.STOPPED)
@@ -276,7 +315,7 @@ class FocusMediaService : MediaSessionService() {
 
             else -> if (exo.mediaItemCount == 0) stopForegroundSafely()
         }
-        return super.onStartCommand(intent, flags, startId)
+        return START_NOT_STICKY
     }
 
     /** 用户划掉任务卡片：没有在播就真的停，在播就继续（保障不能因为划卡片而消失） */
@@ -307,6 +346,52 @@ class FocusMediaService : MediaSessionService() {
                 foregroundPromoted = true
             }
         }
+    }
+
+    private fun hasWakeLockPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.WAKE_LOCK) ==
+            PackageManager.PERMISSION_GRANTED
+
+    /**
+     * 交替的静音与素材条目：只有 clip 是真的，静音是合成 MediaSource。
+     * 若个别 ROM 在持有权限的情况下仍拦截 WakeLock 抛 SecurityException，
+     * 立即降级到 `WAKE_MODE_NONE` 重试一次，绝不让服务崩溃。
+     */
+    private fun startPlaybackSafely(
+        exo: ExoPlayer,
+        tl: PromptTimeline,
+        sources: List<MediaSource>,
+        startElapsedMs: Long,
+        shouldPlay: Boolean,
+    ) {
+        fun applyAndPrepare() {
+            exo.setMediaSources(sources)
+            exo.playWhenReady = shouldPlay
+            exo.prepare()
+            // 从墙钟 elapsed 对齐到序列条目/位置（恢复/重播不重播旧提示）
+            if (startElapsedMs > 0) {
+                seekToElapsed(exo, tl, startElapsedMs)
+            }
+        }
+        try {
+            applyAndPrepare()
+        } catch (se: SecurityException) {
+            android.util.Log.w(TAG, "Playback start hit SecurityException, retrying with WAKE_MODE_NONE", se)
+            runCatching { exo.setWakeMode(C.WAKE_MODE_NONE) }
+            applyAndPrepare()
+        }
+    }
+
+    private fun failAndStop(reason: String, exo: ExoPlayer? = null) {
+        runCatching {
+            exo?.stop()
+            exo?.clearMediaItems()
+        }
+        timeline = null
+        PromptRuntime.mediaActive = false
+        PromptRuntime.setGuard(PromptGuard.ERROR)
+        PromptEngineHolder.reportFailure(reason)
+        stopForegroundSafely()
     }
 
     private fun stopForegroundSafely() {
@@ -434,7 +519,7 @@ class FocusMediaService : MediaSessionService() {
      * 刻意**不显示下一条提示的倒计时**：那是随机的，摆出来就会被盯着等。
      */
     private fun openPromptPendingIntent(): PendingIntent {
-        val route = if (AppGraph.promptEngine.standaloneSnapshot.value?.idle == false) {
+        val route = if (runCatching { AppGraph.promptEngine.standaloneSnapshot.value?.idle == false }.getOrDefault(false)) {
             AppRoutes.PROMPT_RUN
         } else {
             AppRoutes.FOCUS

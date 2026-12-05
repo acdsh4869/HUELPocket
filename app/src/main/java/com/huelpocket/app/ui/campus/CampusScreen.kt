@@ -29,7 +29,6 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.EventSeat
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MeetingRoom
-import androidx.compose.material.icons.filled.NotificationImportant
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
@@ -68,8 +67,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.data.prefs.isDefaultHomeLayout
-import com.huelpocket.app.reminder.CLASS_REMINDER_LEAD_OPTIONS
-import com.huelpocket.app.ui.schedule.ClassReminderSheet
 import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
@@ -131,10 +128,8 @@ fun CampusScreen(
     val showDot = AppUpdate.shouldShowDot(currentVersion, remoteRelease?.version, mutedVersion)
     var showUpdateDialog by remember { mutableStateOf(false) }
 
-    // 首页布局：与课表日视图右上角共用同一个弹窗，副标题直接给出当前摘要
+    // 首页布局：与课表日视图共用同一个弹窗，副标题直接给出当前摘要
     var showHomeLayoutSheet by remember { mutableStateOf(false) }
-    // 上课提醒：设置页与这里共用同一份核心内容（底部弹窗版）
-    var showClassReminderSheet by remember { mutableStateOf(false) }
     val uiPrefs by AppGraph.uiPrefsStore.flow
         .collectAsStateWithLifecycle(initialValue = UiPrefs())
 
@@ -230,22 +225,11 @@ fun CampusScreen(
             EntryCard {
                 Entry(
                     Icons.Filled.Schedule,
-                    "节次时间与开学日期",
-                    "作息时间与教学周",
+                    "课表设置",
+                    "教学周、上课提醒与节次时间",
                     onOpenDisplaySettings,
                 )
                 Entry(Icons.Filled.Palette, "外观与主题", "调色盘与深浅色", onOpenAppearance)
-                Entry(
-                    Icons.Filled.NotificationImportant,
-                    "上课提醒",
-                    // 副标题直接给结论：不用点进去就知道提醒是开是关、提前多少
-                    if (!uiPrefs.classReminderEnabled) {
-                        "已关闭"
-                    } else {
-                        "提前 ${uiPrefs.classReminderLeadMinutes} 分钟提醒"
-                    },
-                    { showClassReminderSheet = true },
-                )
                 Entry(
                     Icons.Filled.Tune,
                     "首页布局",
@@ -331,13 +315,6 @@ fun CampusScreen(
         HomeLayoutSheet(
             uiPrefs = uiPrefs,
             onDismiss = { showHomeLayoutSheet = false },
-        )
-    }
-
-    if (showClassReminderSheet) {
-        ClassReminderSheet(
-            uiPrefs = uiPrefs,
-            onDismiss = { showClassReminderSheet = false },
         )
     }
 

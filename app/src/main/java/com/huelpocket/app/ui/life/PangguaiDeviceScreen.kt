@@ -92,6 +92,8 @@ class PangguaiDeviceViewModel : ViewModel() {
 
     private val client = PangguaiClient()
     private var auth: PangguaiAuth? = null
+    // 扫码/刷新可能连点：上一条查询没跑完就换机器时，旧响应会把新机器的状态写回
+    private var queryJob: kotlinx.coroutines.Job? = null
     private val _state = MutableStateFlow(PangguaiDeviceUiState())
     val state: StateFlow<PangguaiDeviceUiState> = _state.asStateFlow()
 
@@ -103,15 +105,33 @@ class PangguaiDeviceViewModel : ViewModel() {
             ?: _state.value.scannedCode?.takeIf { it.isNotBlank() }
             ?: PangguaiStore.readLastCode(context)
         if (raw.isNullOrBlank()) return
-        _state.value = _state.value.copy(scannedCode = raw, loading = true, message = null)
+        // 换了机器（或首次加载）→ 先清空上一台的字段，否则旧套餐/旧 orgId 还能被下单
+        val switching = raw != _state.value.scannedCode
+        _state.value = if (switching) {
+            _state.value.copy(
+                scannedCode = raw,
+                loading = true,
+                message = null,
+                device = null,
+                skus = emptyList(),
+                orgId = 0L,
+                remainSeconds = 0,
+                offline = false,
+                deviceErrorMsg = null,
+                notice = null,
+            )
+        } else {
+            _state.value.copy(scannedCode = raw, loading = true, message = null, notice = null)
+        }
         query(context, raw)
     }
 
     fun scan(context: Context, raw: String) {
         PangguaiStore.saveLastCode(context, raw)
         _state.value = _state.value.copy(
-            scannedCode = raw, loading = true, message = null,
+            scannedCode = raw, loading = true, message = null, notice = null,
             device = null, remainSeconds = 0, offline = false, deviceErrorMsg = null, skus = emptyList(),
+            orgId = 0L,
         )
         query(context, raw)
     }
@@ -119,13 +139,15 @@ class PangguaiDeviceViewModel : ViewModel() {
     fun refresh(context: Context) {
         val raw = _state.value.scannedCode ?: return
         if (_state.value.loading) return
-        _state.value = _state.value.copy(loading = true)
+        _state.value = _state.value.copy(loading = true, notice = null)
         query(context, raw)
     }
 
     private fun query(context: Context, raw: String) {
         val appContext = context.applicationContext
-        viewModelScope.launch {
+        // 只保留最后一次查询：旧 Job 取消后不会再把旧机器的结果写回状态
+        queryJob?.cancel()
+        queryJob = viewModelScope.launch {
             val token = withContext(Dispatchers.IO) { auth(appContext).readToken() }
             val loggedIn = token != null
             when (val result = client.scanDevice(raw)) {
@@ -138,18 +160,35 @@ class PangguaiDeviceViewModel : ViewModel() {
                     )
                 }
                 is PangguaiClient.ScanResult.Ok -> {
-                    val detail = client.machineDetail(result.device.goodsId)
+                    // 详情/套餐都是外部网络：任何一条抛异常都不该把整页卡在 loading，但必须放行协程取消
+                    val detail = try {
+                        client.machineDetail(result.device.goodsId)
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        null
+                    }
                     val device = if (result.device.name.isBlank() && !detail?.name.isNullOrBlank()) {
                         result.device.copy(name = detail.name)
                     } else {
                         result.device
                     }
-                    val skus = if (token != null) client.deviceSkus(device.goodsId, token) else emptyList()
+                    val skus = if (token != null) {
+                        try {
+                            client.deviceSkus(device.goodsId, token)
+                        } catch (ce: kotlinx.coroutines.CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            emptyList()
+                        }
+                    } else {
+                        emptyList()
+                    }
                     // 记住 goodsId：查实时剩余时长要用它（匿名接口，不涉及身份）
                     if (device.goodsId > 0) {
-                        PangguaiStore.saveDevice(context, device.goodsId, device.name)
+                        PangguaiStore.saveDevice(appContext, device.goodsId, device.name)
                         // 机器名 → goodsId 映射：计时校准要按机器查详情，订单里没有 goodsId
-                        PangguaiStore.saveMachineGoods(context, device.name, device.goodsId)
+                        PangguaiStore.saveMachineGoods(appContext, device.name, device.goodsId)
                     }
                     _state.value = _state.value.copy(
                         loading = false,
@@ -200,7 +239,7 @@ class PangguaiDeviceViewModel : ViewModel() {
                 return@launch
             }
             // 下单前用最新设备状态复核：避免页面停留期间别人抢先用了；顺带拿权威 orgId
-            val fresh = client.machineDetail(device.goodsId)
+            val fresh = runCatching { client.machineDetail(device.goodsId) }.getOrNull()
             if (fresh != null &&
                 (fresh.remainSeconds > 0 || fresh.deviceErrorMsg.orEmpty().contains("工作中"))
             ) {
@@ -234,7 +273,7 @@ class PangguaiDeviceViewModel : ViewModel() {
                     val opened = openOfficialCashier(
                         context = context,
                         orderNo = r.orderNo,
-                        shopId = fresh?.shopId.orEmpty(),
+                        shopId = fresh?.shopId?.ifBlank { device.shopId } ?: device.shopId,
                         goodsId = device.goodsId.toString(),
                         categoryCode = fresh?.categoryCode.orEmpty(),
                         payMoney = price,
@@ -539,6 +578,9 @@ fun PangguaiDeviceScreen(
                             // 拉起成功才置位：失败降级（复制设备码 + 开胖乖首页）不触发付款后追查
                             awaitingPaymentReturn = true
                             onPaid()
+                        } else {
+                            // 降级时用户往往不知道钱没付：明确提示，别以为已经下单了
+                            context.safeToast("未能唤起胖乖 App，请确认已安装或手动打开付款")
                         }
                     }
                 }) { Text("确认，去付款") }

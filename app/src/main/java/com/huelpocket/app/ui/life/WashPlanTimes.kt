@@ -147,12 +147,16 @@ internal object WashTimerStore {
         orderNo: String = "",
     ): LocalWash {
         val now = System.currentTimeMillis()
-        val keep = read(context).filter {
+        val existing = read(context)
+        val keep = existing.filter {
             it.orderNo != orderNo && it.machineName != machineName && it.endAt() > now ||
                 it.abnormal   // 异常态保留，等机器恢复空闲再清
         }
+        // id 用「当前时间」单调递增：同一毫秒内开多台（或补录多单）时
+        // 若直接用 now 会撞 id，后写入的记录会覆盖前一条的显示/闹钟状态
+        val id = maxOf(now, (existing.maxOfOrNull { it.id } ?: 0L) + 1L)
         val item = LocalWash(
-            id = now,
+            id = id,
             machineName = machineName,
             mode = mode,
             minutes = minutes,

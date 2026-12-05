@@ -23,7 +23,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -51,8 +50,8 @@ import com.huelpocket.app.domain.WeekMode
  * 单次 / 长期调课（含停课）编辑弹窗。
  *
  * 定位键永远是**教务原始槽位**（[Session.origWeekday] / [Session.origStartUnit]），
- * 所以哪怕这门课已经被长期改到别的星期，再点开它依然是在改同一条规则，
- * 而且「恢复教务原样」一键就能清掉整个槽位的单次 + 长期覆盖。
+ * 所以哪怕这门课已经被长期改到别的星期，再点开它依然是在改同一条规则。
+ * 恢复教务原样统一走「调课记录」（[ScheduleOverridesSheet]）与课程详情页，不在这里重复。
  *
  * @param singleWeek true = 打开时默认「仅调整本次」；false = 默认「长期调整」
  * @param defaultWeek 单次模式的目标周（一般是网格上正在浏览的那一周）
@@ -70,8 +69,6 @@ fun CourseAdjustDialog(
     onSave: (ScheduleOverride) -> Unit,
     /** 该槽位既有的长期覆盖（二次编辑长期规则时保留原有重映射周次，避免被意外重置） */
     existingLongOverride: ScheduleOverride? = null,
-    /** 已有覆盖时提供「恢复教务原样」；null = 不展示 */
-    onRestore: ((Session) -> Unit)? = null,
 ) {
     val weeks = availableWeeks.ifEmpty { (1..20).toList() }
     val firstWeek = weeks.firstOrNull() ?: 1
@@ -106,7 +103,9 @@ fun CourseAdjustDialog(
     }
     var weekMode by remember(session.id, existingLongOverride?.id) {
         mutableStateOf(
-            if (existingNewWeeks.isNullOrEmpty()) {
+            // 只有「多周」才可能是单/双周序列：单周重映射时比对 ODD/EVEN 会永远不相等，
+            // 但保留这段推断是为了避免「只改教室」时丢掉单双周设置
+            if (existingNewWeeks == null || existingNewWeeks.size <= 1) {
                 WeekMode.ALL
             } else {
                 val range = weeks.filter { it in existingNewWeeks.first()..existingNewWeeks.last() }
@@ -322,22 +321,6 @@ fun CourseAdjustDialog(
                                 },
                             )
                         }
-                    }
-                }
-
-                if (session.overrideId != null && onRestore != null) {
-                    HorizontalDivider(Modifier.padding(vertical = 2.dp))
-                    OutlinedButton(
-                        onClick = { onRestore(session) },
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Icon(
-                            Icons.Filled.Restore,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp),
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("恢复教务原样")
                     }
                 }
             }

@@ -249,28 +249,12 @@ data class UiPrefs(
     val liveOutlineEnabled: Boolean = true,
     val liveOutlineWidth: Int = 2,
     val colorMode: CourseColorMode = CourseColorMode.COLORFUL,
-    /** 自定义课表背景图的文件路径；null = 用默认背景 */
-    val backgroundPath: String? = null,
-    /** 壁纸浓淡：图片自身的不透明度 */
-    val backgroundOpacity: Float = 0.7f,
-    /** 壁纸模糊半径（dp），0 = 完全清晰 */
-    val backgroundBlur: Float = 6f,
-    /**
-     * 底色浓度：图片上那层主题底色的强度，越大字越清楚。
-     * 和 [backgroundOpacity] 是乘法关系 —— 70% × 40% 大约让照片保留四成强度，
-     * 壁纸看得出来、正文也读得清。
-     */
-    val backgroundScrim: Float = 0.4f,
-    /** 课表页的底部导航栏也一起透明（只有课表 tab 生效） */
-    val wallpaperNavBar: Boolean = true,
     /**
      * 电价（元/度）。服务端的配置里虽然有个 "Electricity rate" 字段，
      * 但实测值是空的（show=false, value=null），所以只能手填。
      * 默认 0.568 是河南居民合表电价，和学校宿舍电费口径一致。
      */
     val energyPricePerKwh: Float = 0.568f,
-    /** 每次换图 +1，用来让内存里的位图缓存失效 */
-    val backgroundVersion: Int = 0,
     /** 界面风格（默认液态玻璃） */
     val themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS,
     /** 调色盘（默认中性灰） */
@@ -355,13 +339,7 @@ class UiPrefsStore(context: Context) {
             liveOutlineWidth = p[KEY_LIVE_OUTLINE_WIDTH] ?: 2,
             colorMode = p[KEY_COLOR_MODE]?.let { runCatching { CourseColorMode.valueOf(it) }.getOrNull() }
                 ?: CourseColorMode.COLORFUL,
-            backgroundPath = p[KEY_BG_PATH],
-            backgroundOpacity = p[KEY_BG_OPACITY] ?: 0.7f,
-            backgroundBlur = p[KEY_BG_BLUR] ?: 6f,
-            backgroundScrim = p[KEY_BG_SCRIM] ?: 0.4f,
-            wallpaperNavBar = p[KEY_BG_NAVBAR] ?: true,
             energyPricePerKwh = p[KEY_ENERGY_PRICE] ?: 0.568f,
-            backgroundVersion = p[KEY_BG_VERSION] ?: 0,
             themeStyle = resolvedStyle,
             colorPalette = resolvedPalette,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
@@ -431,26 +409,6 @@ class UiPrefsStore(context: Context) {
     suspend fun setLiveOutline(v: Boolean) = store.edit { it[KEY_LIVE_OUTLINE] = v }
     suspend fun setLiveOutlineWidth(v: Int) = store.edit { it[KEY_LIVE_OUTLINE_WIDTH] = v }
     suspend fun setColorMode(v: CourseColorMode) = store.edit { it[KEY_COLOR_MODE] = v.name }
-
-    /** 换背景图：路径 + 版本号一起写 */
-    suspend fun setBackground(path: String) = store.edit { p ->
-        p[KEY_BG_PATH] = path
-        p[KEY_BG_VERSION] = (p[KEY_BG_VERSION] ?: 0) + 1
-    }
-
-    suspend fun setBackgroundOpacity(v: Float) = store.edit { p ->
-        p[KEY_BG_OPACITY] = v.coerceIn(0.15f, 0.95f)
-    }
-
-    suspend fun setBackgroundBlur(v: Float) = store.edit { p ->
-        p[KEY_BG_BLUR] = v.coerceIn(0f, 20f)
-    }
-
-    suspend fun setBackgroundScrim(v: Float) = store.edit { p ->
-        p[KEY_BG_SCRIM] = v.coerceIn(0f, 0.9f)
-    }
-
-    suspend fun setWallpaperNavBar(v: Boolean) = store.edit { p -> p[KEY_BG_NAVBAR] = v }
 
     suspend fun setThemeStyle(v: ThemeStyle) = store.edit { p ->
         p[KEY_THEME_STYLE] = v.name
@@ -553,15 +511,6 @@ class UiPrefsStore(context: Context) {
         p.remove(weekSourceKey(semesterId))
     }
 
-    /** 恢复默认壁纸：清掉图片和所有调节项，版本号照旧 +1（缓存一样要失效） */
-    suspend fun clearBackground() = store.edit { p ->
-        p.remove(KEY_BG_PATH)
-        p.remove(KEY_BG_OPACITY)
-        p.remove(KEY_BG_BLUR)
-        p.remove(KEY_BG_SCRIM)
-        p[KEY_BG_VERSION] = (p[KEY_BG_VERSION] ?: 0) + 1
-    }
-
     private companion object {
         val KEY_SHOW_WEEKEND = booleanPreferencesKey("show_weekend")
         val KEY_BLOCK_BORDER = stringPreferencesKey("block_border")
@@ -570,13 +519,7 @@ class UiPrefsStore(context: Context) {
         val KEY_LIVE_OUTLINE = booleanPreferencesKey("live_outline")
         val KEY_LIVE_OUTLINE_WIDTH = intPreferencesKey("live_outline_width")
         val KEY_COLOR_MODE = stringPreferencesKey("color_mode")
-        val KEY_BG_PATH = stringPreferencesKey("grid_bg_path")
-        val KEY_BG_OPACITY = floatPreferencesKey("grid_bg_opacity")
-        val KEY_BG_BLUR = floatPreferencesKey("grid_bg_blur")
-        val KEY_BG_SCRIM = floatPreferencesKey("grid_bg_scrim")
-        val KEY_BG_NAVBAR = booleanPreferencesKey("grid_bg_navbar")
         val KEY_ENERGY_PRICE = floatPreferencesKey("energy_price_per_kwh")
-        val KEY_BG_VERSION = intPreferencesKey("grid_bg_version")
         /** 旧单层配色键：只读兼容老用户迁移，新写入走 [KEY_THEME_STYLE] 与 [KEY_COLOR_PALETTE]。 */
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_THEME_STYLE = stringPreferencesKey("theme_style")

@@ -6,6 +6,8 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -36,10 +38,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
@@ -78,14 +82,24 @@ fun QrScannerScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val hasCamera = remember {
-        ContextCompat.checkSelfPermission(
-            context,
-            android.Manifest.permission.CAMERA,
-        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    // 权限状态必须是可变状态：从系统设置授予后回到前台要能自动重新绑定相机
+    var hasCamera by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.CAMERA,
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED,
+        )
     }
+    var permissionRequested by remember { mutableStateOf(false) }
     var showPermissionGuide by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCamera = granted
+        showPermissionGuide = !granted
+    }
     val previewView = remember {
         PreviewView(context).apply {
             scaleType = PreviewView.ScaleType.FILL_CENTER
@@ -102,18 +116,49 @@ fun QrScannerScreen(
         )
     }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
+    // 页面销毁标志：CameraX 的 future 监听器 / ML Kit 回调可能在销毁后才回来，
+    // 用这个挡住「已销毁还去 bind / 回调 onScanned」导致的崩溃
+    val disposed = remember { AtomicBoolean(false) }
+    var activeAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
 
     BackHandler(onBack = onBack)
 
+    // 首次进入且没权限 → 主动弹系统授权；只弹一次，拒绝后走「去系统设置」引导
     LaunchedEffect(hasCamera) {
-        if (!hasCamera) showPermissionGuide = true
+        if (!hasCamera) {
+            if (!permissionRequested) {
+                permissionRequested = true
+                runCatching {
+                    permissionLauncher.launch(android.Manifest.permission.CAMERA)
+                }
+            }
+            showPermissionGuide = true
+        }
     }
 
-    DisposableEffect(hasCamera) {
+    // 从系统设置授权后返回：重查权限，授予则直接进相机（不再需要手动重启页面）
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.CAMERA,
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            hasCamera = true
+            showPermissionGuide = false
+        }
+    }
+
+    // 关键：必须 key 在 Unit 上。若 key 在 hasCamera 上，授权瞬间会先跑 onDispose
+    // （关掉 analyzerExecutor + scanner），紧接着才去 bind 相机 → 必然崩。
+    DisposableEffect(Unit) {
         onDispose {
-            cameraProvider?.unbindAll()
+            disposed.set(true)
+            activeAnalysis?.clearAnalyzer()
+            activeAnalysis = null
+            runCatching { cameraProvider?.unbindAll() }
+            cameraProvider = null
+            runCatching { scanner.close() }
             analyzerExecutor.shutdown()
-            scanner.close()
         }
     }
 
@@ -169,6 +214,7 @@ fun QrScannerScreen(
             val future = ProcessCameraProvider.getInstance(context)
             future.addListener(
                 {
+                    if (disposed.get()) return@addListener
                     try {
                         val provider = future.get()
                         val preview = Preview.Builder().build().also {
@@ -198,12 +244,12 @@ fun QrScannerScreen(
                                             if (acceptFilter(raw)) {
                                                 if (handled.compareAndSet(false, true)) {
                                                     ContextCompat.getMainExecutor(context).execute {
-                                                        onScanned(raw)
+                                                        if (!disposed.get()) onScanned(raw)
                                                     }
                                                 }
                                             } else if (invalidLock.compareAndSet(false, true)) {
                                                 ContextCompat.getMainExecutor(context).execute {
-                                                    onRejected()
+                                                    if (!disposed.get()) onRejected()
                                                 }
                                                 android.os.Handler(android.os.Looper.getMainLooper())
                                                     .postDelayed({ invalidLock.set(false) }, 1800L)
@@ -216,6 +262,11 @@ fun QrScannerScreen(
                             }
                         }
 
+                        // bind 前再确认一次：future 回调是异步的，期间页面可能已被销毁
+                        if (disposed.get()) {
+                            analysis.clearAnalyzer()
+                            return@addListener
+                        }
                         provider.unbindAll()
                         provider.bindToLifecycle(
                             lifecycleOwner,
@@ -223,9 +274,10 @@ fun QrScannerScreen(
                             preview,
                             analysis,
                         )
+                        activeAnalysis = analysis
                         cameraProvider = provider
                     } catch (e: Exception) {
-                        cameraError = "相机启动失败，请重试。"
+                        if (!disposed.get()) cameraError = "相机启动失败，请重试。"
                     }
                 },
                 ContextCompat.getMainExecutor(context),

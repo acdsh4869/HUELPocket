@@ -26,6 +26,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 界面直接消费的状态：快照 + 每半秒刷新的剩余时间 */
@@ -81,7 +83,10 @@ class PomodoroEngine(
     private var cachedPrefs: FocusPrefs = FocusPrefs()
 
     private var ticker: Job? = null
+
+    @Volatile
     private var restored = false
+    private val restoreMutex = Mutex()
 
     init {
         scope.launch {
@@ -102,9 +107,8 @@ class PomodoroEngine(
      * 上次进程被杀时，进行中的那条数据库记录 endedAt 还是 0；
      * 如果它还对应着快照里那一段，就留着继续用；对不上的残留记录直接收尾封存。
      */
-    suspend fun restore() {
-        if (restored) return
-        restored = true
+    suspend fun restore() = restoreMutex.withLock {
+        if (restored) return@withLock
         cachedPrefs = prefs.current()
         val nowMs = now()
         val snapshot = prefs.snapshot()
@@ -116,14 +120,16 @@ class PomodoroEngine(
         if (snapshot.idle) {
             _state.value = idleUi(Phase.FOCUS, round = 0, tagId = null, tagName = "", contextRef = "")
             prefs.clearSnapshot()
-            return
+            restored = true
+            return@withLock
         }
 
         if (snapshot.sessionId > 0 && !repo.exists(snapshot.sessionId)) {
             // 记录已经不存在了（比如用户清理过数据），干净地收场
             _state.value = idleUi(Phase.FOCUS, snapshot.focusRound, snapshot.tagId, snapshot.tagName, snapshot.contextRef)
             prefs.clearSnapshot()
-            return
+            restored = true
+            return@withLock
         }
 
         applySnapshot(snapshot)
@@ -131,6 +137,7 @@ class PomodoroEngine(
         ensureService()
         // 进程被杀后重启：计划、音轨、闹钟都按持久化状态接回去，不重新随机
         prompt?.restore()
+        restored = true
     }
 
     // ── 外部操作 ────────────────────────────────────────────────────────
@@ -239,6 +246,7 @@ class PomodoroEngine(
         tagName: String,
         contextRef: String,
         round: Int,
+        cancelAlarm: Boolean = true,
     ) {
         val startedAt = now()
         val planned = cachedPrefs.plannedSeconds(phase)
@@ -277,7 +285,7 @@ class PomodoroEngine(
         if (phase == Phase.FOCUS && effectiveName.isNotBlank()) {
             prefs.rememberTag(resolvedTagId, effectiveName)
         }
-        notifier.cancelAlarm()
+        if (cancelAlarm) notifier.cancelAlarm()
         startTicker()
         ensureService()
     }
@@ -340,8 +348,10 @@ class PomodoroEngine(
                 if (ui.idle) break
                 applySnapshot(ui.snapshot)
                 val fresh = _state.value
-                // 随机提示只在这里记账与校正，定时由媒体时间轴和闹钟负责
-                prompt?.onTick(PomodoroClock.elapsedSeconds(ui.snapshot, now()))
+                // 随机提示只在这里记账与校正（且仅专注段有效，休息段绝不消费），定时由媒体时间轴和闹钟负责
+                if (ui.phase == Phase.FOCUS) {
+                    prompt?.onTick(PomodoroClock.elapsedSeconds(ui.snapshot, now()))
+                }
                 if (fresh.running && fresh.reachedZero) {
                     onPhaseComplete()
                 }
@@ -371,11 +381,24 @@ class PomodoroEngine(
 
         val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
         _events.tryEmit(PhaseEvent(s.phase, completed = true, next = plan.next))
-        notifier.notifyPhaseDone(s.phase, plan.next, s.tagName)
-
         val autoNext = if (s.phase == Phase.FOCUS) cachedPrefs.autoStartBreak else cachedPrefs.autoStartFocus
+        // 自动进入下一段时不附带「开始下一段」操作按钮，且 beginPhase 不撤销刚发出的完成提醒通知
+        notifier.notifyPhaseDone(
+            finishedPhase = s.phase,
+            next = plan.next,
+            tagName = s.tagName,
+            showNextAction = !autoNext,
+        )
+
         if (autoNext) {
-            beginPhase(plan.next, s.tagId, s.tagName, s.contextRef, plan.nextRound)
+            beginPhase(
+                phase = plan.next,
+                tagId = s.tagId,
+                tagName = s.tagName,
+                contextRef = s.contextRef,
+                round = plan.nextRound,
+                cancelAlarm = false,
+            )
         } else {
             // 停下来等用户点一下，界面上的按钮会变成"开始休息"
             goIdle(plan.next, plan.nextRound, s.tagId, s.tagName, s.contextRef)

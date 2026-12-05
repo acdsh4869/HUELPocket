@@ -17,12 +17,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -410,17 +408,6 @@ fun LifeCardSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = GlassTheme.colors.textTertiary,
                     )
-                    IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
-                        if (state.loading) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp))
-                        } else {
-                            Icon(
-                                Icons.Filled.Refresh,
-                                contentDescription = "刷新",
-                                tint = GlassTheme.colors.textSecondary,
-                            )
-                        }
-                    }
                 }
                 TableDivider()
                 TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))

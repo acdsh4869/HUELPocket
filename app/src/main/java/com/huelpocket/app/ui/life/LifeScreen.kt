@@ -163,6 +163,13 @@ fun LifeScreen() {
     var lastDeviceAt by remember { mutableStateOf(PangguaiStore.readLastAt(context)) }
     val mineState by mineVm.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    // 仅由下拉手势触发，避免 15s/60s 静默轮询胖乖订单时把顶部刷新圆圈自己拉下来
+    var pullRefreshing by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(pullRefreshing, cardState.loading, mineState.loading) {
+        if (pullRefreshing && !cardState.loading && !mineState.loading) {
+            pullRefreshing = false
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(Unit) { mineVm.init(context) }
     // 自动开了倒计时的一次性提示：弹一次 Toast 后消费清零（不重复弹）
     androidx.compose.runtime.LaunchedEffect(mineState.autoStartedNotice) {
@@ -300,8 +307,12 @@ fun LifeScreen() {
     }
 
     PullToRefreshBox(
-        isRefreshing = cardState.loading,
-        onRefresh = { cardVm.refresh() },
+        isRefreshing = pullRefreshing,
+        onRefresh = {
+            pullRefreshing = true
+            cardVm.refresh()
+            mineVm.refresh(context)
+        },
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(

@@ -14,9 +14,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
@@ -198,6 +198,30 @@ object AppReleaseClient {
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    internal fun parseReleaseJson(rawBody: String): AppRelease? = runCatching {
+        val root = json.parseToJsonElement(rawBody).jsonObject
+        // 字段一律用安全转换：GitHub 在限流/异常时会回 {"message": "..."} 或字段为 JsonNull，
+        // 直接 jsonPrimitive.content 会抛异常或吐出字面量 "null"
+        val version = (root["tag_name"] as? JsonPrimitive)
+            ?.contentOrNull?.trim().orEmpty()
+        if (version.isBlank()) return@runCatching null
+        val assets = (root["assets"] as? JsonArray) ?: JsonArray(emptyList())
+        val apk = assets.mapNotNull { it as? kotlinx.serialization.json.JsonObject }
+            .firstOrNull {
+                (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
+                    .endsWith(".apk", ignoreCase = true)
+            }
+        AppRelease(
+            version = version.removePrefix("v").removePrefix("V"),
+            notes = (root["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            pageUrl = (root["html_url"] as? JsonPrimitive)?.contentOrNull
+                ?.takeIf { AppUpdate.mirrorUrl(it) != null }
+                ?: "https://github.com/acdsh4869/HUELPocket/releases/latest",
+            downloadUrl = (apk?.get("browser_download_url") as? JsonPrimitive)
+                ?.contentOrNull?.let { AppUpdate.mirrorUrl(it) },
+        )
+    }.getOrNull()?.takeIf { it.version.isNotBlank() }
+
     suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
         runCatching {
             val request = Request.Builder()
@@ -206,22 +230,10 @@ object AppReleaseClient {
                 .build()
             http.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val root = json.parseToJsonElement(response.body?.string().orEmpty()).jsonObject
-                val version = root["tag_name"]?.jsonPrimitive?.content?.trim().orEmpty()
-                if (version.isBlank()) return@withContext null
-                val assets = root["assets"]?.jsonArray ?: kotlinx.serialization.json.JsonArray(emptyList())
-                val apk = assets.map { it.jsonObject }
-                    .firstOrNull { (it["name"]?.jsonPrimitive?.content ?: "").endsWith(".apk", ignoreCase = true) }
-                AppRelease(
-                    version = version.removePrefix("v").removePrefix("V"),
-                    notes = root["body"]?.jsonPrimitive?.content.orEmpty(),
-                    pageUrl = root["html_url"]?.jsonPrimitive?.content
-                        ?: "https://github.com/acdsh4869/HUELPocket/releases/latest",
-                    downloadUrl = apk?.get("browser_download_url")?.jsonPrimitive?.content,
-                )
+                parseReleaseJson(response.body?.string().orEmpty())
             }
         }.getOrNull()
-    }.takeIf { it?.version?.isNotBlank() == true }
+    }
 }
 
 /**
@@ -249,6 +261,9 @@ object UpdateCenter {
     private val _phase = MutableStateFlow<Phase>(Phase.Idle)
     val phase: StateFlow<Phase> = _phase
 
+    /** 请求序号：静默检查与手动检查可能并发，只允许「最后一次请求」写回结果 */
+    private val requestSeq = java.util.concurrent.atomic.AtomicLong(0L)
+
     /** 被「不再提醒」的版本号；持久化在 UiPrefsStore，重启后依然生效 */
     val mutedVersion: StateFlow<String?> =
         AppGraph.uiPrefsStore.flow
@@ -257,15 +272,24 @@ object UpdateCenter {
 
     /** 静默检查：只改 [release]，失败保持 null（红点自然不亮） */
     fun checkSilently() {
-        scope.launch { _release.value = AppReleaseClient.latest() }
+        val seq = requestSeq.incrementAndGet()
+        scope.launch {
+            val result = AppReleaseClient.latest()
+            // 只有「最新一次请求」且确实拉到数据时才覆盖：
+            // 否则网络抖动的 null 会抹掉已经发现的新版本，或把手动检查的结果盖成 null
+            if (result != null && requestSeq.get() == seq) _release.value = result
+        }
     }
 
     /** 手动检查：完整走一遍 Checking → Done，结论状态由 phase + release 表达 */
     fun checkExplicit() {
+        val seq = requestSeq.incrementAndGet()
         scope.launch {
             _phase.value = Phase.Checking
             val result = AppReleaseClient.latest()
-            _release.value = result
+            // release 只由「最后一次请求」写：旧请求的 null 不能把新结果抹掉；
+            // 但 phase 必须收尾，否则弹窗会永远停在「正在检查」
+            if (requestSeq.get() == seq) _release.value = result
             _phase.value = Phase.Done
         }
     }

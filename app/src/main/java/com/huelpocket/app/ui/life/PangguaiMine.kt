@@ -271,13 +271,17 @@ class PangguaiMineViewModel : ViewModel() {
                     }
                     // 官方订单本身就是「支付成功」的证据：有在跑的洗衣机订单、本机还没计时 →
                     // 自动按该模式的时长开一条（开始时间用官方下单时间，倒计时不会从 0 重来）
-                    // 顺序很重要：先建 → 再权威复核 → 最后才 prune。
-                    // 若 prune 先跑，到点记录被删，reconcile 无从复核，
-                    // 「按官方剩余校准」和「标异常」两条路径都会失效。
-                    autoStartTimers(context, washers)
-                    reconcileTimers(context)
-                    WashTimerStore.prune(context)
-                    _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
+                    // 顺序很重要：先建 → 再权威复核 → 结算到期通知 → 最后才 prune。
+                    // 复核必须在结算之前：若官方报异常（code == 2），复核先标 abnormal，不误发「洗完了」；
+                    // 结算必须在 prune 之前：否则到点项先被删掉会漏发取衣通知。
+                    autoStartTimers(appContext, washers)
+                    reconcileTimers(appContext)
+                    runCatching {
+                        com.huelpocket.app.reminder.LaundryReminderScheduler
+                            .completeAndNotifyDueAutoWashes(context = appContext, toleranceMs = 0L)
+                    }
+                    WashTimerStore.prune(appContext)
+                    _state.value = _state.value.copy(localWashes = WashTimerStore.read(appContext))
                     // 只留真正还在跑的：endAt 已过 = 官方还没把状态改完，但机器确实洗完/结束了
                     val running = rows.filter { it.endAtMillis <= 0L || it.endAtMillis > now }
                     _state.value = _state.value.copy(

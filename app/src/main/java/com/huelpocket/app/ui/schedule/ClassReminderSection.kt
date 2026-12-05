@@ -14,19 +14,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,9 +46,8 @@ import kotlinx.coroutines.launch
 /**
  * 「上课提醒」设置区。
  *
- * 同一个核心内容 [ClassReminderContent] 有两个外壳，避免两处设置项各写一遍、日后走形：
- * - [ClassReminderCard]：嵌在「课表设置」页里（设置 → 课表与外观 → 节次时间与开学日期）；
- * - [ClassReminderSheet]：从「校园」页「上课提醒」条目弹出的底部弹窗。
+ * [ClassReminderContent] 是唯一的提醒设置 UI，由 [ClassReminderCard] 嵌在
+ * 「设置 → 课表与外观 → 课表设置」页里；不再有底部弹窗版本，避免同一设置两处入口。
  *
  * 所有改动都是**即时生效**的：写 [UiPrefsStore] → 立刻重排闹钟，
  * 没有"保存"按钮（开关类设置多一步确认只会让人以为没生效）。
@@ -74,31 +67,8 @@ fun ClassReminderCard(
     }
 }
 
-/** 底部弹窗外壳（「校园 → 课表与外观 → 上课提醒」用） */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ClassReminderSheet(
-    uiPrefs: UiPrefs,
-    onDismiss: () -> Unit,
-    store: UiPrefsStore = AppGraph.uiPrefsStore,
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .navigationBarsPadding()
-                .padding(bottom = 24.dp),
-        ) {
-            ClassReminderContent(uiPrefs = uiPrefs, store = store)
-        }
-    }
-}
-
 /**
- * 提醒设置的核心内容（两个入口共用）。
+ * 提醒设置的核心内容。
  *
  * 权限状态用 [LifecycleEventEffect] 在回前台时重新读一次：用户很可能点「去授权」跳到系统设置、
  * 授权完再切回来，这时界面必须自己变，不能等下次冷启动。
@@ -166,7 +136,7 @@ fun ClassReminderContent(
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("课前提醒", style = MaterialTheme.typography.titleMedium)
+                Text("上课提醒", style = MaterialTheme.typography.titleMedium)
                 Text(
                     "按节次时间提前提醒，点通知直达课表",
                     style = MaterialTheme.typography.bodySmall,

@@ -138,6 +138,10 @@ class PromptEngine(
     @Volatile
     private var restored = false
 
+    /** 已发起 FocusMediaService 启动但尚未收到播放器就绪回报的会话 ID（用于熔断启动死循环） */
+    @Volatile
+    private var pendingBootSessionId: Long = 0L
+
     var lastError: String? = null
         private set
 
@@ -152,18 +156,27 @@ class PromptEngine(
     /**
      * 独立开启一段随机提示。不写 Pomodoro Session，但**会写一条 focus_sessions**——
      * 否则随机提示音产生的专注时间在热力图里根本不存在。
-     * 冲突时不静默覆盖：返回 [StartResult.Conflict]，由界面让用户选择。
+     * 冲突时不静默覆盖：返回 [StartResult.Conflict]，由界面让用户选择；
+     * 传入 [replace] = true 时在互斥锁内原子结算并清理旧会话再启动，避免异步停止与新建竞态。
      */
     suspend fun startStandalone(
         durationSeconds: Int,
         config: RandomPromptConfig,
+        replace: Boolean = false,
     ): StartResult = sessionLock.withLock {
         val existing = plan
         if (existing != null && existing.sessionId > 0) {
-            return@withLock StartResult.Conflict(
-                currentOwner = ownerOf(existing),
-                currentSessionId = existing.sessionId,
-            )
+            if (!replace) {
+                return@withLock StartResult.Conflict(
+                    currentOwner = ownerOf(existing),
+                    currentSessionId = existing.sessionId,
+                )
+            }
+            val oldStandalone = standalone
+            if (oldStandalone?.idle == false) {
+                settleFocusRecordNow(oldStandalone)
+            }
+            hardStopLocked()
         }
         beginSessionLocked(PromptOwner.STANDALONE, sessionId = nextStandaloneId(), durationSeconds, config)
         StartResult.Started
@@ -251,13 +264,10 @@ class PromptEngine(
             return@withLock
         }
         if (snapshot.phase != Phase.FOCUS) {
-            // 休息段绝不响
+            // 休息段绝不响：直接彻底收尾专注段的跟随计划与前台服务，避免休息段暂停/恢复/加时/重启把旧计划复活
             if (hasPomodoroPlan()) {
-                alarms().cancelNext()
-                if (FocusMediaService.isAlive) {
-                    sendToMedia(FocusMediaService.ACTION_PAUSE)
-                }
-                _state.value = PromptGuard.PAUSED
+                hardStopLocked()
+                _state.value = PromptGuard.OFF
             }
             return@withLock
         }
@@ -276,8 +286,10 @@ class PromptEngine(
     }
 
     fun onPomodoroResumed(snapshot: TimerSnapshot) {
+        if (snapshot.phase != Phase.FOCUS) return
         if (!hasPomodoroPlan()) return
         val currentPlan = plan ?: return
+        if (currentPlan.sessionId != snapshot.sessionId) return
         val elapsedMs = PomodoroClock.elapsedSeconds(snapshot, now()) * 1000L
         if (FocusMediaService.isAlive) {
             sendToMediaSeek(elapsedMs)
@@ -311,7 +323,8 @@ class PromptEngine(
 
     /** 番茄钟临时加时：重建计划，游标推到当前位置（不重播已过去的提示） */
     suspend fun onPomodoroPlannedChanged(snapshot: TimerSnapshot) = sessionLock.withLock {
-        if (!hasPomodoroPlan()) return@withLock
+        if (snapshot.phase != Phase.FOCUS) return@withLock
+        if (!hasPomodoroPlan() || plan?.sessionId != snapshot.sessionId) return@withLock
         beginSessionLocked(
             PromptOwner.POMODORO,
             snapshot.sessionId,
@@ -479,10 +492,14 @@ class PromptEngine(
             .putExtra(FocusMediaService.EXTRA_START_CLIP_MS, startClipMs)
             .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
             .putExtra(FocusMediaService.EXTRA_PLAY, play)
+        pendingBootSessionId = p.sessionId
+        runCatching { plans.markMediaBootPending(p.sessionId) }
         return try {
             context.startForegroundService(intent)
             true
         } catch (t: Throwable) {
+            pendingBootSessionId = 0L
+            runCatching { plans.clearMediaBootPending() }
             lastError = "媒体服务启动失败：${t.message ?: t.javaClass.simpleName}"
             _state.value = if (degradeOnFailure) PromptGuard.DEGRADED else PromptGuard.ERROR
             if (!degradeOnFailure) notifier.promptTrackFailed()
@@ -505,6 +522,13 @@ class PromptEngine(
         if (outcome.skipped > 0) notifier.noteSkippedPrompts(outcome.skipped)
         // 至少有一条提示被消费了：让界面做一次微交互
         _beats.tryEmit(outcome.plan.nextPromptIndex)
+    }
+
+    /** 播放器已进入就绪/播放态：清除启动熔断标记，后续进程被杀恢复不受影响 */
+    fun onMediaReady() {
+        if (pendingBootSessionId == 0L) return
+        pendingBootSessionId = 0L
+        scope.launch { runCatching { plans.clearMediaBootPending() } }
     }
 
     /** 播放器报错 / 被系统停掉：如实降级并立刻排兜底闹钟 */
@@ -555,7 +579,8 @@ class PromptEngine(
         standalone = null
         _standaloneUi.value = StandaloneUi()
         _state.value = PromptGuard.STOPPED
-        settleFocusRecord(s, naturalEnd = true)
+        // 先等待 Room 落盘完成再清 DataStore 快照，防止 BroadcastReceiver 提前 finish() 导致专注时长永久丢失
+        settleFocusRecordNow(s)
         hardStopLocked()
     }
 
@@ -569,9 +594,22 @@ class PromptEngine(
         if (restored) return
         restored = true
         PromptRuntime.exactAlarmsAllowed = canScheduleExact()
+
+        // 启动死循环熔断：若上一次拉起媒体服务前记下的 sessionId 至今未被播放器就绪回调清除，
+        // 说明该会话在启动媒体服务时异常崩溃/中止；冷启动不再重试拉起，直接安全清理。
+        val persistedPlan = runCatching { plans.load() }.getOrNull() ?: PromptPlan()
+        val pendingBootSid = runCatching { plans.loadPendingMediaBootSessionId() }.getOrDefault(0L)
+        if (PromptRestoreGuard.shouldAbortRestore(persistedPlan.sessionId, pendingBootSid)) {
+            abortBrokenRestoreLocked(persistedPlan)
+            return
+        }
+        if (pendingBootSid != 0L) {
+            runCatching { plans.clearMediaBootPending() }
+        }
+
         // 先接独立会话：它自己带墙钟起点，不需要媒体链路也能算准剩余时间
         restoreStandaloneLocked()
-        val p = plans.load()
+        val p = runCatching { plans.load() }.getOrNull() ?: PromptPlan()
         if (p.sessionId <= 0) {
             _state.value = PromptGuard.OFF
             return
@@ -582,6 +620,15 @@ class PromptEngine(
             plan = null
             _state.value = PromptGuard.OFF
             return
+        }
+        // 番茄钟跟随计划必须对应当前仍在运行的同一段 FOCUS 会话；若番茄钟已结束或已进入休息段则直接清理孤儿计划
+        if (p.owner == PromptOwner.POMODORO) {
+            val snap = runCatching { prefs.snapshot() }.getOrNull()
+            if (snap == null || snap.idle || snap.phase != Phase.FOCUS || snap.sessionId != p.sessionId) {
+                hardStopLocked()
+                _state.value = PromptGuard.OFF
+                return
+            }
         }
         plan = p
         if (p.config.enabled.not()) {
@@ -622,8 +669,10 @@ class PromptEngine(
             PromptRuntime.guard.collect { g ->
                 val cur = _state.value
                 // 播放器只对"准备中/运行中/暂停/出错/降级"有发言权：
-                // OFF 是引擎的"没有会话"，STOPPED 是引擎自己的收尾，都不该被它覆盖
-                if (cur == PromptGuard.OFF || g == PromptGuard.STOPPED) return@collect
+                // OFF / STOPPED 都是引擎自己收尾后的终态（或当前无活跃计划），都不该被延迟到达的播放器状态覆盖
+                if (cur == PromptGuard.OFF || cur == PromptGuard.STOPPED || plan == null || g == PromptGuard.STOPPED) {
+                    return@collect
+                }
                 if (g != cur) {
                     _state.value = g
                     if (standalone?.idle == false) publishStandaloneUi()
@@ -896,13 +945,46 @@ class PromptEngine(
         }
     }
 
+    private suspend fun abortBrokenRestoreLocked(brokenPlan: PromptPlan) {
+        android.util.Log.w(
+            TAG,
+            "Aborting prompt restore for sid=${brokenPlan.sessionId} (owner=${brokenPlan.owner}): " +
+                "previous media boot never reached READY; clearing persisted prompt state",
+        )
+        runCatching { alarms().cancelNext() }
+        if (brokenPlan.owner == PromptOwner.STANDALONE) {
+            val saved = runCatching { plans.loadStandalone() }.getOrNull()
+            if (saved != null && saved.sessionId == brokenPlan.sessionId && saved.focusSessionId > 0L) {
+                when (val settle = StandaloneUiFactory.settle(saved, now())) {
+                    StandaloneSettle.Drop -> runCatching { repo?.deleteSession(saved.focusSessionId) }
+                    is StandaloneSettle.Close -> runCatching {
+                        repo?.finishSession(saved.focusSessionId, now(), settle.actualSeconds, completed = false)
+                    }
+                }
+            }
+            runCatching { plans.clearStandalone() }
+            standaloneTicker?.cancel()
+            standaloneTicker = null
+            standalone = null
+            _standaloneUi.value = StandaloneUi()
+        }
+        runCatching { plans.clear() }
+        runCatching { plans.clearMediaBootPending() }
+        pendingBootSessionId = 0L
+        plan = null
+        lastError = "上次随机提示音启动异常，已自动重置"
+        _state.value = PromptGuard.OFF
+    }
+
     private suspend fun hardStopLocked() {
         alarms().cancelNext()
         if (FocusMediaService.isAlive) {
             sendToMedia(FocusMediaService.ACTION_STOP)
         }
+        pendingBootSessionId = 0L
         plans.clear()
         plans.clearStandalone()
+        runCatching { plans.clearMediaBootPending() }
         plan = null
         standalone = null
         standaloneTicker?.cancel()
@@ -993,12 +1075,19 @@ class PromptEngine(
     private fun settleFocusRecord(s: StandaloneSnapshot?, naturalEnd: Boolean) {
         val id = s?.focusSessionId ?: 0L
         if (id <= 0L) return
+        scope.launch { settleFocusRecordNow(s) }
+    }
+
+    /** 挂起版结算：供 BroadcastReceiver / 原子替换路径等待 Room 落盘完成后再清理快照 */
+    private suspend fun settleFocusRecordNow(s: StandaloneSnapshot?) {
+        val id = s?.focusSessionId ?: 0L
+        if (id <= 0L) return
         val endMs = now()
         when (val settle = StandaloneUiFactory.settle(s, endMs)) {
             // 一秒都没走完就结束（点错了 / 素材坏了）：不留记录
-            StandaloneSettle.Drop -> scope.launch { runCatching { repo?.deleteSession(id) } }
-            is StandaloneSettle.Close -> scope.launch {
-                runCatching { repo?.finishSession(id, endMs, settle.actualSeconds, completed = false) }
+            StandaloneSettle.Drop -> runCatching { repo?.deleteSession(id) }
+            is StandaloneSettle.Close -> runCatching {
+                repo?.finishSession(id, endMs, settle.actualSeconds, completed = false)
             }
         }
     }
@@ -1022,8 +1111,10 @@ class PromptEngine(
             // 计划也属于这段会话的话一并清掉：留着它，下次启动 restore()
             // 会为一个已经不存在的会话重建媒体序列
             if (abandonedId > 0L && plan?.sessionId == abandonedId) {
+                pendingBootSessionId = 0L
                 plan = null
                 plans.clear()
+                runCatching { plans.clearMediaBootPending() }
             }
         }
     }
@@ -1155,6 +1246,10 @@ object PromptEngineHolder {
 
     @Volatile
     var engine: PromptEngine? = null
+
+    fun reportReady() {
+        engine?.onMediaReady()
+    }
 
     fun reportFailure(reason: String) {
         engine?.onMediaFailure(reason)

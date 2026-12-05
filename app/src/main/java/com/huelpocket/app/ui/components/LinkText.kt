@@ -5,6 +5,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -56,6 +57,7 @@ fun LinkText(
     linkColor: Color = MaterialTheme.colorScheme.primary,
 ) {
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
 
     // 累积每个链接字符区间对应的 url，点击时按命中位置反查
     val linkRanges = mutableListOf<Pair<IntRange, String>>()
@@ -88,7 +90,16 @@ fun LinkText(
         modifier = modifier,
         style = style.copy(color = color),
         onClick = { offset ->
-            linkRanges.firstOrNull { offset in it.first }?.let { uriHandler.openUri(it.second) }
+            linkRanges.firstOrNull { offset in it.first }?.let {
+                runCatching { uriHandler.openUri(it.second) }
+                    .onFailure {
+                        android.widget.Toast.makeText(
+                            context,
+                            "未找到可打开链接的应用",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+            }
         },
     )
 }

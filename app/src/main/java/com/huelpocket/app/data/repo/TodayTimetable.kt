@@ -8,6 +8,7 @@ import com.huelpocket.app.core.WeekStartDay
 import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
+import kotlinx.coroutines.CancellationException
 import java.time.LocalDate
 
 /**
@@ -28,13 +29,19 @@ object TodayTimetable {
     ): List<Session> {
         val out = ArrayList<Session>()
 
-        runCatching {
-            val semester = repo.currentSemester() ?: return@runCatching
-            val status = weekStatus(repo, prefs, date, semesterOverride = semester)
-            // 开学前（BEFORE_START）/ 未知（UNKNOWN）阶段 displayWeek=1 仅供周课表默认浏览，
-            // 当日课表与小组件仅在学期进行中（IN_TERM）按教学周匹配，其余阶段仅匹配带具体日期的补课记录。
-            val week = status.takeIf { it.phase == HuelSemester.Phase.IN_TERM }?.displayWeek
-            out += repo.sessionsOn(semester.id, date, week)
+        try {
+            val semester = repo.currentSemester()
+            if (semester != null) {
+                val status = weekStatus(repo, prefs, date, semesterOverride = semester)
+                // 开学前（BEFORE_START）/ 未知（UNKNOWN）阶段 displayWeek=1 仅供周课表默认浏览，
+                // 当日课表与小组件仅在学期进行中（IN_TERM）按教学周匹配，其余阶段仅匹配带具体日期的补课记录。
+                val week = status.takeIf { it.phase == HuelSemester.Phase.IN_TERM }?.displayWeek
+                out += repo.sessionsOn(semester.id, date, week)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // 读取失败按空列表兜底，不崩界面
         }
 
         return out.distinctBy { it.id }.sortedBy { it.startUnit }
@@ -56,7 +63,7 @@ object TodayTimetable {
         semesterOverride: Semester? = null,
     ): HuelSemester.Status {
         val semester = semesterOverride
-            ?: runCatching { repo.currentSemester() }.getOrNull()
+            ?: catchCancellableNull { repo.currentSemester() }
             ?: return HuelSemester.status(
                 weekOneStart = null,
                 totalWeeks = null,
@@ -92,15 +99,15 @@ object TodayTimetable {
         semesterId: Int,
         calendarStart: LocalDate? = null,
     ): WeekSettings {
-        val saved = runCatching { prefs.weekSettings(semesterId) }
-            .getOrDefault(WeekSettings())
+        val saved = catchCancellableNull { prefs.weekSettings(semesterId) }
+            ?: WeekSettings()
         // 落库/返回的基准必须是「第 1 周周一」：教务校历或用户设置可能给的是周中日期
         // （周日/周二开学），不对齐的话周日会被算进下一周（周日课显示到下周/本周空着）。
         val savedMonday = saved.weekOneStart?.let { WeekMath.startOfWeek(it, WeekStartDay.MONDAY) }
         if (savedMonday != null) {
             return if (savedMonday != saved.weekOneStart) {
                 val normalized = saved.copy(weekOneStart = savedMonday)
-                runCatching { prefs.saveWeekSettings(semesterId, normalized) }
+                catchCancellableNull { prefs.saveWeekSettings(semesterId, normalized) }
                 normalized
             } else {
                 saved
@@ -116,7 +123,7 @@ object TodayTimetable {
                 confirmed = true,
                 source = WeekSource.CALENDAR,
             )
-            runCatching { prefs.saveWeekSettings(semesterId, fromCalendar) }
+            catchCancellableNull { prefs.saveWeekSettings(semesterId, fromCalendar) }
             return fromCalendar
         }
 
@@ -126,7 +133,7 @@ object TodayTimetable {
             confirmed = false,
             source = WeekSource.INFERRED,
         )
-        runCatching { prefs.saveWeekSettings(semesterId, filled) }
+        catchCancellableNull { prefs.saveWeekSettings(semesterId, filled) }
         return filled
     }
 
@@ -146,7 +153,14 @@ object TodayTimetable {
      * 组件用它区分「还没同步过」和「今天没课」——这两种情况显示不同文案，不能混。
      */
     suspend fun hasAnySchedule(repo: ScheduleRepository, prefs: UiPrefsStore): Boolean {
-        return runCatching { repo.currentSemester()?.let { repo.hasCourseData(it.id) } }
-            .getOrNull() == true
+        return catchCancellableNull { repo.currentSemester()?.let { repo.hasCourseData(it.id) } } == true
+    }
+
+    private inline fun <T> catchCancellableNull(block: () -> T): T? = try {
+        block()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        null
     }
 }

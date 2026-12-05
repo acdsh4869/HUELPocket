@@ -423,14 +423,21 @@ private fun WeekNumberField(
     )
 }
 
-/** 老日程回填周次模式：能整除才认为是单/双周，否则按每周 */private fun inferWeekMode(plan: Plan?, availableWeeks: List<Int>): WeekMode {
+/** 老日程回填周次模式：能整除才认为是单/双周，否则按每周 */
+internal fun inferWeekMode(plan: Plan?, availableWeeks: List<Int>): WeekMode {
     if (plan == null) return WeekMode.ALL
     val selected = plan.weeks.toSet()
-    if (selected.isEmpty()) return WeekMode.ALL
+    // 单周（或空）不可能构成单/双周序列：直接判为每周，避免一周的课被改成「每周」以外的怪状态
+    if (selected.size <= 1) return WeekMode.ALL
     val all = availableWeeks.ifEmpty { (1..18).toList() }
-    return when {
-        selected == WeekMode.ODD.filter(all).toSet() -> WeekMode.ODD
-        selected == WeekMode.EVEN.filter(all).toSet() -> WeekMode.EVEN
+    // 只在「所选周次的闭区间」内比较单/双周序列：
+    // 例如只选了 3~9 周的单周，用全学期 1~18 周去比对永远不相等
+    val lo = selected.minOrNull() ?: return WeekMode.ALL
+    val hi = selected.maxOrNull() ?: return WeekMode.ALL
+    val range = all.filter { it in lo..hi }
+    return when (selected) {
+        WeekMode.ODD.filter(range).toSet() -> WeekMode.ODD
+        WeekMode.EVEN.filter(range).toSet() -> WeekMode.EVEN
         else -> WeekMode.ALL
     }
 }

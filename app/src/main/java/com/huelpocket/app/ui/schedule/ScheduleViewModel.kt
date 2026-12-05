@@ -120,8 +120,10 @@ class ScheduleViewModel : ViewModel() {
     }
 
     private suspend fun loadCachedData() {
-        val semesters = repo.semesters()
+        // 正在查看的学期即使被过滤规则排到窗口外也要带出来，否则切回去会看不到自己刚看的学期
+        val semesters = repo.semesters(includeSemesterId = selectedSemesterId)
         val current = selectedSemesterId?.let { id -> semesters.firstOrNull { it.id == id } }
+            ?: selectedSemesterId?.let { id -> repo.semester(id) }
             ?: repo.currentSemester()
         val periods = periodSettings.periods()
         val today = LocalDate.now()
@@ -180,9 +182,7 @@ class ScheduleViewModel : ViewModel() {
 
             // 优先刷新**当前选中/当前学期**：用户切到旧学期或刚重登后，若只刷新数据库
             // 当前学期，选中学期就永远拿不到新数据（“重新同步了但课表还是没变”）。
-            val target = selectedSemesterId
-                ?.let { id -> repo.semesters().firstOrNull { it.id == id } }
-                ?: repo.currentSemester()
+            val target = selectedSemesterId?.let { id -> repo.semester(id) } ?: repo.currentSemester()
             target?.let { semester ->
                 repo.refreshCourseTable(semester.id)
                 // 重算周次 + UI（学期可能刚变，开学日期/总周数也要跟着更新）
@@ -315,7 +315,7 @@ class ScheduleViewModel : ViewModel() {
     fun selectSemesterById(semesterId: Int) {
         selectedSemesterId = semesterId
         viewModelScope.launch {
-            val semester = repo.semesters().firstOrNull { it.id == semesterId } ?: return@launch
+            val semester = repo.semester(semesterId) ?: return@launch
             selectSemester(semester)
         }
     }

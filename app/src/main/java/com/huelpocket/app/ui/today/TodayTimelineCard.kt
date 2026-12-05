@@ -56,6 +56,8 @@ import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.schedule.CourseDetailTarget
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -160,7 +162,10 @@ class TodayTimelineViewModel : ViewModel() {
             AppGraph.focusRepository.recordsSince(queryFrom)
         }
             .filter { record ->
-                if (record.phase != Phase.FOCUS) return@filter false
+                // 正在进行中的会话（endedAt = 0）及 0 秒空记录不投影到时间轴，避免显示 1 分钟「— · 中断」假块
+                if (record.phase != Phase.FOCUS || record.endedAt <= 0L || record.actualSeconds <= 0) {
+                    return@filter false
+                }
                 val endMs = maxOf(record.endedAt, record.startedAt + record.actualSeconds * 1_000L)
                 endMs > naturalDayStart && record.startedAt < naturalDayEnd
             }
@@ -206,6 +211,7 @@ class TodayTimelineViewModel : ViewModel() {
 
         val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
             .weekStatus(scheduleRepo, AppGraph.uiPrefsStore, today)
+        currentCoroutineContext().ensureActive()
         _state.value = TodayTimelineUi(
             loaded = true,
             week = weekStatus.displayWeek,

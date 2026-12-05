@@ -34,6 +34,7 @@ import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import java.time.ZoneOffset
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class WeekSettingsUi(
@@ -69,8 +71,8 @@ data class WeekSettingsUi(
     val totalWeeks: Int = HuelSemester.DEFAULT_TOTAL_WEEKS,
     val status: HuelSemester.Status? = null,
     val periods: List<Period> = emptyList(),
-    /** P1-1 自动校准候选（null = 无待确认结果） */
-    val autoCalibrateCandidate: java.time.LocalDate? = null,
+    /** 「按当前周次校准」弹窗初始周次（null = 弹窗关闭） */
+    val calibrateWeekDialogInitial: Int? = null,
 )
 
 class DisplaySettingsViewModel : ViewModel() {
@@ -86,7 +88,7 @@ class DisplaySettingsViewModel : ViewModel() {
         viewModelScope.launch { refreshWeek() }
         viewModelScope.launch {
             periodSettings.periodsFlow.collect { periods ->
-                _state.value = _state.value.copy(periods = periods)
+                _state.update { it.copy(periods = periods) }
             }
         }
     }
@@ -94,7 +96,7 @@ class DisplaySettingsViewModel : ViewModel() {
     private suspend fun refreshWeek() {
         val semester = runCatching { repo.currentSemester() }.getOrNull()
         if (semester == null) {
-            _state.value = _state.value.copy(semesterId = null, weekStart = null, status = null)
+            _state.update { it.copy(semesterId = null, weekStart = null, status = null) }
             return
         }
         val settings = TodayTimetable.ensureWeekSettings(
@@ -108,12 +110,14 @@ class DisplaySettingsViewModel : ViewModel() {
             today = LocalDate.now(),
             needsConfirmation = !settings.confirmed,
         )
-        _state.value = _state.value.copy(
-            semesterId = semester.id,
-            weekStart = settings.weekOneStart,
-            totalWeeks = settings.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
-            status = status,
-        )
+        _state.update {
+            it.copy(
+                semesterId = semester.id,
+                weekStart = settings.weekOneStart,
+                totalWeeks = settings.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
+                status = status,
+            )
+        }
     }
 
     fun setWeekStart(date: LocalDate) {
@@ -137,36 +141,45 @@ class DisplaySettingsViewModel : ViewModel() {
 
     fun updatePeriod(period: Period) {
         viewModelScope.launch {
-            val next = _state.value.periods
-                .filter { it.indexNo != period.indexNo } + period
-            periodSettings.savePeriods(next)
+            periodSettings.editPeriods { current ->
+                current.filter { it.indexNo != period.indexNo } + period
+            }
             refreshWidgets()
         }
     }
 
     fun addPeriod() {
         viewModelScope.launch {
-            val current = _state.value.periods
-            val nextIndex = (current.maxOfOrNull { it.indexNo } ?: 0) + 1
-            val next = current + Period(
-                indexNo = nextIndex,
-                nameZh = "第${nextIndex}节",
-                startTime = 8 * 60,
-                endTime = 8 * 60 + 45,
-                dayPart = if (nextIndex <= 5) "上午" else if (nextIndex <= 10) "下午" else "晚上",
-                segmentIndex = if (nextIndex <= 5) 1 else if (nextIndex <= 10) 2 else 3,
-            )
-            periodSettings.savePeriods(next)
+            periodSettings.editPeriods { current ->
+                val sorted = current.sortedBy { it.indexNo }
+                val last = sorted.lastOrNull()
+                val nextIndex = (last?.indexNo ?: 0) + 1
+                // 默认顺延上一节结束时间 +10 分钟（一节 45 分钟），避免晚课新增第 14 节落到 08:00 造成时间倒挂
+                val defaultStart = if (last != null) {
+                    (last.endTime + 10).coerceAtMost(23 * 60 + 10)
+                } else {
+                    8 * 60
+                }
+                val defaultEnd = (defaultStart + 45).coerceAtMost(23 * 60 + 59)
+                sorted + Period(
+                    indexNo = nextIndex,
+                    nameZh = "第${nextIndex}节",
+                    startTime = defaultStart,
+                    endTime = defaultEnd,
+                    dayPart = if (nextIndex <= 5) "上午" else if (nextIndex <= 10) "下午" else "晚上",
+                    segmentIndex = if (nextIndex <= 5) 1 else if (nextIndex <= 10) 2 else 3,
+                )
+            }
             refreshWidgets()
         }
     }
 
     fun deletePeriod(period: Period) {
         viewModelScope.launch {
-            val current = _state.value.periods
-            // 至少保留 1 节，避免删空全部节次导致整张课表网格消失
-            if (current.size <= 1) return@launch
-            periodSettings.savePeriods(current - period)
+            periodSettings.editPeriods { current ->
+                // 至少保留 1 节，避免删空全部节次导致整张课表网格消失
+                if (current.size <= 1) current else current.filter { it.indexNo != period.indexNo }
+            }
             refreshWidgets()
         }
     }
@@ -178,26 +191,17 @@ class DisplaySettingsViewModel : ViewModel() {
         }
     }
 
-    /** P1-1：按课表位图自动校准开学日期。
-     * 依据：全部课程最早有课周 W0；今天是第 W_now 周（按当前设置）；
-     * 候选第一周周一 = 本周一 - (W_now - W0) 周。确认后写 DataStore。 */
-    fun autoCalibrateWeek() {
-        viewModelScope.launch {
-            val semester = runCatching { repo.currentSemester() }.getOrNull()
-            val current = _state.value
-            if (semester == null || current.weekStart == null) return@launch
-            val minWeek = runCatching { repo.sessionsOfSemester(semester.id) }
-                .getOrNull()?.minOfOrNull { it.weekIndex }
-            val todayWeek = WeekMath.weekIndexAt(current.weekStart!!, LocalDate.now())
-            if (minWeek == null || todayWeek <= 0) return@launch
-            val monday = LocalDate.now().with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
-            val candidate = monday.minusWeeks((todayWeek - minWeek).toLong())
-            _state.value = current.copy(autoCalibrateCandidate = candidate)
-        }
+    /** 打开「按当前周次校准」弹窗：选定本周是第几周，直接反推第 1 周周一 */
+    fun openWeekCalibrate() {
+        val current = _state.value
+        if (current.semesterId == null) return
+        val maxWeek = current.totalWeeks.coerceAtLeast(1)
+        val initial = (current.status?.displayWeek ?: 1).coerceIn(1, maxWeek)
+        _state.update { it.copy(calibrateWeekDialogInitial = initial) }
     }
 
     fun dismissAutoCalibrate() {
-        _state.value = _state.value.copy(autoCalibrateCandidate = null)
+        _state.update { it.copy(calibrateWeekDialogInitial = null) }
     }
 
     private suspend fun refreshWidgets() {
@@ -300,7 +304,7 @@ fun DisplaySettingsScreen(
                                 Text("课程总览")
                             }
                         }
-                        TextButton(onClick = vm::autoCalibrateWeek) { Text("按课表自动校准") }
+                        TextButton(onClick = vm::openWeekCalibrate) { Text("按当前周次校准") }
                     }
                 }
             }
@@ -392,14 +396,38 @@ fun DisplaySettingsScreen(
         }
     }
 
-    state.autoCalibrateCandidate?.let { candidate ->
+    state.calibrateWeekDialogInitial?.let { initialWeek ->
+        val maxWeek = state.totalWeeks.coerceAtLeast(1)
+        var pickedWeek by remember(initialWeek) { mutableIntStateOf(initialWeek.coerceIn(1, maxWeek)) }
+        val thisMonday = remember { WeekMath.startOfWeek(LocalDate.now(), com.huelpocket.app.core.WeekStartDay.MONDAY) }
+        val candidate = thisMonday.minusWeeks((pickedWeek - 1).toLong())
         AlertDialog(
             onDismissRequest = { vm.dismissAutoCalibrate() },
-            title = { Text("自动校准开学日期") },
+            title = { Text("按当前周次校准") },
             text = {
-                Text(
-                    "推算第一周周一为 $candidate，是否应用？",
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("选择本周实际是第几周，将自动反推本学期第一周周一：")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            enabled = pickedWeek > 1,
+                            onClick = { pickedWeek = (pickedWeek - 1).coerceAtLeast(1) },
+                        ) { Text("−1 周") }
+                        Text("第 $pickedWeek 周", style = MaterialTheme.typography.titleMedium)
+                        TextButton(
+                            enabled = pickedWeek < maxWeek,
+                            onClick = { pickedWeek = (pickedWeek + 1).coerceAtMost(maxWeek) },
+                        ) { Text("+1 周") }
+                    }
+                    Text(
+                        "推算第一周周一：$candidate",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {

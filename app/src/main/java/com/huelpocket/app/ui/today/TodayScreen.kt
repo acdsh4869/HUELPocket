@@ -13,22 +13,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -52,11 +44,8 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.HomeModule
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.domain.FocusStats
-import com.huelpocket.app.focus.StandaloneUi
-import com.huelpocket.app.focus.StandaloneUiFactory
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.rememberToday
-import com.huelpocket.app.ui.focus.PromptStatusViewModel
 import com.huelpocket.app.ui.life.WashTimerStore
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.schedule.CourseDetailSheet
@@ -68,29 +57,23 @@ import java.time.LocalTime
 /**
  * 「今天」课程时间轴。
  *
- * 一期收尾后不再是独立 Tab，而是嵌入「课表」的日视图；
- * [embedded] 为 true 时去掉自己的 Scaffold 和顶栏，由课表 Tab 统一排版。
+ * 一期收尾后不再是独立 Tab，而是嵌入「课表」的日视图：不持有自己的 Scaffold / 顶栏，
+ * 由课表 Tab 统一排版（顶栏、日/周切换都在宿主那边）。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TodayScreen(
     onOpenLogin: () -> Unit,
-    onOpenDiagnostics: () -> Unit,
-    onOpenSchedule: () -> Unit,
     onOpenFocus: (() -> Unit)? = null,
     onOpenPrompt: () -> Unit = {},
     onOpenStudyBoard: () -> Unit = {},
     /** 打开「首页布局」弹窗；为 null 时不显示相关入口（旧调用方无需改动） */
     onOpenHomeLayout: (() -> Unit)? = null,
-    embedded: Boolean = false,
     vm: TodayViewModel = viewModel(),
     timelineVm: TodayTimelineViewModel = viewModel(),
-    promptVm: PromptStatusViewModel = viewModel(),
     boardVm: StudyBoardViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val timeline by timelineVm.state.collectAsStateWithLifecycle()
-    val prompt by promptVm.ui.collectAsStateWithLifecycle()
     val boardRecords by boardVm.records.collectAsStateWithLifecycle()
     val boardTags by boardVm.tags.collectAsStateWithLifecycle()
     val courseNotes by AppGraph.courseNoteStore.notesState
@@ -193,10 +176,6 @@ fun TodayScreen(
                                     focusCount = timeline.focusCount,
                                     onOpenFocus = openFocus,
                                     onOpenPrompt = onOpenPrompt,
-                                    prompt = prompt,
-                                    onPausePrompt = promptVm::pause,
-                                    onResumePrompt = promptVm::resume,
-                                    onStopPrompt = promptVm::stop,
                                 )
                             }
 
@@ -210,7 +189,7 @@ fun TodayScreen(
                             // 今天的时间轴：上课 / 已完成的专注
                             HomeModule.TODAY_TIMELINE -> TodayTimelineCard(
                                 state = timeline,
-                                onOpenSchedule = if (embedded) null else onOpenSchedule,
+                                onOpenSchedule = null,
                                 notes = courseNotes,
                                 onCourseClick = { entry ->
                                     selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
@@ -220,7 +199,7 @@ fun TodayScreen(
                             // 今天的日程：自己在课表里加的
                             HomeModule.CUSTOM_SCHEDULE -> TodayCustomScheduleCard(
                                 entries = timeline.customEntries,
-                                onOpenSchedule = if (embedded) null else onOpenSchedule,
+                                onOpenSchedule = null,
                             )
 
                             // 洗衣倒计时：纯全自动，没在洗衣服时完全不占位
@@ -234,24 +213,7 @@ fun TodayScreen(
         }
     }
 
-    if (embedded) {
-        content(androidx.compose.foundation.layout.PaddingValues(0.dp))
-    } else {
-        Scaffold(
-            topBar = {
-                TopAppBar(
-                    title = { Text("今天") },
-                    actions = {
-                        androidx.compose.material3.IconButton(onClick = onOpenDiagnostics) {
-                            Icon(Icons.Filled.MoreHoriz, contentDescription = "登录状态")
-                        }
-                    },
-                )
-            },
-        ) { padding ->
-            content(padding)
-        }
-    }
+    content(androidx.compose.foundation.layout.PaddingValues(0.dp))
 
     selectedCourse?.let { target ->
         CourseDetailSheet(
@@ -271,10 +233,6 @@ private fun FocusEntryCard(
     focusCount: Int,
     onOpenFocus: () -> Unit,
     onOpenPrompt: () -> Unit,
-    prompt: StandaloneUi,
-    onPausePrompt: () -> Unit,
-    onResumePrompt: () -> Unit,
-    onStopPrompt: () -> Unit,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -298,42 +256,14 @@ private fun FocusEntryCard(
                     fontWeight = FontWeight.Medium,
                 )
             }
-            if (prompt.active) {
-                // 运行态：入口按钮让位给剩余时间 + 暂停/停止，掌控感回到主页
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = StandaloneUiFactory.formatHms(prompt.remainingSeconds),
-                        style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    IconButton(onClick = if (prompt.paused) onResumePrompt else onPausePrompt) {
-                        Icon(
-                            if (prompt.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                            contentDescription = if (prompt.paused) "继续" else "暂停",
-                        )
-                    }
-                    IconButton(onClick = onStopPrompt) {
-                        Icon(Icons.Filled.Stop, contentDescription = "停止")
-                    }
+            // 两个并列入口常驻：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎。
+            // 提示音运行中的剩余时间与暂停/停止放在它自己的页面里，首页不再原地换成计时面板。
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
+                    Text("番茄钟")
                 }
-                Text(
-                    text = prompt.nextPromptInSeconds?.let {
-                        "随机提示音运行中 · 距离下次约 ${(it + 59) / 60} 分钟"
-                    } ?: "随机提示音运行中 · 本段已无待播放提示",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                // 两个并列入口：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
-                        Text("番茄钟")
-                    }
-                    OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
-                        Text("随机提示音")
-                    }
+                OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
+                    Text("随机提示音")
                 }
             }
         }

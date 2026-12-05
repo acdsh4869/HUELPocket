@@ -189,4 +189,41 @@ class AppUpdateTest {
         assertTrue(s.contains("修复启动音不响"))
         assertFalse("下载段仍要截掉", s.contains("app-release"))
     }
+
+    // ── parseReleaseJson：容忍 JsonNull / 非数组 / 非法下载链接 ───────────
+
+    @Test
+    fun `解析_body与assets与downloadUrl为JsonNull时不输出字面量null`() {
+        val raw = """
+            {
+              "tag_name": "v0.16.1",
+              "body": null,
+              "html_url": null,
+              "assets": null
+            }
+        """.trimIndent()
+        val release = AppReleaseClient.parseReleaseJson(raw)
+        assertEquals("0.16.1", release?.version)
+        assertEquals("", release?.notes)
+        assertEquals("https://github.com/acdsh4869/HUELPocket/releases/latest", release?.pageUrl)
+        assertNull(release?.downloadUrl)
+    }
+
+    @Test
+    fun `解析_asset下载链接为null或非法地址时回退为null`() {
+        val raw = """
+            {
+              "tag_name": "v0.16.1",
+              "body": "- 修复问题",
+              "html_url": "https://github.com/acdsh4869/HUELPocket/releases/tag/v0.16.1",
+              "assets": [
+                {"name": "app-release-0.16.1.apk", "browser_download_url": null}
+              ]
+            }
+        """.trimIndent()
+        val release = AppReleaseClient.parseReleaseJson(raw)
+        assertEquals("0.16.1", release?.version)
+        assertEquals("- 修复问题", release?.notes)
+        assertNull(release?.downloadUrl)
+    }
 }

@@ -52,6 +52,18 @@ class PeriodSettingsStore(context: Context) {
         store.edit { it[KEY_PERIODS] = json.encodeToString(sorted.map { it.toStored() }) }
     }
 
+    /**
+     * 在单次 DataStore 事务内基于最新落盘节次做原子变更，
+     * 避免界面首帧尚未收到流（空列表）或连续快点时覆盖丢失已有节次。
+     */
+    suspend fun editPeriods(transform: (List<Period>) -> List<Period>) {
+        store.edit { prefs ->
+            val current = decode(prefs[KEY_PERIODS])
+            val next = transform(current).sortedBy { it.indexNo }
+            prefs[KEY_PERIODS] = json.encodeToString(next.map { it.toStored() })
+        }
+    }
+
     suspend fun restoreDefault() {
         store.edit { it.remove(KEY_PERIODS) }
     }

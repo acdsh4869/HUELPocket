@@ -82,6 +82,10 @@ interface CourseDao {
     /** 番茄钟的标签候选：所有学期出现过的课名（去重；兼容春季学期负 hashCode 的 semesterId） */
     @Query("SELECT DISTINCT nameZh FROM courses ORDER BY nameZh ASC")
     fun observeAllNames(): Flow<List<String>>
+
+    /** 有课程记录的学期 ID（学期列表过滤用：本地有数据的学期不能被隐藏） */
+    @Query("SELECT DISTINCT semesterId FROM courses")
+    suspend fun semesterIdsWithCourses(): List<Int>
 }
 
 // ── 课表同步状态（本科 / 研究生共用）──────────────────────────────────
@@ -242,6 +246,10 @@ interface CourseSessionDao {
 
     @Query("SELECT COUNT(*) FROM course_sessions WHERE semesterId = :semesterId")
     suspend fun countBySemester(semesterId: Int): Int
+
+    /** 有上课记录的学期 ID（学期列表过滤用：本地有数据的学期不能被隐藏） */
+    @Query("SELECT DISTINCT semesterId FROM course_sessions")
+    suspend fun semesterIdsWithSessions(): List<Int>
 }
 
 // ── 节次 ────────────────────────────────────────────────────────────────

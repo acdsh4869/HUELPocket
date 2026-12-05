@@ -258,14 +258,15 @@ class FocusViewModel : ViewModel() {
         prefsStore.setRandomPromptsNoticeSeen(true)
     }
 
-    /** 独立开始一段随机提示音；冲突时把现有会话信息回调给 UI 让用户选择 */
+    /** 独立开始一段随机提示音；冲突时把现有会话信息回调给 UI 让用户选择；[replace] = true 时在锁内原子替换旧会话 */
     fun startStandalone(
         durationMinutes: Int,
         config: RandomPromptConfig,
+        replace: Boolean = false,
         onConflict: (StartResult.Conflict) -> Unit,
         onStarted: () -> Unit = {},
     ) = viewModelScope.launch {
-        when (val r = promptEngine.startStandalone(durationMinutes * 60, config)) {
+        when (val r = promptEngine.startStandalone(durationMinutes * 60, config, replace = replace)) {
             is StartResult.Conflict -> onConflict(r)
             StartResult.Started -> onStarted()
         }

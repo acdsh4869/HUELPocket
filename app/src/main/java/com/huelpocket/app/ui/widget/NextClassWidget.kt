@@ -193,6 +193,8 @@ class NextClassWidget : AppWidgetProvider() {
                     if (full && plan.preview.isNotBlank()) View.VISIBLE else View.GONE,
                 )
             } else {
+                // 非课程态下 preview 不归 container_* 管，不显式隐藏就会残留上一状态的预告文本
+                rv.setViewVisibility(R.id.preview, View.GONE)
                 rv.setTextViewText(R.id.status_title, plan.statusTitle)
                 rv.setTextViewText(R.id.status_message, plan.statusMessage)
                 rv.setViewVisibility(

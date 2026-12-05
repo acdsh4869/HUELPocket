@@ -65,7 +65,6 @@ class MainActivity : ComponentActivity() {
                     )
                 } else {
                     AppNav(
-                        uiPrefs = prefs,
                         initialRoute = widgetRoute,
                         routeToken = routeToken,
                     )

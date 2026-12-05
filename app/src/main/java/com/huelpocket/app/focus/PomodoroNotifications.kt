@@ -115,8 +115,13 @@ class PomodoroNotifications(private val context: Context) {
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
 
-    /** 一段走完时的提醒：可以不带前台服务，直接弹 */
-    fun notifyPhaseDone(finishedPhase: Phase, next: Phase?, tagName: String) {
+    /** 一段走完时的提醒：可以不带前台服务，直接弹；[showNextAction] 为 false 时不附带「开始下一段」按钮（自动连跑已开时防重复触发） */
+    fun notifyPhaseDone(
+        finishedPhase: Phase,
+        next: Phase?,
+        tagName: String,
+        showNextAction: Boolean = next != null,
+    ) {
         val title = when {
             finishedPhase == Phase.FOCUS && next == Phase.LONG_BREAK -> "长休息时间到 🍅"
             finishedPhase == Phase.FOCUS -> "本轮专注完成 🍅"
@@ -142,7 +147,7 @@ class PomodoroNotifications(private val context: Context) {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
 
-        if (next != null) {
+        if (next != null && showNextAction) {
             builder.addAction(
                 0,
                 "开始${next.label}",
