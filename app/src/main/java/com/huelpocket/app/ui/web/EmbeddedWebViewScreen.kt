@@ -1,6 +1,7 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -39,7 +40,9 @@ import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.glassui.GlassIconButton
+import com.huelpocket.bentoui.BentoIconButton
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldVeil
 import com.huelpocket.app.ui.components.PrimaryButton
 import com.huelpocket.app.ui.components.rememberShowMessage
 import com.huelpocket.app.ui.components.SecondaryButton
@@ -110,6 +113,8 @@ fun EmbeddedWebViewScreen(
     val finishCounts = remember(url) { HashMap<String, Int>() }
     // 加载进度（100 = 完成）；白屏探测：SPA 挂载点存在但内容为空
     var loadProgress by remember { mutableIntStateOf(0) }
+    var pageLoading by remember(url) { mutableStateOf(false) }
+    var targetJumpInFlight by remember(url) { mutableStateOf(false) }
     var blankDetected by remember { mutableStateOf(false) }
 
     // 白屏探测（两层）：
@@ -285,8 +290,15 @@ fun EmbeddedWebViewScreen(
                     return true
                 }
 
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                    pageLoading = true
+                    loadProgress = 0
+                    super.onPageStarted(view, url, favicon)
+                }
+
                 override fun onPageFinished(view: WebView, newUrl: String?) {
                     canGoBack = view.canGoBack()
+                    pageLoading = false
                     CookieManager.getInstance().flush()
                     loadTimedOut = false // 首次（或再次）到达 onPageFinished：解除超时判定
                     onPageFinished?.invoke(view.title, newUrl)
@@ -340,18 +352,28 @@ fun EmbeddedWebViewScreen(
                         val isLoginUrl = newUrl.contains("/cas/login", ignoreCase = true) ||
                             newUrl.contains("/clogin/login", ignoreCase = true)
                         when {
-                            isLoginUrl -> jumpState[0] = false
+                            isLoginUrl -> {
+                                jumpState[0] = false
+                                targetJumpInFlight = false
+                            }
                             !jumpState[0] &&
                                 landingUrlMarkers.any { newUrl.contains(it, ignoreCase = true) } -> {
                                 jumpState[0] = true
                                 targetJumps++
+                                targetJumpInFlight = true
                                 view.loadUrl(target)
                             }
                             rejumpUrlMarkers.any { newUrl.contains(it, ignoreCase = true) } -> {
                                 targetJumps++
+                                targetJumpInFlight = true
                                 view.loadUrl(target)
                             }
+                            else -> {
+                                targetJumpInFlight = false
+                            }
                         }
+                    } else {
+                        targetJumpInFlight = false
                     }
                     super.onPageFinished(view, newUrl)
                 }
@@ -373,7 +395,11 @@ fun EmbeddedWebViewScreen(
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame) mainFrameFailed = true
+                    if (request.isForMainFrame) {
+                        mainFrameFailed = true
+                        pageLoading = false
+                        targetJumpInFlight = false
+                    }
                     super.onReceivedError(view, request, error)
                 }
             }
@@ -382,6 +408,7 @@ fun EmbeddedWebViewScreen(
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     loadProgress = newProgress
+                    if (newProgress >= 100) pageLoading = false
                     if (newProgress == 10 || newProgress == 50 || newProgress == 100) {
                         android.util.Log.i("CardDebug", "进度 $newProgress% url=${view.url}")
                     }
@@ -423,13 +450,18 @@ fun EmbeddedWebViewScreen(
                 lastRestartKey = externalRestartKey
                 targetJumps = 0
                 mainFrameFailed = false
+                pageLoading = true
                 webView.loadUrl(url)
             }
             reloadKey > 0 -> {
                 mainFrameFailed = false
+                pageLoading = true
                 webView.reload()
             }
-            webView.url == null -> webView.loadUrl(url)
+            webView.url == null -> {
+                pageLoading = true
+                webView.loadUrl(url)
+            }
         }
     }
 
@@ -485,7 +517,7 @@ fun EmbeddedWebViewScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     onBack?.let { back ->
-                        GlassIconButton(onClick = back) {
+                        BentoIconButton(onClick = back) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     }
@@ -514,30 +546,28 @@ fun EmbeddedWebViewScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
 
-                // 桥注入进行中：遮住登录页（防闪现），显示轻量加载态
-                if (bridgeInFlight) {
-                    Box(
-                        Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            androidx.compose.material3.CircularProgressIndicator()
-                            Text(
-                                "正在进入…",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                }
-
                 // 加载进度条（SPA 分包慢时给反馈，100% 后消失）
-                if (loadProgress in 1..99) {
+                if (loadProgress in 1..99 && !mainFrameFailed && !loadTimedOut) {
                     androidx.compose.material3.LinearProgressIndicator(
                         progress = { loadProgress / 100f },
+                        color = BentoTheme.colors.accent,
+                        trackColor = BentoTheme.colors.accentSoft,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
+
+                // 书页折叠加载浮层：首次加载、统一认证跳转、令牌安全同步期间统一展示
+                val showFoldVeil = !mainFrameFailed && !loadTimedOut && !blankDetected &&
+                    (bridgeInFlight || targetJumpInFlight || (pageLoading && loadProgress < 88))
+                PaperFoldVeil(
+                    visible = showFoldVeil,
+                    label = when {
+                        bridgeInFlight -> "正在安全同步会话…"
+                        targetJumpInFlight -> "正在进入$title…"
+                        else -> "正在加载$title…"
+                    },
+                    subtitle = subtitle,
+                )
 
                 when {
                     mainFrameFailed || loadTimedOut -> {

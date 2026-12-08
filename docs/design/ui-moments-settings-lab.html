@@ -1,0 +1,1357 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>HUELPocket · 计时设置 &amp; UI Moments 控件实验室</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --hue: 215;
+      --spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+      --odo-ease: cubic-bezier(0.25, 1.35, 0.45, 1);
+      --ease: cubic-bezier(0.16, 1, 0.3, 1);
+
+      --accent: light-dark(oklch(0.50 0.165 var(--hue)), oklch(0.73 0.145 var(--hue)));
+      --accent-soft: light-dark(oklch(0.50 0.165 var(--hue) / 0.10), oklch(0.73 0.145 var(--hue) / 0.18));
+      --accent-mid: light-dark(oklch(0.50 0.165 var(--hue) / 0.20), oklch(0.73 0.145 var(--hue) / 0.30));
+      --accent-fg: light-dark(#FFFFFF, #0D1017);
+
+      --stage-bg: light-dark(#ECEEF3, #090B0E);
+      --panel-bg: light-dark(#FFFFFF, #12151D);
+      --panel-border: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+
+      --app-bg: light-dark(#F3F5F8, #0D0F14);
+      --dialog-bg: light-dark(#FFFFFF, #151923);
+      --section-bg: light-dark(#F5F7FA, #1C212F);
+      --raised: light-dark(#FFFFFF, #23293A);
+      --rail: light-dark(rgba(24, 24, 27, 0.11), rgba(250, 250, 250, 0.14));
+      --hairline: light-dark(rgba(15, 23, 42, 0.07), rgba(255, 255, 255, 0.08));
+
+      --text-1: light-dark(#101725, #F2F5FA);
+      --text-2: light-dark(#525E70, #9AA5B8);
+      --text-3: light-dark(#8692A6, #667085);
+      --scrim: light-dark(rgba(15, 23, 42, 0.34), rgba(0, 0, 0, 0.56));
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
+      --font-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    [hidden] { display: none !important; }
+    html, body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      background: var(--stage-bg);
+      color: var(--text-1);
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; padding: 0; }
+    a { color: inherit; text-decoration: none; }
+
+    .lab {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+      display: grid;
+      grid-template-columns: 1fr 412px;
+      gap: 28px;
+      align-items: start;
+    }
+    @media (max-width: 960px) {
+      .lab { grid-template-columns: 1fr; max-width: 440px; padding: 16px 12px 36px; }
+    }
+
+    /* Left Panel */
+    .left-col { display: flex; flex-direction: column; gap: 16px; }
+    .panel {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 24px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .top-nav {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .eyebrow {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    .jump-link {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+      padding: 5px 11px;
+      border-radius: 999px;
+      border: 1px solid var(--accent-mid);
+      transition: background 180ms ease;
+    }
+    .jump-link:hover { background: var(--accent-soft); }
+
+    h1 { margin: 0; font-family: var(--font-serif); font-size: 22px; font-weight: 700; }
+    h2 { margin: 0; font-size: 14px; font-weight: 700; }
+    .desc { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.65; }
+
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--section-bg);
+      padding: 3px;
+      border-radius: 12px;
+      gap: 2px;
+    }
+    .seg button {
+      padding: 6px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .seg button.on {
+      background: var(--panel-bg);
+      color: var(--text-1);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .hue-pills { display: inline-flex; gap: 7px; align-items: center; margin-left: auto; }
+    .hue-dot {
+      width: 22px; height: 22px; border-radius: 50%;
+      border: 2px solid transparent;
+      transition: transform 180ms var(--spring);
+    }
+    .hue-dot.on {
+      transform: scale(1.16);
+      box-shadow: 0 0 0 2px var(--panel-bg), 0 0 0 4px var(--accent);
+    }
+
+    /* Comparison Cards */
+    .choice-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 600px) { .choice-grid { grid-template-columns: 1fr; } }
+
+    .choice-card {
+      text-align: left;
+      background: var(--panel-bg);
+      border: 1.5px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      transition: border-color 180ms ease, transform 200ms var(--ease), background 180ms ease;
+    }
+    .choice-card:hover { transform: translateY(-1px); }
+    .choice-card.on {
+      border-color: var(--accent);
+      background: light-dark(
+        color-mix(in srgb, var(--accent) 4%, #FFFFFF),
+        color-mix(in srgb, var(--accent) 10%, #12151D)
+      );
+    }
+    .choice-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .choice-title { font-size: 14px; font-weight: 700; }
+    .tag {
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--section-bg);
+      color: var(--text-2);
+    }
+    .choice-card.on .tag {
+      background: var(--accent);
+      color: var(--accent-fg);
+    }
+    .choice-desc { margin: 0; font-size: 12.2px; color: var(--text-2); line-height: 1.55; }
+
+    .reuse-list {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 8px;
+      font-size: 12px;
+      color: var(--text-2);
+    }
+    .reuse-item {
+      background: var(--section-bg);
+      border-radius: 12px;
+      padding: 9px 11px;
+      line-height: 1.5;
+    }
+    .reuse-item strong { color: var(--text-1); display: block; font-size: 12.5px; margin-bottom: 2px; }
+
+    /* Right Phone Mockup */
+    .phone-wrap {
+      position: sticky;
+      top: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    .phone {
+      width: 392px;
+      max-width: 100%;
+      height: 816px;
+      border-radius: 44px;
+      background: var(--app-bg);
+      border: 8px solid light-dark(#181D27, #272D3C);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.22);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Background Focus Screen (blurred behind dialog) */
+    .focus-bg {
+      position: absolute;
+      inset: 0;
+      padding: 14px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+      background:
+        radial-gradient(circle at 82% 8%, color-mix(in srgb, var(--accent) 18%, transparent), transparent 44%),
+        radial-gradient(circle at 12% 76%, oklch(0.75 0.08 175 / 0.14), transparent 45%),
+        var(--app-bg);
+      filter: blur(1.2px);
+      opacity: 0.92;
+      pointer-events: none;
+    }
+    .status-bar {
+      display: flex;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-1);
+      padding: 2px 4px;
+    }
+    .focus-topbar {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .back-pill {
+      width: 34px; height: 34px; border-radius: 50%;
+      background: var(--raised);
+      border: 1px solid var(--hairline);
+      display: grid; place-items: center;
+      font-size: 15px;
+    }
+    .focus-title { font-family: var(--font-serif); font-size: 22px; font-weight: 700; flex: 1; }
+    .ring-ghost {
+      width: 190px; height: 190px; border-radius: 50%;
+      margin: 8px auto 0;
+      border: 12px solid var(--section-bg);
+      display: grid; place-items: center;
+    }
+    .ring-ghost span { font-family: var(--font-serif); font-size: 36px; font-weight: 700; }
+
+    /* Scrim + Bento Modal Dialog */
+    .scrim {
+      position: absolute;
+      inset: 0;
+      background: var(--scrim);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 36px 14px 22px;
+      z-index: 10;
+    }
+    .dialog {
+      width: 100%;
+      max-height: 100%;
+      background: var(--dialog-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 28px;
+      box-shadow: 0 24px 56px rgba(0, 0, 0, 0.24);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .dialog-head {
+      padding: 18px 20px 10px;
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .dialog-title {
+      font-family: var(--font-serif);
+      font-size: 21px;
+      font-weight: 700;
+      margin: 0;
+    }
+    .dialog-sub {
+      font-size: 11.5px;
+      color: var(--text-3);
+      font-variant-numeric: tabular-nums;
+    }
+    .dialog-body {
+      padding: 4px 16px 12px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      scrollbar-width: thin;
+    }
+    .sec-label {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--text-2);
+      margin: 2px 4px -4px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .sec-hint {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-3);
+    }
+
+    /* ============================================================
+       UI MOMENT #1: PLAN PICKER (from guanmo-ai/ui-moments inputs.html)
+       ============================================================ */
+    .plan-picker {
+      --plan-gap: 7px;
+      --plan-index: 0;
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: var(--plan-gap);
+      padding: 8px 6px 2px 0;
+    }
+    .plan-ring {
+      position: absolute;
+      top: 8px;
+      bottom: 2px;
+      left: 0;
+      width: calc((100% - 6px - 3 * var(--plan-gap)) / 4);
+      border-radius: 15px;
+      border: 2px solid var(--accent);
+      background: var(--accent-soft);
+      pointer-events: none;
+      z-index: 2;
+      transform: translateX(calc(var(--plan-index) * 100% + var(--plan-index) * var(--plan-gap)));
+      transition: transform 480ms var(--spring);
+    }
+    .plan-ring::after {
+      content: "✓";
+      position: absolute;
+      top: -7px;
+      right: -6px;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 10.5px;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    }
+    .plan-ring[data-move] {
+      animation: ring-squash 460ms var(--ease);
+    }
+    @keyframes ring-squash {
+      0%, 100% { scale: 1 1; }
+      40% { scale: 1.08 0.93; }
+    }
+    .plan-item {
+      position: relative;
+      z-index: 1;
+      height: 62px;
+      border-radius: 15px;
+      background: var(--section-bg);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      transition: transform 180ms ease, background 180ms ease;
+    }
+    .plan-item:hover:not(.on) { transform: translateY(-1.5px); }
+    .plan-item b {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text-1);
+    }
+    .plan-item small {
+      font-size: 10.5px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-3);
+    }
+    .plan-item.on b { color: var(--accent); }
+    .plan-item.on small { color: var(--accent); opacity: 0.85; }
+
+    /* ============================================================
+       UI MOMENT #2: LEAF TABS (from guanmo-ai/ui-moments Core)
+       ============================================================ */
+    .leaf-tabs {
+      --idx: 0;
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--section-bg);
+      border: 1px solid var(--hairline);
+      border-radius: 15px;
+      padding: 4px;
+      perspective: 280px;
+    }
+    .leaf-slider {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: calc((100% - 8px) / 4);
+      border-radius: 11px;
+      background: var(--raised);
+      border: 1px solid var(--accent-mid);
+      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+      transform: translateX(calc(var(--idx) * 100%));
+      pointer-events: none;
+      transform-style: preserve-3d;
+    }
+    .leaf-btn {
+      position: relative;
+      z-index: 1;
+      height: 38px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-2);
+      transition: color 200ms ease;
+    }
+    .leaf-btn span {
+      font-size: 9.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-3);
+      margin-top: -1px;
+    }
+    .leaf-btn.on { color: var(--accent); font-weight: 700; }
+    .leaf-btn.on span { color: var(--accent); opacity: 0.85; }
+
+    /* ============================================================
+       UI MOMENT #3: ODOMETER STEPPER (from guanmo-ai/ui-moments Core)
+       ============================================================ */
+    .odo-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 9px;
+    }
+    .odo-card {
+      background: var(--section-bg);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 10px 10px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .odo-card.wide { grid-column: span 2; }
+    .odo-meta {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      padding: 0 2px;
+    }
+    .odo-label { font-size: 12px; font-weight: 650; color: var(--text-2); }
+    .odo-unit { font-size: 10.5px; color: var(--text-3); }
+
+    .odo-control {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    .odo-btn {
+      width: 32px;
+      height: 32px;
+      border-radius: 10px;
+      background: var(--raised);
+      border: 1px solid var(--hairline);
+      display: grid;
+      place-items: center;
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-1);
+      user-select: none;
+      transition: transform 160ms var(--spring), background 160ms ease, opacity 160ms ease;
+    }
+    .odo-btn:active { transform: scale(0.88); background: var(--accent-soft); color: var(--accent); }
+    .odo-btn[aria-disabled="true"] { opacity: 0.38; }
+
+    .odo-display {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 34px;
+      padding: 0 6px;
+      border-radius: 9px;
+      cursor: text;
+      user-select: none;
+      transition: background 150ms ease;
+    }
+    .odo-display:hover { background: var(--accent-soft); }
+
+    .reel {
+      height: 28px;
+      width: 14px;
+      overflow: hidden;
+      position: relative;
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+      mask-image: linear-gradient(to bottom, transparent 0%, #000 18%, #000 82%, transparent 100%);
+    }
+    .reel-strip {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: transform 420ms var(--odo-ease);
+      will-change: transform;
+    }
+    .reel-digit {
+      height: 28px;
+      line-height: 28px;
+      font-size: 22px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-1);
+    }
+
+    /* ============================================================
+       UI MOMENT #4: NOTCH SLIDER (from guanmo-ai/ui-moments inputs.html)
+       ============================================================ */
+    .notch-card {
+      grid-column: span 2;
+      background: var(--section-bg);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      padding: 11px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .notch {
+      --v: 2;
+      position: relative;
+      width: 100%;
+      padding-top: 24px;
+      user-select: none;
+    }
+    .notch-labels {
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      display: flex;
+      justify-content: space-between;
+      padding: 0 11px;
+      pointer-events: none;
+    }
+    .notch-labels span {
+      font-size: 11px;
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-3);
+      transition: color 260ms ease, transform 350ms var(--spring);
+    }
+    .notch-labels span[data-on] {
+      color: var(--accent);
+      font-weight: 750;
+      transform: translateY(-3px);
+    }
+    .notch input[type="range"] {
+      position: absolute;
+      inset: 22px 0 0;
+      width: 100%;
+      height: 34px;
+      margin: 0;
+      opacity: 0;
+      cursor: grab;
+      touch-action: pan-y;
+      z-index: 2;
+    }
+    .notch-track {
+      position: relative;
+      height: 32px;
+      border-radius: 16px;
+      background: var(--rail);
+      overflow: hidden;
+    }
+    .notch-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      border-radius: 16px;
+      background: var(--accent-soft);
+      width: calc(var(--v) * (100% - 38px) / 4 + 35px);
+      transition: width 420ms var(--spring);
+    }
+    .notch-tick {
+      position: absolute;
+      top: 50%;
+      width: 4px;
+      height: 4px;
+      margin: -2px 0 0 -2px;
+      border-radius: 50%;
+      background: var(--text-3);
+      opacity: 0.45;
+      left: calc(19px + var(--n) * (100% - 38px) / 4);
+    }
+    .notch-thumb {
+      position: absolute;
+      top: 3px;
+      width: 32px;
+      height: 26px;
+      border-radius: 13px;
+      background: var(--accent);
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+      left: calc(var(--v) * (100% - 38px) / 4 + 3px);
+      transition: left 440ms var(--spring), width 280ms var(--spring), margin-left 280ms var(--spring), transform 200ms ease;
+    }
+    .notch[data-drag] .notch-thumb {
+      width: 42px;
+      margin-left: -5px;
+      transform: scale(0.96);
+    }
+
+    /* ============================================================
+       UI MOMENT #5: INK SWITCH (Already live in :bento-ui!)
+       ============================================================ */
+    .switch-group {
+      background: var(--section-bg);
+      border: 1px solid var(--hairline);
+      border-radius: 18px;
+      overflow: hidden;
+    }
+    .switch-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 14px;
+    }
+    .switch-row + .switch-row {
+      border-top: 1px solid var(--hairline);
+    }
+    .switch-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+    }
+    .switch-text span { font-size: 13px; font-weight: 550; color: var(--text-1); }
+    .switch-text small { font-size: 11px; color: var(--text-3); line-height: 1.45; }
+
+    .ink-sw {
+      position: relative;
+      flex-shrink: 0;
+      width: 48px;
+      height: 28px;
+      border-radius: 999px;
+      background: var(--rail);
+      overflow: hidden;
+      transition: background 240ms ease;
+    }
+    .ink-sw::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: var(--accent);
+      clip-path: circle(0% at 14px 50%);
+      transition: clip-path 380ms var(--ease);
+    }
+    .ink-sw[aria-checked="true"]::before {
+      clip-path: circle(135% at 14px 50%);
+    }
+    .ink-knob {
+      position: absolute;
+      top: 3px;
+      left: 3px;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: #FFFFFF;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.16);
+      display: grid;
+      place-items: center;
+      transition: transform 380ms var(--spring);
+    }
+    .ink-knob::after {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      transition: transform 240ms var(--spring), opacity 200ms ease;
+    }
+    .ink-sw[aria-checked="true"] .ink-knob {
+      transform: translateX(20px);
+    }
+    .ink-sw[aria-checked="true"] .ink-knob::after {
+      transform: scale(0);
+      opacity: 0;
+    }
+
+    .status-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 14px 10px;
+      font-size: 11px;
+      color: var(--text-3);
+      border-top: 1px solid var(--hairline);
+    }
+    .status-strip button {
+      font-size: 11.5px;
+      font-weight: 650;
+      color: var(--accent);
+    }
+
+    /* Dialog Footer */
+    .dialog-foot {
+      padding: 10px 16px 14px;
+      border-top: 1px solid var(--hairline);
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      background: var(--dialog-bg);
+    }
+    .btn-ghost {
+      padding: 9px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .btn-primary {
+      padding: 9px 20px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 700;
+      background: var(--accent);
+      color: var(--accent-fg);
+      transition: transform 160ms var(--spring);
+    }
+    .btn-primary:active { transform: scale(0.95); }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: light-dark(#111827, #F3F4F6);
+      color: light-dark(#FFFFFF, #111827);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms ease, transform 280ms var(--spring);
+      z-index: 100;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+      }
+    }
+  </style>
+</head>
+<body>
+  <main class="lab">
+    <section class="left-col">
+      <div class="panel">
+        <div class="top-nav">
+          <span class="eyebrow">UI Moments × Bento 弹窗实验室</span>
+          <a class="jump-link" href="./dock-lab.html">← 返回底部栏 4 方案对比</a>
+        </div>
+        <h1>「计时设置」组件升级方案</h1>
+        <p class="desc">
+          针对你截图里的「计时设置」弹窗痛点（4 格 M3 分段按钮挤爆 <code>✓ 自定义</code>、4 个裸输入框调数笨重、缺少视觉分组），直接从 <strong>guanmo-ai/ui-moments</strong> 挑选最契合的 4 个原创交互控件并在右侧手机弹窗里真实可玩：
+          <strong>点按 / 长按 <code>− +</code> 体验机械里程表滚轮</strong>，拖动刻度滑条体验橡皮拉长手感，点击预设体验选框挤压回弹 / 3D 翻叶。
+        </p>
+        <div class="toolbar-row">
+          <div class="seg" role="group" aria-label="深浅模式">
+            <button type="button" class="on" data-theme-btn="light">浅色</button>
+            <button type="button" data-theme-btn="dark">深色</button>
+          </div>
+          <div class="hue-pills" aria-label="主题色">
+            <button type="button" class="hue-dot on" data-hue="215" style="background: oklch(0.55 0.16 215)" title="静谧蓝"></button>
+            <button type="button" class="hue-dot" data-hue="168" style="background: oklch(0.55 0.14 168)" title="薄荷青"></button>
+            <button type="button" class="hue-dot" data-hue="275" style="background: oklch(0.55 0.16 275)" title="丁香紫"></button>
+            <button type="button" class="hue-dot" data-hue="35" style="background: oklch(0.58 0.15 35)" title="暖琥珀"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>① 预设选择器（替换容易挤爆文字的 M3 分段按钮）</h2>
+        <div class="choice-grid">
+          <button type="button" class="choice-card on" data-preset-mode="plan">
+            <div class="choice-head">
+              <span class="choice-title">Plan Picker · 方案卡片环</span>
+              <span class="tag">推荐</span>
+            </div>
+            <p class="choice-desc">
+              直接把「25/5、50/10、90/15」刻在卡片副标题上，选中时主题色选框环带 <code>✓</code> 角标弹簧滑移并挤压回弹，一目了然、绝不挤字。
+            </p>
+          </button>
+          <button type="button" class="choice-card" data-preset-mode="leaf">
+            <div class="choice-head">
+              <span class="choice-title">Leaf Tabs · 3D 翻叶标签</span>
+              <span class="tag">最省高度</span>
+            </div>
+            <p class="choice-desc">
+              单行紧凑胶囊，切换时白色滑块做 <code>rotateY(±180°)</code> 3D 翻叶过渡，不占垂直空间，也可复用于「补录专注 · 今天/昨天/前天」。
+            </p>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>② 数值输入（替换 4 个裸 OutlinedTextField）</h2>
+        <div class="choice-grid">
+          <button type="button" class="choice-card on" data-interval-mode="notch">
+            <div class="choice-head">
+              <span class="choice-title">Odometer × 3 + Notch Slider</span>
+              <span class="tag">推荐</span>
+            </div>
+            <p class="choice-desc">
+              专注 / 短休 / 长休用 <strong>Odometer Stepper</strong>（机械滚轮数字，支持长按加速 + 点击直接手输）；长休间隔仅 2~6 档，用 <strong>Notch Slider</strong> 一拖即选！
+            </p>
+          </button>
+          <button type="button" class="choice-card" data-interval-mode="quad">
+            <div class="choice-head">
+              <span class="choice-title">Odometer Stepper × 4 宫格</span>
+              <span class="tag">对称整齐</span>
+            </div>
+            <p class="choice-desc">
+              四项统一用 2×2 机械里程表步进器卡片（专注、短休、长休、长休间隔），长按连发加速，触达上下界轻抖提醒。
+            </p>
+          </button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>③ 沉淀进 :bento-ui 后，全 App 可同步升级的界面</h2>
+        <div class="reuse-list">
+          <div class="reuse-item">
+            <strong>计时设置弹窗（FocusScreen）</strong>
+            Plan Picker / Leaf Tabs + Odometer Stepper + Notch Slider + Ink Switch Bento 分组
+          </div>
+          <div class="reuse-item">
+            <strong>补录专注弹窗（FocusScreen）</strong>
+            Leaf Tabs（今天/昨天/前天）+ Odometer Stepper（分钟）
+          </div>
+          <div class="reuse-item">
+            <strong>随机提示音 &amp; 课程周次编辑</strong>
+            PromptStandalone / PlanEditor 的所有数字框升级 Odometer Stepper
+          </div>
+          <div class="reuse-item">
+            <strong>外观设置页（AppearanceScreen）</strong>
+            壁纸透明度 / 柔和磨砂滑块升级 Notch Slider，深浅模式升级 Leaf Tabs
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <aside class="phone-wrap">
+      <div class="phone">
+        <!-- Blurred Focus screen background (showing the newly added Back button too!) -->
+        <div class="focus-bg" aria-hidden="true">
+          <div class="status-bar"><span>04:20</span><span>5G · 90%</span></div>
+          <div class="focus-topbar">
+            <div class="back-pill">←</div>
+            <div class="focus-title">专注</div>
+          </div>
+          <div class="ring-ghost"><span>25:00</span></div>
+        </div>
+
+        <!-- Live Interactive Timer Settings Dialog -->
+        <div class="scrim">
+          <div class="dialog" role="dialog" aria-label="计时设置">
+            <div class="dialog-head">
+              <h3 class="dialog-title">计时设置</h3>
+              <span class="dialog-sub" id="summaryBadge">25 / 5 / 15 · 每 4 轮</span>
+            </div>
+
+            <div class="dialog-body">
+              <div class="sec-label">
+                <span>预设节奏</span>
+                <span class="sec-hint" id="presetModeTag">Plan Picker</span>
+              </div>
+
+              <!-- Plan Picker -->
+              <div class="plan-picker" id="planPicker" style="--plan-index: 0">
+                <div class="plan-ring" id="planRing" aria-hidden="true"></div>
+                <button type="button" class="plan-item on" data-preset="0"><b>经典</b><small>25 / 5</small></button>
+                <button type="button" class="plan-item" data-preset="1"><b>深度</b><small>50 / 10</small></button>
+                <button type="button" class="plan-item" data-preset="2"><b>长跑</b><small>90 / 15</small></button>
+                <button type="button" class="plan-item" data-preset="3"><b>自定义</b><small>自由</small></button>
+              </div>
+
+              <!-- Leaf Tabs (alternative) -->
+              <div class="leaf-tabs" id="leafTabs" style="--idx: 0" hidden>
+                <div class="leaf-slider" id="leafSlider" aria-hidden="true"></div>
+                <button type="button" class="leaf-btn on" data-preset="0">经典<span>25/5</span></button>
+                <button type="button" class="leaf-btn" data-preset="1">深度<span>50/10</span></button>
+                <button type="button" class="leaf-btn" data-preset="2">长跑<span>90/15</span></button>
+                <button type="button" class="leaf-btn" data-preset="3">自定义<span>自由</span></button>
+              </div>
+
+              <div class="sec-label">
+                <span>时长微调（分钟）</span>
+                <span class="sec-hint">可长按连发 / 点击直输</span>
+              </div>
+
+              <div class="odo-grid" id="odoGrid">
+                <div class="odo-card" data-odo="focus" data-min="5" data-max="120" data-step="5">
+                  <div class="odo-meta"><span class="odo-label">专注</span><span class="odo-unit">分钟</span></div>
+                  <div class="odo-control">
+                    <button type="button" class="odo-btn" data-dir="-1" aria-label="减少专注">−</button>
+                    <div class="odo-display" title="点击直接输入"></div>
+                    <button type="button" class="odo-btn" data-dir="1" aria-label="增加专注">+</button>
+                  </div>
+                </div>
+
+                <div class="odo-card" data-odo="short" data-min="1" data-max="30" data-step="1">
+                  <div class="odo-meta"><span class="odo-label">短休</span><span class="odo-unit">分钟</span></div>
+                  <div class="odo-control">
+                    <button type="button" class="odo-btn" data-dir="-1" aria-label="减少短休">−</button>
+                    <div class="odo-display" title="点击直接输入"></div>
+                    <button type="button" class="odo-btn" data-dir="1" aria-label="增加短休">+</button>
+                  </div>
+                </div>
+
+                <div class="odo-card wide" id="longCard" data-odo="long" data-min="5" data-max="60" data-step="5">
+                  <div class="odo-meta"><span class="odo-label">长休时长</span><span class="odo-unit">完成一轮长间隔后触发</span></div>
+                  <div class="odo-control">
+                    <button type="button" class="odo-btn" data-dir="-1" aria-label="减少长休">−</button>
+                    <div class="odo-display" title="点击直接输入"></div>
+                    <button type="button" class="odo-btn" data-dir="1" aria-label="增加长休">+</button>
+                  </div>
+                </div>
+
+                <!-- 4th Odometer (visible in quad mode) -->
+                <div class="odo-card" id="everyOdoCard" data-odo="every" data-min="2" data-max="6" data-step="1" hidden>
+                  <div class="odo-meta"><span class="odo-label">长休间隔</span><span class="odo-unit">个番茄</span></div>
+                  <div class="odo-control">
+                    <button type="button" class="odo-btn" data-dir="-1" aria-label="减少长休间隔">−</button>
+                    <div class="odo-display" title="点击直接输入"></div>
+                    <button type="button" class="odo-btn" data-dir="1" aria-label="增加长休间隔">+</button>
+                  </div>
+                </div>
+
+                <!-- Notch Slider for longBreakEvery (visible in notch mode) -->
+                <div class="notch-card" id="everyNotchCard">
+                  <div class="odo-meta">
+                    <span class="odo-label">长休间隔</span>
+                    <span class="odo-unit" id="notchSummary">每 4 个番茄进一次长休</span>
+                  </div>
+                  <div class="notch" id="notchControl" style="--v: 2">
+                    <div class="notch-labels" aria-hidden="true">
+                      <span>2 轮</span><span>3 轮</span><span data-on>4 轮</span><span>5 轮</span><span>6 轮</span>
+                    </div>
+                    <input type="range" id="notchInput" min="0" max="4" step="1" value="2" aria-label="长休间隔" />
+                    <div class="notch-track" aria-hidden="true">
+                      <div class="notch-fill"></div>
+                      <i class="notch-tick" style="--n:0"></i>
+                      <i class="notch-tick" style="--n:1"></i>
+                      <i class="notch-tick" style="--n:2"></i>
+                      <i class="notch-tick" style="--n:3"></i>
+                      <i class="notch-tick" style="--n:4"></i>
+                      <div class="notch-thumb"></div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="sec-label"><span>自动流转</span></div>
+              <div class="switch-group">
+                <div class="switch-row">
+                  <div class="switch-text"><span>专注结束自动开始休息</span></div>
+                  <button type="button" class="ink-sw" role="switch" aria-checked="true" data-sw="autoBreak"><span class="ink-knob"></span></button>
+                </div>
+                <div class="switch-row">
+                  <div class="switch-text"><span>休息结束自动开始专注</span></div>
+                  <button type="button" class="ink-sw" role="switch" aria-checked="false" data-sw="autoFocus"><span class="ink-knob"></span></button>
+                </div>
+              </div>
+
+              <div class="sec-label"><span>随机提示音 · 跟随番茄钟</span></div>
+              <div class="switch-group">
+                <div class="switch-row">
+                  <div class="switch-text">
+                    <span>跟随番茄钟响（仅专注段）</span>
+                    <small>专注段内按随机间隔响提示，暂停/休息不响</small>
+                  </div>
+                  <button type="button" class="ink-sw" role="switch" aria-checked="false" data-sw="rpEnabled"><span class="ink-knob"></span></button>
+                </div>
+                <div class="status-strip">
+                  <span id="rpStatusText">状态：未启用</span>
+                  <button type="button" id="helpBtn">使用说明与原理</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="dialog-foot">
+              <button type="button" class="btn-ghost" id="cancelBtn">取消</button>
+              <button type="button" class="btn-primary" id="saveBtn">保存设置</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+    const PRESETS = [
+      { name: "经典", focus: 25, short: 5, long: 15, every: 4 },
+      { name: "深度", focus: 50, short: 10, long: 20, every: 3 },
+      { name: "长跑", focus: 90, short: 15, long: 30, every: 2 },
+      { name: "自定义", focus: null, short: null, long: null, every: null },
+    ];
+
+    const state = {
+      preset: 0,
+      presetMode: "plan",
+      intervalMode: "notch",
+      focus: 25,
+      short: 5,
+      long: 15,
+      every: 4,
+      rpEnabled: false,
+    };
+
+    const toastEl = document.getElementById("toast");
+    let toastTimer = null;
+    function showToast(msg) {
+      toastEl.textContent = msg;
+      toastEl.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toastEl.classList.remove("show"), 1800);
+    }
+
+    // Theme & Hue
+    document.querySelectorAll("[data-theme-btn]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const mode = btn.dataset.themeBtn;
+        document.querySelector('meta[name="color-scheme"]').setAttribute("content", mode);
+        document.querySelectorAll("[data-theme-btn]").forEach((b) => b.classList.toggle("on", b === btn));
+      });
+    });
+    document.querySelectorAll("[data-hue]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.documentElement.style.setProperty("--hue", btn.dataset.hue);
+        document.querySelectorAll("[data-hue]").forEach((b) => b.classList.toggle("on", b === btn));
+      });
+    });
+
+    // Odometer Builder (authentic 0..9 + 0 reel per digit with mask fade)
+    const odoControllers = {};
+    function initOdometers() {
+      document.querySelectorAll("[data-odo]").forEach((card) => {
+        const key = card.dataset.odo;
+        const min = Number(card.dataset.min);
+        const max = Number(card.dataset.max);
+        const step = Number(card.dataset.step);
+        const display = card.querySelector(".odo-display");
+        const decBtn = card.querySelector('[data-dir="-1"]');
+        const incBtn = card.querySelector('[data-dir="1"]');
+        const maxDigits = String(max).length;
+        const strips = [];
+
+        for (let i = 0; i < maxDigits; i++) {
+          const reel = document.createElement("div");
+          reel.className = "reel";
+          const strip = document.createElement("div");
+          strip.className = "reel-strip";
+          for (let d = 0; d <= 9; d++) {
+            const cell = document.createElement("div");
+            cell.className = "reel-digit";
+            cell.textContent = String(d);
+            strip.appendChild(cell);
+          }
+          reel.appendChild(strip);
+          display.appendChild(reel);
+          strips.push({ reel, strip });
+        }
+
+        function render(val, animate = true) {
+          const str = String(val);
+          const pad = maxDigits - str.length;
+          strips.forEach(({ reel, strip }, idx) => {
+            if (idx < pad) {
+              reel.style.display = "none";
+            } else {
+              reel.style.display = "";
+              const digit = Number(str[idx - pad]);
+              strip.style.transition = animate ? "" : "none";
+              strip.style.transform = `translateY(${-digit * 28}px)`;
+              if (!animate) {
+                void strip.offsetWidth;
+                strip.style.transition = "";
+              }
+            }
+          });
+          decBtn.setAttribute("aria-disabled", String(val <= min));
+          incBtn.setAttribute("aria-disabled", String(val >= max));
+        }
+
+        function shake() {
+          card.animate(
+            [{ transform: "translateX(0)" }, { transform: "translateX(-4px)" }, { transform: "translateX(4px)" }, { transform: "translateX(0)" }],
+            { duration: 280, easing: "ease-out" }
+          );
+        }
+
+        function bump(dir) {
+          const cur = state[key];
+          const next = Math.max(min, Math.min(max, cur + dir * step));
+          if (next === cur) {
+            shake();
+            return;
+          }
+          state[key] = next;
+          render(next, true);
+          if (key === "every") syncNotchFromState();
+          detectPresetMatch();
+          updateSummary();
+        }
+
+        // Authentic ui-moments hold-to-repeat acceleration (420ms -> 140ms * 0.86 -> 45ms)
+        [decBtn, incBtn].forEach((btn) => {
+          const dir = Number(btn.dataset.dir);
+          let holdTimeout = null;
+          let repeatTimer = null;
+          const stop = () => {
+            clearTimeout(holdTimeout);
+            clearTimeout(repeatTimer);
+          };
+          btn.addEventListener("pointerdown", (e) => {
+            e.preventDefault();
+            bump(dir);
+            let delay = 140;
+            const tick = () => {
+              bump(dir);
+              delay = Math.max(45, Math.round(delay * 0.86));
+              repeatTimer = setTimeout(tick, delay);
+            };
+            holdTimeout = setTimeout(tick, 420);
+          });
+          ["pointerup", "pointercancel", "pointerleave"].forEach((ev) => btn.addEventListener(ev, stop));
+        });
+
+        // Tap number to type directly
+        display.addEventListener("click", () => {
+          const raw = prompt(`直接输入「${card.querySelector(".odo-label").textContent}」(${min} ~ ${max})：`, String(state[key]));
+          if (raw === null) return;
+          const n = parseInt(raw, 10);
+          if (Number.isNaN(n)) return;
+          const clamped = Math.max(min, Math.min(max, n));
+          state[key] = clamped;
+          render(clamped, true);
+          if (key === "every") syncNotchFromState();
+          detectPresetMatch();
+          updateSummary();
+        });
+
+        render(state[key], false);
+        odoControllers[key] = { render };
+      });
+    }
+
+    // Plan Picker + Leaf Tabs (with authentic WAAPI 3D leaf flip + ring squash)
+    const planPicker = document.getElementById("planPicker");
+    const planRing = document.getElementById("planRing");
+    const leafTabs = document.getElementById("leafTabs");
+    const leafSlider = document.getElementById("leafSlider");
+
+    function setPresetUI(idx, animate = true) {
+      const prev = state.preset;
+      state.preset = idx;
+
+      // Update Plan Picker
+      planPicker.style.setProperty("--plan-index", String(idx));
+      planPicker.querySelectorAll(".plan-item").forEach((el, i) => el.classList.toggle("on", i === idx));
+      if (animate && prev !== idx) {
+        planRing.removeAttribute("data-move");
+        void planRing.offsetWidth;
+        planRing.setAttribute("data-move", "");
+      }
+
+      // Update Leaf Tabs (3D rotateY leaf flip from ui-moments Core)
+      leafTabs.querySelectorAll(".leaf-btn").forEach((el, i) => el.classList.toggle("on", i === idx));
+      if (animate && prev !== idx && !leafTabs.hidden) {
+        const dir = idx > prev ? 1 : -1;
+        const fromPct = prev * 100;
+        const midPct = ((prev + idx) / 2) * 100;
+        const toPct = idx * 100;
+        leafSlider.animate(
+          [
+            { transform: `translateX(${fromPct}%) translateZ(0px) rotateY(0deg) scaleY(1)`, filter: "brightness(1)" },
+            { transform: `translateX(${midPct}%) translateZ(14px) rotateY(${dir * 90}deg) scaleY(1.08)`, filter: "brightness(0.86)", offset: 0.5 },
+            { transform: `translateX(${toPct}%) translateZ(0px) rotateY(${dir * 180}deg) scaleY(1)`, filter: "brightness(1)" },
+          ],
+          { duration: 440, easing: "cubic-bezier(0.45, 0.05, 0.25, 1)" }
+        );
+      }
+      leafTabs.style.setProperty("--idx", String(idx));
+    }
+
+    function applyPreset(idx) {
+      setPresetUI(idx, true);
+      const p = PRESETS[idx];
+      if (p.focus !== null) {
+        state.focus = p.focus;
+        state.short = p.short;
+        state.long = p.long;
+        state.every = p.every;
+        odoControllers.focus.render(state.focus, true);
+        odoControllers.short.render(state.short, true);
+        odoControllers.long.render(state.long, true);
+        odoControllers.every.render(state.every, true);
+        syncNotchFromState();
+        updateSummary();
+      }
+    }
+
+    function detectPresetMatch() {
+      const found = PRESETS.findIndex(
+        (p, i) => i < 3 && p.focus === state.focus && p.short === state.short && p.long === state.long && p.every === state.every
+      );
+      setPresetUI(found === -1 ? 3 : found, true);
+    }
+
+    document.querySelectorAll("[data-preset]").forEach((btn) => {
+      btn.addEventListener("click", () => applyPreset(Number(btn.dataset.preset)));
+    });
+
+    // Notch Slider (from ui-moments inputs.html)
+    const notchControl = document.getElementById("notchControl");
+    const notchInput = document.getElementById("notchInput");
+    const notchLabels = notchControl.querySelectorAll(".notch-labels span");
+    const notchSummary = document.getElementById("notchSummary");
+
+    function syncNotchFromState() {
+      const v = Math.max(0, Math.min(4, state.every - 2));
+      notchInput.value = String(v);
+      notchControl.style.setProperty("--v", String(v));
+      notchLabels.forEach((sp, i) => {
+        if (i === v) sp.setAttribute("data-on", "");
+        else sp.removeAttribute("data-on");
+      });
+      notchSummary.textContent = `每 ${state.every} 个番茄进一次长休`;
+    }
+
+    notchInput.addEventListener("input", () => {
+      const v = notchInput.valueAsNumber;
+      state.every = v + 2;
+      syncNotchFromState();
+      odoControllers.every.render(state.every, true);
+      detectPresetMatch();
+      updateSummary();
+    });
+    notchInput.addEventListener("pointerdown", () => notchControl.setAttribute("data-drag", ""));
+    ["pointerup", "pointercancel", "blur"].forEach((ev) =>
+      notchInput.addEventListener(ev, () => notchControl.removeAttribute("data-drag"))
+    );
+
+    // Ink Switch toggles
+    const rpStatusText = document.getElementById("rpStatusText");
+    document.querySelectorAll(".ink-sw").forEach((sw) => {
+      sw.addEventListener("click", () => {
+        const next = sw.getAttribute("aria-checked") !== "true";
+        sw.setAttribute("aria-checked", String(next));
+        if (sw.dataset.sw === "rpEnabled") {
+          state.rpEnabled = next;
+          rpStatusText.textContent = next ? "状态：专注时按随机间隔提醒" : "状态：未启用";
+          rpStatusText.style.color = next ? "var(--accent)" : "";
+        }
+      });
+    });
+
+    // Mode switchers (left panel)
+    const presetModeTag = document.getElementById("presetModeTag");
+    document.querySelectorAll("[data-preset-mode]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const mode = card.dataset.presetMode;
+        state.presetMode = mode;
+        document.querySelectorAll("[data-preset-mode]").forEach((c) => c.classList.toggle("on", c === card));
+        planPicker.hidden = mode !== "plan";
+        leafTabs.hidden = mode !== "leaf";
+        presetModeTag.textContent = mode === "plan" ? "Plan Picker" : "Leaf Tabs";
+      });
+    });
+
+    const longCard = document.getElementById("longCard");
+    const everyOdoCard = document.getElementById("everyOdoCard");
+    const everyNotchCard = document.getElementById("everyNotchCard");
+    document.querySelectorAll("[data-interval-mode]").forEach((card) => {
+      card.addEventListener("click", () => {
+        const mode = card.dataset.intervalMode;
+        state.intervalMode = mode;
+        document.querySelectorAll("[data-interval-mode]").forEach((c) => c.classList.toggle("on", c === card));
+        const useNotch = mode === "notch";
+        longCard.classList.toggle("wide", useNotch);
+        everyNotchCard.hidden = !useNotch;
+        everyOdoCard.hidden = useNotch;
+      });
+    });
+
+    function updateSummary() {
+      document.getElementById("summaryBadge").textContent =
+        `${state.focus} / ${state.short} / ${state.long} · 每 ${state.every} 轮`;
+    }
+
+    document.getElementById("saveBtn").addEventListener("click", () => {
+      showToast(`已保存：专注 ${state.focus}m · 短休 ${state.short}m · 长休 ${state.long}m / 每 ${state.every} 轮`);
+    });
+    document.getElementById("cancelBtn").addEventListener("click", () => showToast("已取消修改"));
+    document.getElementById("helpBtn").addEventListener("click", () => showToast("展开随机提示音使用说明与原理"));
+
+    initOdometers();
+    syncNotchFromState();
+    updateSummary();
+  </script>
+</body>
+</html>

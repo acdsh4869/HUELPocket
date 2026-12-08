@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>HUELPocket · 底部导航栏 4 方案对比实验室</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --hue: 225;
+      --spring: cubic-bezier(0.32, 1.38, 0.48, 1);
+      --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+      --accent: light-dark(oklch(0.51 0.165 var(--hue)), oklch(0.73 0.145 var(--hue)));
+      --accent-soft: light-dark(oklch(0.51 0.165 var(--hue) / 0.09), oklch(0.73 0.145 var(--hue) / 0.16));
+      --accent-mid: light-dark(oklch(0.51 0.165 var(--hue) / 0.18), oklch(0.73 0.145 var(--hue) / 0.28));
+      --accent-fg: light-dark(#FFFFFF, #0D1017);
+
+      --stage-bg: light-dark(#ECEEF3, #090B0E);
+      --panel-bg: light-dark(#FFFFFF, #12151D);
+      --panel-border: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+
+      --app-bg: light-dark(#F3F5F8, #0D0F14);
+      --card-bg: light-dark(rgba(255, 255, 255, 0.84), rgba(22, 26, 36, 0.84));
+      --subtle: light-dark(#EAEFF5, #202533);
+      --hairline: light-dark(rgba(15, 23, 42, 0.065), rgba(255, 255, 255, 0.08));
+
+      --text-1: light-dark(#101725, #F2F5FA);
+      --text-2: light-dark(#525E70, #9AA5B8);
+      --text-3: light-dark(#8692A6, #667085);
+      --danger: light-dark(#E11D48, #FB7185);
+      --ok: light-dark(#0F9D6E, #34D399);
+      --ok-soft: light-dark(rgba(15, 157, 110, 0.10), rgba(52, 211, 153, 0.16));
+
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "Segoe UI", sans-serif;
+      --font-serif: "Songti SC", "Source Han Serif SC", "Noto Serif SC", Georgia, serif;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      background: var(--stage-bg);
+      color: var(--text-1);
+      -webkit-font-smoothing: antialiased;
+    }
+    button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; padding: 0; }
+
+    .lab {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 26px 24px 44px;
+      display: grid;
+      grid-template-columns: 1fr 404px;
+      gap: 28px;
+      align-items: start;
+    }
+    @media (max-width: 940px) {
+      .lab { grid-template-columns: 1fr; max-width: 440px; padding: 16px 12px 36px; }
+    }
+
+    /* Left Selector Panel */
+    .left-col { display: flex; flex-direction: column; gap: 16px; }
+    .header-card {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 24px;
+      padding: 20px 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .eyebrow {
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 4px 10px;
+      border-radius: 999px;
+      width: fit-content;
+    }
+    h1 { margin: 0; font-family: var(--font-serif); font-size: 23px; font-weight: 700; }
+    .desc { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.65; }
+
+    .toolbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      padding-top: 8px;
+      border-top: 1px solid var(--hairline);
+    }
+    .seg {
+      display: inline-flex;
+      background: var(--subtle);
+      padding: 3px;
+      border-radius: 12px;
+      gap: 2px;
+    }
+    .seg button {
+      padding: 6px 12px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-2);
+    }
+    .seg button.on {
+      background: var(--panel-bg);
+      color: var(--text-1);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+    .hue-pills { display: inline-flex; gap: 7px; align-items: center; margin-left: auto; }
+    .hue-dot {
+      width: 22px; height: 22px; border-radius: 50%;
+      border: 2px solid transparent;
+      transition: transform 180ms var(--spring);
+    }
+    .hue-dot.on { transform: scale(1.2); border-color: var(--text-1); }
+
+    /* 4 Variant Selector Cards */
+    .variants-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    @media (max-width: 640px) { .variants-grid { grid-template-columns: 1fr; } }
+
+    .variant-card {
+      background: var(--panel-bg);
+      border: 1.5px solid var(--panel-border);
+      border-radius: 22px;
+      padding: 16px;
+      text-align: left;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      transition: border-color 180ms, transform 180ms var(--ease), box-shadow 180ms;
+    }
+    .variant-card:hover { transform: translateY(-1px); }
+    .variant-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 10px 28px -12px oklch(0.51 0.165 var(--hue) / 0.28);
+    }
+    .v-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .v-tag {
+      font-size: 11px; font-weight: 700; padding: 3px 8px; border-radius: 999px;
+      background: var(--subtle); color: var(--text-2);
+    }
+    .variant-card.selected .v-tag { background: var(--accent-soft); color: var(--accent); }
+    .v-title { font-size: 15.5px; font-weight: 700; margin: 0; }
+    .v-desc { font-size: 12.2px; color: var(--text-2); line-height: 1.55; margin: 0; }
+    .v-mini-spec {
+      font-size: 11px;
+      color: var(--text-3);
+      padding-top: 8px;
+      border-top: 1px dashed var(--hairline);
+      line-height: 1.5;
+    }
+
+    .rule-note {
+      background: var(--panel-bg);
+      border: 1px solid var(--panel-border);
+      border-radius: 20px;
+      padding: 15px 18px;
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.65;
+    }
+    .rule-note strong { color: var(--text-1); }
+
+    /* =========================================================================
+       Right Phone Stage
+       ========================================================================= */
+    .phone-col { position: sticky; top: 20px; display: flex; flex-direction: column; align-items: center; gap: 10px; }
+    .phone {
+      width: 392px;
+      max-width: 100%;
+      height: 820px;
+      border-radius: 46px;
+      border: 8px solid light-dark(#1B1F27, #252A36);
+      background: var(--app-bg);
+      box-shadow: light-dark(0 26px 64px -18px rgba(15, 23, 42, 0.22), 0 32px 76px -14px rgba(0, 0, 0, 0.7));
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      isolation: isolate;
+    }
+    .ambient-bg {
+      position: absolute; inset: 0; pointer-events: none; z-index: 0;
+      background:
+        radial-gradient(115% 75% at 14% 8%, oklch(0.76 0.11 var(--hue) / 0.34), transparent 60%),
+        radial-gradient(90% 70% at 88% 24%, oklch(0.84 0.09 calc(var(--hue) + 55) / 0.30), transparent 58%),
+        radial-gradient(100% 85% at 45% 96%, oklch(0.86 0.07 calc(var(--hue) - 45) / 0.26), transparent 60%);
+    }
+
+    .status-bar {
+      height: 40px; padding: 12px 24px 0;
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 13px; font-weight: 600; z-index: 4; position: relative;
+      font-variant-numeric: tabular-nums;
+    }
+    .haptic-indicator {
+      font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px;
+      background: var(--accent-soft); color: var(--accent);
+      opacity: 0; transform: scale(0.9);
+      transition: opacity 150ms, transform 200ms var(--spring);
+    }
+    .haptic-indicator.ping { opacity: 1; transform: scale(1.06); }
+
+    /* Single-route animated content host (NOT rendering all 4 routes at once!) */
+    .route-stage {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      z-index: 2;
+    }
+    .route-page {
+      position: absolute;
+      inset: 0;
+      overflow-y: auto;
+      padding: 6px 16px 108px;
+      scrollbar-width: none;
+    }
+    .route-page::-webkit-scrollbar { display: none; }
+
+    @keyframes enterFromRight {
+      from { opacity: 0.4; transform: translate3d(28px, 0, 0); }
+      to   { opacity: 1;   transform: translate3d(0, 0, 0); }
+    }
+    @keyframes enterFromLeft {
+      from { opacity: 0.4; transform: translate3d(-28px, 0, 0); }
+      to   { opacity: 1;   transform: translate3d(0, 0, 0); }
+    }
+    .route-page.anim-right { animation: enterFromRight 240ms var(--ease) both; }
+    .route-page.anim-left  { animation: enterFromLeft  240ms var(--ease) both; }
+
+    .p-title { margin: 4px 2px 3px; font-family: var(--font-serif); font-size: 26px; font-weight: 700; }
+    .p-sub { margin: 0 2px 14px; font-size: 12.5px; color: var(--text-2); }
+
+    .card {
+      background: var(--card-bg);
+      backdrop-filter: blur(12px);
+      border: 1px solid var(--hairline);
+      border-radius: 22px;
+      padding: 16px;
+      margin-bottom: 10px;
+    }
+    .card.tint { background: var(--accent-soft); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+    .card.accent { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+    .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .kicker { font-size: 11.5px; font-weight: 650; color: var(--text-3); display: flex; justify-content: space-between; align-items: center; }
+    .pill { font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 999px; background: var(--subtle); color: var(--text-2); }
+    .pill.accent { background: var(--accent-soft); color: var(--accent); }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+
+    /* =========================================================================
+       SHARED DOCK SHELL GEOMETRY (bottom: 26px, left/right: 22px, height: 58px)
+       ========================================================================= */
+    .dock {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 26px;
+      height: 58px;
+      padding: 4px;
+      border-radius: 29px;
+      z-index: 15;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: stretch;
+      user-select: none;
+      touch-action: none;
+      cursor: grab;
+      overflow: visible;
+      transition: background 240ms, border-color 240ms, box-shadow 240ms;
+    }
+    .dock[data-dragging] { cursor: grabbing; }
+
+    .dock-indicator {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: calc((100% - 8px) / 4);
+      border-radius: 25px;
+      pointer-events: none;
+      z-index: 0;
+      transform: translate3d(0, 0, 0) scale(1, 1);
+      transition:
+        transform 380ms cubic-bezier(0.24, 1.24, 0.40, 1),
+        background 200ms var(--ease),
+        box-shadow 200ms var(--ease),
+        border-color 200ms var(--ease),
+        opacity 200ms var(--ease);
+      will-change: transform;
+    }
+    .dock[data-dragging] .dock-indicator {
+      transition:
+        background 140ms var(--ease),
+        box-shadow 140ms var(--ease),
+        border-color 140ms var(--ease),
+        opacity 140ms var(--ease);
+    }
+
+    .dock-btn {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      font-size: 10px;
+      font-weight: 600;
+      color: light-dark(#374151, #94A3B8);
+      transition: color 180ms var(--ease), transform 240ms var(--spring);
+    }
+    .dock-btn svg {
+      fill: transparent;
+      transition: transform 280ms var(--spring), fill 200ms;
+    }
+    .dock-btn[data-active] {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .dock-btn[data-active] svg {
+      fill: color-mix(in srgb, var(--accent) 18%, transparent);
+    }
+    .dock[data-dragging] .dock-btn[data-hover] {
+      color: var(--accent);
+      transform: scale(1.13);
+    }
+    .dock[data-dragging] .dock-btn[data-hover] svg {
+      fill: color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+
+    .badge {
+      position: absolute;
+      top: 6px;
+      right: calc(50% - 15px);
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: var(--danger);
+      box-shadow: 0 0 0 1.8px light-dark(#FFFFFF, #161A24);
+    }
+
+    /* =========================================================================
+       VARIANT A: 极清液态水滴 (Liquid Glass · Clean Rest / Deepened Drag Lens)
+       Rest: 几乎零阴影、极淡 7% 柔雾底，绝不发脏！
+       Drag: 液态透镜膨胀外溢 + 明显加深玻璃高光与立体悬浮阴影！
+       ========================================================================= */
+    .dock[data-variant="A"] {
+      background: light-dark(rgba(255, 255, 255, 0.84), rgba(22, 26, 36, 0.84));
+      backdrop-filter: blur(24px) saturate(1.7);
+      -webkit-backdrop-filter: blur(24px) saturate(1.7);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.13));
+      box-shadow: light-dark(0 6px 22px -8px rgba(15, 23, 42, 0.10), 0 10px 28px -8px rgba(0, 0, 0, 0.50));
+    }
+    .dock[data-variant="A"] .dock-indicator {
+      /* 静止确认态：极度清透无脏影！ */
+      background: light-dark(oklch(0.51 0.165 var(--hue) / 0.085), oklch(0.73 0.145 var(--hue) / 0.16));
+      border: 1px solid transparent;
+      box-shadow: none;
+    }
+    .dock[data-variant="A"][data-dragging] .dock-indicator {
+      /* 拖动切换过程中：浮起膨胀 + 晶莹玻璃感 + 阴影加深！ */
+      background: light-dark(rgba(255, 255, 255, 0.78), rgba(36, 44, 62, 0.82));
+      backdrop-filter: blur(10px) saturate(1.6);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.98), rgba(255, 255, 255, 0.30));
+      box-shadow: light-dark(
+        0 10px 24px -4px rgba(15, 23, 42, 0.22),
+        0 12px 28px -4px rgba(0, 0, 0, 0.72)
+      ), inset 0 1.5px 0 rgba(255, 255, 255, 0.95);
+    }
+
+    /* =========================================================================
+       VARIANT B: 悬浮冰晶实心药丸 (Apple Crisp Pill · 浅灰槽 + 纯白丸)
+       彻底杜绝「白底叠灰块」：外槽为温柔浅雾灰，选中胶囊是纯洁纯白药丸！
+       ========================================================================= */
+    .dock[data-variant="B"] {
+      background: light-dark(rgba(232, 237, 244, 0.86), rgba(24, 28, 38, 0.88));
+      backdrop-filter: blur(22px) saturate(1.5);
+      -webkit-backdrop-filter: blur(22px) saturate(1.5);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.10));
+      box-shadow: light-dark(0 8px 24px -10px rgba(15, 23, 42, 0.12), 0 12px 30px -8px rgba(0, 0, 0, 0.55));
+    }
+    .dock[data-variant="B"] .dock-indicator {
+      /* 静止确认态：干净纯白药丸 + 极克制微阴影 */
+      background: light-dark(#FFFFFF, #2B3245);
+      border: 1px solid light-dark(rgba(15, 23, 42, 0.04), rgba(255, 255, 255, 0.08));
+      box-shadow: light-dark(0 2px 6px -2px rgba(15, 23, 42, 0.09), 0 2px 6px rgba(0, 0, 0, 0.32));
+    }
+    .dock[data-variant="B"][data-dragging] .dock-indicator {
+      /* 拖动切换过程中：浮起加深阴影 + 轻微暖透主题晕 */
+      background: light-dark(#FFFFFF, #353E56);
+      border: 1px solid light-dark(oklch(0.51 0.165 var(--hue) / 0.24), oklch(0.73 0.145 var(--hue) / 0.38));
+      box-shadow: light-dark(
+        0 10px 24px -4px oklch(0.51 0.165 var(--hue) / 0.24),
+        0 12px 28px -4px rgba(0, 0, 0, 0.72)
+      );
+    }
+
+    /* =========================================================================
+       VARIANT C: 极简短标 + 拖滑时浮现液态光晕 (Minimal Ink Bar)
+       静止态零色块零阴影、呼吸感拉满；按住拖动瞬间才凝出液态玻璃球游走！
+       ========================================================================= */
+    .dock[data-variant="C"] {
+      background: light-dark(rgba(255, 255, 255, 0.86), rgba(22, 26, 36, 0.86));
+      backdrop-filter: blur(24px) saturate(1.7);
+      -webkit-backdrop-filter: blur(24px) saturate(1.7);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.90), rgba(255, 255, 255, 0.12));
+      box-shadow: light-dark(0 6px 20px -8px rgba(15, 23, 42, 0.10), 0 10px 28px -8px rgba(0, 0, 0, 0.50));
+    }
+    .dock[data-variant="C"] .dock-indicator {
+      background: transparent;
+      border: 1px solid transparent;
+      box-shadow: none;
+    }
+    /* 静止态只在底部呈现一根极精致的 16x3px 圆角主题色短线 */
+    .dock[data-variant="C"] .dock-indicator::after {
+      content: "";
+      position: absolute;
+      bottom: 3px;
+      left: 50%;
+      width: 18px;
+      height: 3px;
+      border-radius: 99px;
+      transform: translateX(-50%);
+      background: var(--accent);
+      transition: opacity 150ms, width 220ms var(--spring);
+    }
+    .dock[data-variant="C"][data-dragging] .dock-indicator {
+      /* 拖动时凝结出清晰立体的液态玻璃透镜 + 加深阴影 */
+      background: light-dark(oklch(0.51 0.165 var(--hue) / 0.14), oklch(0.73 0.145 var(--hue) / 0.24));
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.95), rgba(255, 255, 255, 0.26));
+      box-shadow: light-dark(
+        0 10px 22px -4px oklch(0.51 0.165 var(--hue) / 0.26),
+        0 12px 26px -4px rgba(0, 0, 0, 0.70)
+      );
+    }
+    .dock[data-variant="C"][data-dragging] .dock-indicator::after {
+      opacity: 0;
+      width: 6px;
+    }
+
+    /* =========================================================================
+       VARIANT D: 纯净实色点睛胶囊 (Crisp Accent Tint → Rich Accent Drag)
+       静止态用极纯净无阴影的浅色主题药丸（类似 HTML 原型图 4）；
+       拖动瞬间颜色饱满加深 + 抬升阴影，松手回落清淡干净！
+       ========================================================================= */
+    .dock[data-variant="D"] {
+      background: light-dark(rgba(255, 255, 255, 0.86), rgba(22, 26, 36, 0.86));
+      backdrop-filter: blur(24px) saturate(1.65);
+      -webkit-backdrop-filter: blur(24px) saturate(1.65);
+      border: 1px solid light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.12));
+      box-shadow: light-dark(0 8px 24px -8px rgba(15, 23, 42, 0.10), 0 12px 30px -8px rgba(0, 0, 0, 0.52));
+    }
+    .dock[data-variant="D"] .dock-indicator {
+      /* 静止确认态：柔和纯净浅色药丸，零发灰外阴影！ */
+      background: light-dark(oklch(0.51 0.165 var(--hue) / 0.12), oklch(0.73 0.145 var(--hue) / 0.20));
+      border: 1px solid transparent;
+      box-shadow: none;
+    }
+    .dock[data-variant="D"][data-dragging] .dock-indicator {
+      /* 拖动切换过程中：色调饱满加深 + 立体浮影 */
+      background: light-dark(oklch(0.51 0.165 var(--hue) / 0.24), oklch(0.73 0.145 var(--hue) / 0.34));
+      border: 1px solid light-dark(oklch(0.51 0.165 var(--hue) / 0.28), oklch(0.73 0.145 var(--hue) / 0.42));
+      box-shadow: light-dark(
+        0 10px 22px -5px oklch(0.51 0.165 var(--hue) / 0.32),
+        0 12px 26px -4px rgba(0, 0, 0, 0.72)
+      );
+    }
+
+    .gesture-bar {
+      position: absolute;
+      bottom: 7px; left: 50%; transform: translateX(-50%);
+      width: 108px; height: 3.5px; border-radius: 99px;
+      background: light-dark(rgba(15, 23, 42, 0.15), rgba(255, 255, 255, 0.20));
+      z-index: 20; pointer-events: none;
+    }
+    .drag-tip {
+      font-size: 12px;
+      color: var(--text-2);
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div class="lab">
+    <!-- LEFT: 4 Variants Selector -->
+    <div class="left-col">
+      <div class="header-card">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
+          <span class="eyebrow">HUELPocket · 底部栏专项对比</span>
+          <a href="./ui-moments-settings-lab.html" style="font-size:12px;font-weight:600;color:var(--accent);padding:5px 11px;border-radius:999px;border:1px solid var(--accent-mid);text-decoration:none">查看「计时设置 · UI Moments」实验室 →</a>
+        </div>
+        <h1>4 套底部导航栏方案对比</h1>
+        <p class="desc">
+          已完全修正交互模型：<strong>按住底栏拖动时上方页面保持静止不乱晃、零卡顿</strong>，每滑过一个 Tab 触发轻震反馈（右上角 <code>Haptic</code> 提示）且<strong>仅在拖动过程中加深浮起阴影 / 玻璃高光</strong>；<strong>松手后才干脆跳转路由</strong>，落位瞬间回归极清透无脏影的静止态。
+        </p>
+
+        <div class="toolbar-row">
+          <div class="seg" role="group" aria-label="深浅色">
+            <button class="on" data-scheme="light">浅色</button>
+            <button data-scheme="dark">深色</button>
+          </div>
+          <div class="hue-pills" aria-label="主题色试色">
+            <button class="hue-dot on" data-hue="225" style="background:oklch(0.54 0.17 225)" title="钴蓝"></button>
+            <button class="hue-dot" data-hue="155" style="background:oklch(0.54 0.16 155)" title="翡翠绿"></button>
+            <button class="hue-dot" data-hue="270" style="background:oklch(0.54 0.17 270)" title="靛紫"></button>
+            <button class="hue-dot" data-hue="28" style="background:oklch(0.56 0.17 28)" title="赤陶"></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="variants-grid" id="variantsGrid">
+        <button class="variant-card selected" data-pick="A">
+          <div class="v-top"><h2 class="v-title">方案 A · 极清液态水滴</h2><span class="v-tag">推荐 · 类参考视频</span></div>
+          <p class="v-desc">静止态仅留极淡 8% 柔雾微染、<strong>零外阴影不发灰</strong>；按住拖动时凝结出微凸亮边液态玻璃透镜 + 加深浮起阴影。</p>
+          <div class="v-mini-spec">静止：极淡雾底 · 无阴影<br/>拖动：白亮折射玻璃 · 外溢 1.13× · 强浮影</div>
+        </button>
+
+        <button class="variant-card" data-pick="B">
+          <div class="v-top"><h2 class="v-title">方案 B · 冰晶纯白药丸</h2><span class="v-tag">Apple 极简高对比</span></div>
+          <p class="v-desc">底栏外槽为柔和浅雾灰，选中胶囊是<strong>纯净纯白实体药丸</strong>，从根源消灭「白底叠灰块发脏」的问题。</p>
+          <div class="v-mini-spec">静止：浅灰外槽 + 纯白药丸 + 微影<br/>拖动：药丸抬升放大 + 主题色微光边 + 深浮影</div>
+        </button>
+
+        <button class="variant-card" data-pick="C">
+          <div class="v-top"><h2 class="v-title">方案 C · 极简短标流光</h2><span class="v-tag">最轻盈通透</span></div>
+          <p class="v-desc">静止态<strong>完全无背景色块</strong>，仅留主题色图标与底部 18px 极细圆角短线；拖动瞬间才浮现液态光晕游走选页。</p>
+          <div class="v-mini-spec">静止：纯图标 + 极简底部短线<br/>拖动：凝结半透液态玻璃球 + 浮起阴影</div>
+        </button>
+
+        <button class="variant-card" data-pick="D">
+          <div class="v-top"><h2 class="v-title">方案 D · 柔彩纯净药丸</h2><span class="v-tag">还原原型图 4</span></div>
+          <p class="v-desc">静止态是纯净无阴影的柔和主题浅色胶囊（同之前你喜欢的原型图 4 质感）；拖动时<strong>色调饱满加深 + 抬升浮影</strong>。</p>
+          <div class="v-mini-spec">静止：12% 纯净浅主色 · 零外影<br/>拖动：24% 饱满主色 · 外溢放大 · 彩色浮影</div>
+        </button>
+      </div>
+
+      <div class="rule-note">
+        <strong>顺带确认（右侧手机可一并看效果）：</strong><br/>
+        1. 点击或拖到「<strong>生活</strong>」Tab，可直观查看按原型图 4 重构后的生活页（一卡通大额主卡 + 胖乖运行状态卡 + 扫码洗衣 / 我的与最近双列卡，彻底与学习页对称、不再手风琴互相收起）。<br/>
+        2. 最终落到 Android Compose 时，4 个 Tab 回归 <strong>独立路由按需渲染（不再把 4 页塞进同一个 HorizontalPager）</strong>，拖动底栏时仅 <code>graphicsLayer</code> 移动滑块，松手才切路由 + 轻震反馈，彻底根治卡顿！
+      </div>
+    </div>
+
+    <!-- RIGHT: Interactive Phone -->
+    <div class="phone-col">
+      <div class="phone">
+        <div class="ambient-bg"></div>
+        <div class="status-bar">
+          <span>04:32</span>
+          <span class="haptic-indicator" id="hapticPing">Haptic · 轻震</span>
+          <span>90%</span>
+        </div>
+
+        <div class="route-stage" id="routeStage"></div>
+
+        <!-- Single-layer Dock under test -->
+        <nav class="dock" id="dock" data-variant="A" aria-label="底部导航栏预览">
+          <span class="dock-indicator" id="dockIndicator" aria-hidden="true"></span>
+          <button class="dock-btn" data-idx="0" data-active>
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="dock-btn" data-idx="1">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>学习</span>
+          </button>
+          <button class="dock-btn" data-idx="2">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+            <span>生活</span>
+          </button>
+          <button class="dock-btn" data-idx="3">
+            <span class="badge"></span>
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
+        </nav>
+
+        <div class="gesture-bar"></div>
+      </div>
+      <div class="drag-tip">试一试：按住底栏左右拖动，观察「拖动加深阴影 + 松手才切路由 + 落位恢复清透」</div>
+    </div>
+  </div>
+
+  <script>
+    const PAGES = [
+      // 0: 总览
+      `
+        <h2 class="p-title">周二 · 12月8日</h2>
+        <p class="p-sub"><span class="pill accent">第 15 周</span> &nbsp;今日 3 节课 · 1 项日程</p>
+        <div class="card">
+          <div class="kicker"><span>下一节课</span><span class="pill accent">24 分钟后</span></div>
+          <div style="font-family:var(--font-serif);font-size:20px;font-weight:700;margin:8px 0 4px;">宏观经济学</div>
+          <div style="font-size:12.5px;color:var(--text-2);">第二教学楼 304 · 14:00 – 15:35</div>
+        </div>
+        <div class="row-2" style="grid-template-columns:1.35fr 1fr;">
+          <div class="card">
+            <div class="kicker"><span>今日专注</span></div>
+            <div style="font-size:24px;font-weight:750;margin-top:8px;">1h 45m</div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">已完成 3 次番茄</div>
+          </div>
+          <div class="card">
+            <div class="kicker"><span class="pill ok">独立模式</span></div>
+            <div style="font-size:14px;font-weight:700;margin-top:12px;">随机提示音</div>
+            <div style="font-size:11px;color:var(--text-3);margin-top:2px;">微休息巩固记忆</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="kicker"><span>今天的时间轴</span><span>课程 · 专注</span></div>
+          <div style="font-size:13px;color:var(--text-2);margin-top:12px;line-height:1.8;">
+            08:00 · 中级财务会计（已结束）<br/>
+            14:00 · <strong>宏观经济学</strong>（下一节）<br/>
+            16:00 · 概率论与数理统计
+          </div>
+        </div>
+      `,
+      // 1: 学习
+      `
+        <h2 class="p-title">学习</h2>
+        <p class="p-sub">教务系统免登直达 · 图书馆高频服务</p>
+        <div class="card">
+          <div class="kicker"><span>教务入口</span><span class="pill ok">CAS 会话保持</span></div>
+          <div style="font-family:var(--font-serif);font-size:20px;font-weight:700;margin:12px 0 4px;">教务系统</div>
+          <div style="font-size:12.5px;color:var(--text-2);">免重复登录，直达官方教务主页（接入 Paper Fold 翻页加载）</div>
+        </div>
+        <div style="font-size:12px;color:var(--text-3);font-weight:650;margin:10px 4px 8px;">图书馆</div>
+        <div class="row-2">
+          <div class="card accent" style="min-height:142px;display:flex;flex-direction:column;justify-content:flex-end;">
+            <div style="font-size:16px;font-weight:700;">扫码入馆</div>
+            <div style="font-size:11.5px;opacity:.85;margin-top:3px;">直达原生相机扫码</div>
+          </div>
+          <div class="card" style="min-height:142px;display:flex;flex-direction:column;justify-content:flex-end;">
+            <div style="font-size:16px;font-weight:700;">预约座位</div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:3px;">直达超星预约页</div>
+          </div>
+        </div>
+      `,
+      // 2: 生活 (Prototype Figure 4 Bento layout — NO accordion!)
+      `
+        <h2 class="p-title">生活</h2>
+        <p class="p-sub">一卡通余额只读 · 胖乖共享洗衣</p>
+        <div class="card">
+          <div class="kicker"><span>校园一卡通</span><span class="pill">只读 · 截至刚刚</span></div>
+          <div style="font-family:var(--font-serif);font-size:34px;font-weight:700;margin:8px 0 4px;font-variant-numeric:tabular-nums;">¥ 68.40</div>
+          <div style="font-size:12px;color:var(--text-2);">本 App 不做任何资金写操作，充值缴费走官方页面</div>
+          <div style="margin-top:12px;padding:11px 13px;border-radius:14px;background:var(--subtle);font-size:12.5px;font-weight:650;display:flex;justify-content:space-between;">
+            <span>进入官方平台（充值 / 电费 / 流水）</span><span>›</span>
+          </div>
+        </div>
+        <div style="font-size:12px;color:var(--text-3);font-weight:650;margin:10px 4px 8px;">胖乖生活 · 共享洗衣</div>
+        <div class="card tint">
+          <div class="kicker"><span style="color:var(--accent);">运行中的设备</span><span class="pill accent">剩余 12 分钟</span></div>
+          <div style="font-size:16.5px;font-weight:750;margin-top:8px;">北苑 3 栋 · 04 号滚筒</div>
+          <div style="height:5px;border-radius:99px;background:rgba(255,255,255,.55);margin-top:10px;overflow:hidden;">
+            <div style="width:72%;height:100%;background:var(--accent);border-radius:99px;"></div>
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="card" style="min-height:112px;display:flex;flex-direction:column;justify-content:flex-end;">
+            <div style="font-size:15px;font-weight:700;">扫码洗衣</div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">扫机身码快速下单</div>
+          </div>
+          <div class="card" style="min-height:112px;display:flex;flex-direction:column;justify-content:flex-end;">
+            <div style="font-size:15px;font-weight:700;">我的与最近</div>
+            <div style="font-size:11.5px;color:var(--text-2);margin-top:2px;">#B3-042 · 历史订单</div>
+          </div>
+        </div>
+      `,
+      // 3: 设置
+      `
+        <h2 class="p-title">设置</h2>
+        <p class="p-sub">本地优先 · 隐私可控</p>
+        <div class="card">
+          <div style="font-size:16px;font-weight:750;">林同学 &nbsp;<span class="pill ok">已认证</span></div>
+          <div style="font-size:12px;color:var(--text-2);margin-top:4px;">2024110824 · 金融学院 · 金融学 2402 班</div>
+        </div>
+        <div class="card" style="line-height:2.4;font-size:13.5px;font-weight:600;">
+          <div>节次时间与开学日期</div>
+          <div style="border-top:1px solid var(--hairline);">外观与色彩（Hue Orbit）</div>
+          <div style="border-top:1px solid var(--hairline);">检测更新</div>
+          <div style="border-top:1px solid var(--hairline);">关于口袋财大</div>
+        </div>
+      `
+    ];
+
+    const routeStage = document.getElementById("routeStage");
+    const dock = document.getElementById("dock");
+    const indicator = document.getElementById("dockIndicator");
+    const btns = Array.from(dock.querySelectorAll(".dock-btn"));
+    const hapticPing = document.getElementById("hapticPing");
+
+    let currentIdx = 2; // Start on 生活 so user sees both Dock and Bento Life immediately
+    let hapticTimer = null;
+
+    function pingHaptic() {
+      if (navigator.vibrate) { try { navigator.vibrate(8); } catch {} }
+      hapticPing.classList.remove("ping");
+      void hapticPing.offsetWidth;
+      hapticPing.classList.add("ping");
+      clearTimeout(hapticTimer);
+      hapticTimer = setTimeout(() => hapticPing.classList.remove("ping"), 360);
+    }
+
+    function renderRoute(nextIdx, animateDir = 0) {
+      currentIdx = nextIdx;
+      const page = document.createElement("div");
+      page.className = "route-page" + (animateDir > 0 ? " anim-right" : animateDir < 0 ? " anim-left" : "");
+      page.innerHTML = PAGES[nextIdx];
+      routeStage.replaceChildren(page);
+
+      btns.forEach((b, i) => {
+        b.toggleAttribute("data-active", i === nextIdx);
+        b.removeAttribute("data-hover");
+      });
+      indicator.style.transform = `translate3d(${nextIdx * 100}%, 0, 0) scale(1, 1)`;
+    }
+
+    function metrics() {
+      const r = dock.getBoundingClientRect();
+      const pad = 4;
+      const slotW = (r.width - pad * 2) / 4;
+      return { left: r.left + pad, slotW };
+    }
+
+    let drag = null;
+
+    dock.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      dock.setPointerCapture(e.pointerId);
+      const { slotW } = metrics();
+      dock.dataset.dragging = "";
+      drag = { startX: e.clientX, moved: false, hoverIdx: currentIdx };
+      // Subtle lift immediately on press (deepened shadow only while interacting!)
+      indicator.style.transform = `translate3d(${currentIdx * slotW}px, 0, 0) scale(1.10, 1.11)`;
+      btns[currentIdx].setAttribute("data-hover", "");
+    });
+
+    dock.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (!drag.moved && Math.abs(e.clientX - drag.startX) > 4) drag.moved = true;
+      if (!drag.moved) return;
+
+      const { left, slotW } = metrics();
+      let p = (e.clientX - left - slotW / 2) / slotW;
+      if (p < 0) p *= 0.22;
+      else if (p > 3) p = 3 + (p - 3) * 0.22;
+
+      // ONLY move the dock lens — page stays completely untouched & lag-free!
+      indicator.style.transform = `translate3d(${p * slotW}px, 0, 0) scale(1.13, 1.14)`;
+
+      const hovered = Math.max(0, Math.min(3, Math.round(p)));
+      if (hovered !== drag.hoverIdx) {
+        drag.hoverIdx = hovered;
+        pingHaptic();
+        btns.forEach((b, i) => b.toggleAttribute("data-hover", i === hovered));
+      }
+    });
+
+    function releaseDrag(e) {
+      if (!drag) return;
+      const d = drag;
+      drag = null;
+      delete dock.dataset.dragging;
+
+      const { left, slotW } = metrics();
+      const target = d.moved
+        ? d.hoverIdx
+        : Math.max(0, Math.min(3, Math.floor((e.clientX - left) / slotW)));
+
+      const dir = target - currentIdx;
+      if (dir !== 0) {
+        pingHaptic();
+        renderRoute(target, dir);
+      } else {
+        // Settle cleanly back to crisp rest state
+        btns.forEach((b) => b.removeAttribute("data-hover"));
+        indicator.style.transform = `translate3d(${currentIdx * 100}%, 0, 0) scale(1, 1)`;
+      }
+    }
+
+    dock.addEventListener("pointerup", releaseDrag);
+    dock.addEventListener("pointercancel", releaseDrag);
+
+    // Variant selector
+    document.querySelectorAll("[data-pick]").forEach((card) => {
+      card.addEventListener("click", () => {
+        document.querySelectorAll("[data-pick]").forEach((c) => c.classList.remove("selected"));
+        card.classList.add("selected");
+        dock.dataset.variant = card.dataset.pick;
+      });
+    });
+
+    // Scheme & Hue toggles
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    document.querySelectorAll("[data-scheme]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-scheme]").forEach((b) => b.classList.remove("on"));
+        btn.classList.add("on");
+        metaScheme.content = btn.dataset.scheme;
+      });
+    });
+    document.querySelectorAll("[data-hue]").forEach((dot) => {
+      dot.addEventListener("click", () => {
+        document.querySelectorAll("[data-hue]").forEach((d) => d.classList.remove("on"));
+        dot.classList.add("on");
+        document.documentElement.style.setProperty("--hue", dot.dataset.hue);
+      });
+    });
+
+    renderRoute(2, 0);
+  </script>
+</body>
+</html>

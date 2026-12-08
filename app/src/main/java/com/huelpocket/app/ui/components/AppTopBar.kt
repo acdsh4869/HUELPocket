@@ -12,7 +12,9 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.TopAppBarScrollBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import com.huelpocket.bentoui.BentoTheme
 
 /**
  * 全 App 统一的顶栏：titleLarge 单行省略，滚动时底色由 background 过渡到 surfaceContainer。
@@ -44,8 +46,8 @@ fun AppTopBar(
         },
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = MaterialTheme.colorScheme.background,
-            scrolledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            containerColor = Color.Transparent,
+            scrolledContainerColor = BentoTheme.colors.surfaceTranslucent,
         ),
         scrollBehavior = scrollBehavior,
     )

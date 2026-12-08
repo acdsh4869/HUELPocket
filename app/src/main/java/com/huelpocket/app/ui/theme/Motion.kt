@@ -46,7 +46,7 @@ object AppMotion {
     /** 指示器 / 滑块：临界阻尼，不过冲，可打断 */
     fun <T> indicatorSpring(): FiniteAnimationSpec<T> = spring(dampingRatio = 1f, stiffness = 400f)
 
-    /** 与 glass-ui 一致的按压弹簧 */
+    /** 与 bento-ui 一致的按压弹簧 */
     fun pressSpring(): FiniteAnimationSpec<Float> =
         spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMedium)
 }

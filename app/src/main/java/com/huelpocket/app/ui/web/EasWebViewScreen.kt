@@ -1,7 +1,9 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
 import android.webkit.CookieManager
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -41,7 +43,9 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.glassui.GlassIconButton
+import com.huelpocket.bentoui.BentoIconButton
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldVeil
 import kotlinx.coroutines.launch
 import com.huelpocket.app.ui.components.PrimaryButton
 
@@ -65,6 +69,8 @@ fun EasWebViewScreen(
     var mainFrameFailed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var sessionReloading by remember { mutableStateOf(false) }
+    var pageLoading by remember { mutableStateOf(true) }
+    var loadProgress by remember { mutableIntStateOf(0) }
 
     fun injectSessionCookie() {
         val sessionId = AppGraph.tokenStore.zfSessionId.orEmpty()
@@ -90,8 +96,15 @@ fun EasWebViewScreen(
             webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
 
+                override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                    pageLoading = true
+                    loadProgress = 0
+                    super.onPageStarted(view, url, favicon)
+                }
+
                 override fun onPageFinished(view: WebView, newUrl: String?) {
                     canGoBack = view.canGoBack()
+                    pageLoading = false
                     CookieManager.getInstance().flush()
                     // 会话失效：被踢回登录页 → 静默重登 → 重新注入 → 重载
                     if (newUrl?.contains("login_slogin.html") == true && !sessionReloading) {
@@ -117,8 +130,18 @@ fun EasWebViewScreen(
                     request: WebResourceRequest,
                     error: WebResourceError,
                 ) {
-                    if (request.isForMainFrame) mainFrameFailed = true
+                    if (request.isForMainFrame) {
+                        mainFrameFailed = true
+                        pageLoading = false
+                    }
                     super.onReceivedError(view, request, error)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    loadProgress = newProgress
+                    if (newProgress >= 100) pageLoading = false
+                    super.onProgressChanged(view, newProgress)
                 }
             }
         }
@@ -155,7 +178,7 @@ fun EasWebViewScreen(
             GlassCard(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     onBack?.let { back ->
-                        GlassIconButton(onClick = back) {
+                        BentoIconButton(onClick = back) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                         }
                     }
@@ -169,6 +192,22 @@ fun EasWebViewScreen(
 
             Box(Modifier.weight(1f)) {
                 AndroidView(factory = { webView }, modifier = Modifier.fillMaxSize())
+
+                if (loadProgress in 1..99 && !mainFrameFailed) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { loadProgress / 100f },
+                        color = BentoTheme.colors.accent,
+                        trackColor = BentoTheme.colors.accentSoft,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                PaperFoldVeil(
+                    visible = !mainFrameFailed && (sessionReloading || (pageLoading && loadProgress < 88)),
+                    label = if (sessionReloading) "正在加密续期教务会话…" else "正在加载$title…",
+                    subtitle = subtitle,
+                )
+
                 if (mainFrameFailed) {
                     Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
                         GlassCard(Modifier.fillMaxWidth()) {

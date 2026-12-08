@@ -1,83 +1,59 @@
 package com.huelpocket.app.ui.settings
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import com.huelpocket.app.ui.components.GlassCard
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.DarkMode
-import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
-import com.huelpocket.app.ui.theme.MaterialYouScheme
-import com.huelpocket.glassui.GlassSegmentedControl
-import com.huelpocket.app.ui.theme.warmColorScheme
+import com.huelpocket.app.ui.components.AppTopBar
+import com.huelpocket.app.ui.widget.Widgets
+import com.huelpocket.bentoui.BentoCard
+import com.huelpocket.bentoui.BentoPill
+import com.huelpocket.bentoui.BentoPillTone
+import com.huelpocket.bentoui.BentoSecondaryButton
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.HueOrbitPicker
+import com.huelpocket.bentoui.InkSwitch
+import com.huelpocket.bentoui.LeafTabs
+import com.huelpocket.bentoui.NotchSlider
+import com.huelpocket.bentoui.OklchColor
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import com.huelpocket.app.ui.components.AppTopBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-
-/** 预设的中文名（放 UI 层，偏好存储里只存枚举） */
-private fun ThemePreset.label(): String = when (this) {
-    ThemePreset.GLASS -> "灰玻璃（默认）"
-    ThemePreset.WARM -> "暖米"
-    ThemePreset.DYNAMIC -> "跟随壁纸（可选）"
-    ThemePreset.PURPLE -> "紫"
-    ThemePreset.BLUE -> "蓝"
-    ThemePreset.TEAL -> "青"
-    ThemePreset.GREEN -> "绿"
-    ThemePreset.AMBER -> "琥珀"
-    ThemePreset.PINK -> "玫红"
-    ThemePreset.GRAPHITE -> "石墨"
-}
-
-private fun DarkMode.label(): String = when (this) {
-    DarkMode.SYSTEM -> "跟随系统"
-    DarkMode.LIGHT -> "始终浅色"
-    DarkMode.DARK -> "始终深色"
-}
 
 class AppearanceViewModel : ViewModel() {
 
@@ -90,41 +66,97 @@ class AppearanceViewModel : ViewModel() {
         viewModelScope.launch { store.flow.collect { _state.value = it } }
     }
 
-    fun setPreset(preset: ThemePreset) {
-        viewModelScope.launch { store.setThemePreset(preset) }
+    fun setAccentHue(hue: Float, context: android.content.Context? = null) {
+        viewModelScope.launch {
+            store.setAccentHue(hue)
+            context?.let { runCatching { Widgets.refreshAll(it) } }
+        }
     }
 
-    fun setDarkMode(mode: DarkMode) {
-        viewModelScope.launch { store.setDarkMode(mode) }
+    fun setUseDynamicColor(enabled: Boolean, context: android.content.Context? = null) {
+        viewModelScope.launch {
+            store.setUseDynamicColor(enabled)
+            context?.let { runCatching { Widgets.refreshAll(it) } }
+        }
+    }
+
+    fun setDarkMode(mode: DarkMode, context: android.content.Context? = null) {
+        viewModelScope.launch {
+            store.setDarkMode(mode)
+            context?.let { runCatching { Widgets.refreshAll(it) } }
+        }
     }
 
     fun setSerifTitles(v: Boolean) {
         viewModelScope.launch { store.setSerifTitles(v) }
     }
+
+    fun setAmbientWallpaper(enabled: Boolean) {
+        viewModelScope.launch { store.setAmbientWallpaperEnabled(enabled) }
+    }
+
+    fun setBackgroundOpacity(v: Float) {
+        viewModelScope.launch { store.setBackgroundOpacity(v) }
+    }
+
+    fun setBackgroundBlur(v: Float) {
+        viewModelScope.launch { store.setBackgroundBlur(v) }
+    }
+
+    fun clearCustomBackground() {
+        viewModelScope.launch { store.clearBackground() }
+    }
 }
 
 /**
- * 「外观」页：切换整个 App 的配色与深浅色。
- *
- * 点一下**立刻全局生效**（主题在 MainActivity 上，改完整个 App 立刻重绘），
- * 所以每行左边那组色块本身就是预览色，不用再单独做一块预览区。
+ * 「外观与色彩」页：
+ * - Hue Orbit OKLCH 12 档色环（支持拖转与点击，实时重塑全应用主色与桌面小组件）
+ * - 可选「跟随系统壁纸动态色（Material You）」
+ * - 深浅色三态切换（浅色 / 深色 / 跟随系统）
+ * - Ink Switch 墨水开关控制：衬线大标题（思源宋体）+ 柔雾氛围壁纸层 + 自定义壁纸选图裁剪
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppearanceScreen(
     onBack: () -> Unit,
+    onOpenBgCrop: ((Uri?) -> Unit)? = null,
     vm: AppearanceViewModel = viewModel(),
 ) {
     val prefs by vm.state.collectAsStateWithLifecycle()
-
+    val context = LocalContext.current
+    val colors = BentoTheme.colors
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) onOpenBgCrop?.invoke(uri)
+    }
+
+    val darkModes = listOf(DarkMode.LIGHT, DarkMode.DARK, DarkMode.SYSTEM)
+    val darkModeLabels = listOf("浅色", "深色", "跟随系统")
+    val selectedDarkIdx = darkModes.indexOf(prefs.darkMode).coerceAtLeast(0)
+
     Scaffold(
-        modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        modifier = Modifier
+            .fillMaxSize()
+            .nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
-                title = "配色与深色模式",
+                title = "外观与色彩",
                 onBack = onBack,
                 scrollBehavior = scrollBehavior,
+                actions = {
+                    val badgeText = if (prefs.useDynamicColor) {
+                        "系统动态色"
+                    } else {
+                        "${OklchColor.snapHue(prefs.accentHue)}° ${OklchColor.hueLabel(prefs.accentHue)}"
+                    }
+                    BentoPill(
+                        text = badgeText,
+                        tone = BentoPillTone.Accent,
+                        modifier = Modifier.padding(end = 12.dp),
+                    )
+                },
             )
         },
     ) { padding ->
@@ -133,150 +165,178 @@ fun AppearanceScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 16.dp)
+                .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = "深浅色",
-                style = MaterialTheme.typography.titleSmall,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            GlassSegmentedControl(
-                options = DarkMode.entries.map { it.label() },
-                selectedIndex = DarkMode.entries.indexOf(prefs.darkMode),
-                onSelectedChange = { vm.setDarkMode(DarkMode.entries[it]) },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Spacer(Modifier.height(2.dp))
 
-            Text("配色", style = MaterialTheme.typography.titleSmall)
-
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    ThemePreset.entries.forEach { preset ->
-                        PresetRow(
-                            preset = preset,
-                            selected = prefs.themePreset == preset,
-                            dark = prefs.darkMode == DarkMode.DARK,
-                            onClick = { vm.setPreset(preset) },
-                        )
-                    }
-                }
-            }
-
-            Text("字体", style = MaterialTheme.typography.titleSmall)
-
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { vm.setSerifTitles(!prefs.serifTitles) }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+            // 1. Hue Orbit 色环主卡
+            BentoCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("衬线标题", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            text = "页面与卡片标题改用思源宋体（字体已内置）",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Switch(checked = prefs.serifTitles, onCheckedChange = vm::setSerifTitles)
-                }
-            }
-
-            GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("说明", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = "· 「灰玻璃」是默认主题：亮色白底、暗色黑底，卡片统一灰色玻璃，强调色只用黑白灰。\n" +
-                            "· 「暖米」是米色底、陶土色强调的暖色配色，卡片玻璃也随之变暖。\n" +
-                            "· 其余彩色配色是可选项，选中后才会启用。\n" +
-                            "· 深浅色可以单独设，不影响配色选择。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        text = "旋转或点按色珠 · 实时重塑全站主色",
+                        color = colors.textTertiary,
+                        style = BentoTheme.typography.label,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    HueOrbitPicker(
+                        hueDegrees = prefs.accentHue,
+                        onHueChange = { hue ->
+                            if (prefs.useDynamicColor) vm.setUseDynamicColor(false, context)
+                            vm.setAccentHue(hue, context)
+                        },
+                        enabled = !prefs.useDynamicColor,
+                        size = 180.dp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = "采用 OKLCH 感知均匀色域，自动校准浅 / 深色文字对比度",
+                        color = colors.textSecondary,
+                        style = BentoTheme.typography.caption,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    HorizontalDivider(color = colors.borderHairline)
+                    Spacer(Modifier.height(12.dp))
+                    SettingSwitchRow(
+                        title = "跟随系统壁纸动态色",
+                        subtitle = "开启后改用 Android Material You 主题主色",
+                        checked = prefs.useDynamicColor,
+                        onCheckedChange = { vm.setUseDynamicColor(it, context) },
                     )
                 }
             }
 
-            Spacer(Modifier.width(1.dp))
+            // 2. 深浅色切换卡
+            BentoCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "深浅色外观",
+                        color = colors.textTertiary,
+                        style = BentoTheme.typography.label,
+                    )
+                    LeafTabs(
+                        labels = darkModeLabels,
+                        selectedIndex = selectedDarkIdx,
+                        onSelected = { idx -> vm.setDarkMode(darkModes[idx], context) },
+                        modifier = Modifier.fillMaxWidth(),
+                        height = 42.dp,
+                    )
+                }
+            }
+
+            // 3. 排版与壁纸质感卡（Ink Switch + 浓淡模糊调节 + 本地选图）
+            BentoCard(modifier = Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SettingSwitchRow(
+                        title = "衬线大标题",
+                        subtitle = "页面主标题使用思源宋体（推荐开启）",
+                        checked = prefs.serifTitles,
+                        onCheckedChange = vm::setSerifTitles,
+                    )
+                    HorizontalDivider(color = colors.borderHairline)
+                    SettingSwitchRow(
+                        title = "柔雾氛围壁纸层",
+                        subtitle = "背景柔光随主题色联动，卡片自动切为透光白",
+                        checked = prefs.ambientWallpaperEnabled,
+                        onCheckedChange = vm::setAmbientWallpaper,
+                    )
+
+                    if (prefs.ambientWallpaperEnabled || prefs.backgroundPath != null) {
+                        HorizontalDivider(color = colors.borderHairline)
+                        val opacitySteps = listOf(0.25f, 0.45f, 0.65f, 0.85f, 1.0f)
+                        val opacityLabels = listOf("25%", "45%", "65%", "85%", "100%")
+                        val opacityIdx = opacitySteps.indices.minByOrNull { abs(opacitySteps[it] - prefs.backgroundOpacity) } ?: 2
+
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            NotchSlider(
+                                title = "壁纸浓淡",
+                                summary = "${(prefs.backgroundOpacity * 100).roundToInt()}%",
+                                labels = opacityLabels,
+                                selectedIndex = opacityIdx,
+                                onSelectedIndexChange = { idx -> vm.setBackgroundOpacity(opacitySteps[idx]) },
+                            )
+
+                            if (prefs.backgroundPath != null) {
+                                val blurSteps = listOf(0f, 6f, 12f, 18f, 24f)
+                                val blurLabels = listOf("无", "轻", "中", "柔", "强")
+                                val blurIdx = blurSteps.indices.minByOrNull { abs(blurSteps[it] - prefs.backgroundBlur) } ?: 2
+
+                                NotchSlider(
+                                    title = "图片模糊度",
+                                    summary = "${prefs.backgroundBlur.roundToInt()} dp",
+                                    labels = blurLabels,
+                                    selectedIndex = blurIdx,
+                                    onSelectedIndexChange = { idx -> vm.setBackgroundBlur(blurSteps[idx]) },
+                                )
+                            }
+
+                            if (onOpenBgCrop != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    BentoSecondaryButton(
+                                        text = if (prefs.backgroundPath != null) "更换自定义壁纸" else "选择本地壁纸图",
+                                        onClick = { pickImage.launch("image/*") },
+                                        modifier = Modifier.weight(1f),
+                                        height = 38.dp,
+                                    )
+                                    if (prefs.backgroundPath != null) {
+                                        BentoSecondaryButton(
+                                            text = "恢复柔雾",
+                                            onClick = vm::clearCustomBackground,
+                                            height = 38.dp,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
 
-/** 一行配色：左边三色块（主色 / 主色容器 / 第三色），右边名字，选中打勾 */
 @Composable
-private fun PresetRow(
-    preset: ThemePreset,
-    selected: Boolean,
-    dark: Boolean,
-    onClick: () -> Unit,
+private fun SettingSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
 ) {
-    val swatches = rememberPresetSwatches(preset, dark)
+    val colors = BentoTheme.colors
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(Modifier.size(width = 56.dp, height = 28.dp)) {
-            swatches.forEachIndexed { index, color ->
-                Swatch(color = color, offsetIndex = index)
-            }
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 12.dp),
+        ) {
+            Text(
+                text = title,
+                color = colors.textPrimary,
+                style = BentoTheme.typography.bodyMedium,
+            )
+            Text(
+                text = subtitle,
+                color = colors.textSecondary,
+                style = BentoTheme.typography.caption,
+            )
         }
-        Text(
-            text = preset.label(),
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.weight(1f),
+        InkSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            contentDescription = title,
         )
-        if (selected) {
-            Icon(
-                Icons.Filled.Check,
-                contentDescription = "已选中",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-    }
-}
-
-/** 三个重叠的圆点，用来看这套配色长什么样 */
-@Composable
-private fun Swatch(color: Color, offsetIndex: Int) {
-    Box(
-        Modifier
-            .padding(start = (offsetIndex * 14).dp)
-            .size(28.dp)
-            .clip(CircleShape)
-            .background(color)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape),
-    )
-}
-
-/** 某个预设（按当前深浅档）的三个代表色 */
-@Composable
-private fun rememberPresetSwatches(preset: ThemePreset, dark: Boolean): List<Color> {
-    val context = LocalContext.current
-    return remember(preset, dark) {
-        when (preset) {
-            ThemePreset.GLASS -> listOf(
-                if (dark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A),
-                if (dark) Color(0xFF1C1C21) else Color(0xFFF2F3F5),
-                if (dark) Color(0xFF8C909E) else Color(0xFF646875),
-            )
-            ThemePreset.WARM -> {
-                val scheme = warmColorScheme(dark)
-                listOf(scheme.primary, scheme.surfaceContainerHigh, scheme.background)
-            }
-            else -> {
-                val scheme = preset.seedArgb?.let { seed ->
-                    MaterialYouScheme.fromSeed(seedArgb = seed, dark = dark)
-                } ?: if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-                listOf(scheme.primary, scheme.primaryContainer, scheme.tertiary)
-            }
-        }
     }
 }

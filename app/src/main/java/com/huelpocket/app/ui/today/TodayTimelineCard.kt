@@ -1,7 +1,7 @@
 ﻿package com.huelpocket.app.ui.today
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,48 +11,44 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
-import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.core.ScheduleText
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
-import com.huelpocket.app.domain.PlanColor
 import com.huelpocket.app.domain.Session
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
+import com.huelpocket.bentoui.BentoCard
+import com.huelpocket.bentoui.BentoPill
+import com.huelpocket.bentoui.BentoPillTone
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldLoader
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /** 「今天」时间轴的界面状态 */
 data class TodayTimelineUi(
@@ -101,20 +97,17 @@ class TodayTimelineViewModel : ViewModel() {
         val nowMin = LocalTime.now().let { it.hour * 60 + it.minute }
         val today = LocalDate.now()
 
-        // 本科 + 研究生统一口径：研究生账号没有学期行，也要能看到今天的课
         val sessions = runCatching {
             com.huelpocket.app.data.repo.TodayTimetable
                 .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today)
         }.getOrDefault(emptyList())
         val periods = AppGraph.periodSettingsStore.periods()
 
-        // 今天（按 FocusStats 的口径：凌晨 4 点起算）的专注记录
         val dayStart = FocusStats.dayStart(FocusStats.dayKey(now))
         val records = runCatching { AppGraph.focusRepository.recordsSince(dayStart) }
             .getOrDefault(emptyList())
             .filter { it.phase == Phase.FOCUS }
 
-        // 每门课今天已经专注了多少（番茄钟计时时会把课程写进 contextRef）
         val focusByRef = records.filter { it.contextRef.isNotBlank() }
             .groupBy { it.contextRef }
             .mapValues { (_, list) -> list.sumOf { it.actualSeconds } }
@@ -131,7 +124,6 @@ class TodayTimelineViewModel : ViewModel() {
             .filter { it.endMin > it.startMin }
             .sortedBy { it.startMin }
 
-        // 明天的课概览：没课的空态给"明天第一节"，有课的日子给"明天 N 节"脚注
         val tomorrowEntries = runCatching {
             com.huelpocket.app.data.repo.TodayTimetable
                 .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today.plusDays(1))
@@ -159,11 +151,6 @@ class TodayTimelineViewModel : ViewModel() {
             week = weekStatus.displayWeek,
             weekLabel = weekStatus.label,
             dateText = DATE_FMT.format(today),
-            // 只画**真实发生的事**：课 / 自己加的日程 / 已完成的专注。
-            //
-            // 课与课之间的"空档"不再画（用户明确说「空档 30 分钟 / 可以塞一个专注」这类
-            // 提示是噪音，今天页只该显示课和日程）。空档本身仍在 TodayTimeline.build 里算、
-            // 也仍有单测 —— 以后要做"课间可用时间"直接取用即可，这里只是不渲染。
             entries = TodayTimeline.build(courseEntries, focusEntries)
                 .filter { it.kind != TimelineKind.GAP },
             nowMin = nowMin,
@@ -195,7 +182,6 @@ class TodayTimelineViewModel : ViewModel() {
             startMin = start,
             endMin = end,
             title = session.courseName,
-            // 老师不进时间轴（点开课程详情能看到）；地点统一规整成"南2 206"
             subtitle = ScheduleText.tidyPlace(session.roomText ?: session.campusText).orEmpty(),
             colorArgb = null,
             focusSeconds = ref?.let { focusByRef[it] } ?: 0,
@@ -205,7 +191,6 @@ class TodayTimelineViewModel : ViewModel() {
     private fun focusEntry(record: com.huelpocket.app.domain.FocusRecord): TimelineEntry {
         val start = TodayTimeline.minuteOfEpoch(record.startedAt)
         val rawEnd = TodayTimeline.minuteOfEpoch(maxOf(record.endedAt, record.startedAt))
-        // 跨零点（凌晨那一段）时把终点夹到当天末尾，避免出现负数长度
         val end = if (rawEnd <= start) minOf(1440, start + (record.actualSeconds / 60).coerceAtLeast(1)) else rawEnd
         return TimelineEntry(
             kind = TimelineKind.FOCUS,
@@ -217,7 +202,6 @@ class TodayTimelineViewModel : ViewModel() {
         )
     }
 
-    /** "正在上《…》· 还有 32 分钟下课" / "下一节 14:00《…》· 40 分钟后" */
     private fun nextHint(courses: List<TimelineEntry>, nowMin: Int): String? {
         courses.firstOrNull { it.covers(nowMin) }?.let { ongoing ->
             return "正在上《${ongoing.title}》· 还有 " +
@@ -227,7 +211,6 @@ class TodayTimelineViewModel : ViewModel() {
         if (next != null) {
             val wait = next.startMin - nowMin
             val gapText = if (wait < 60) "$wait 分钟" else TodayTimeline.duration(wait)
-            // 以前这里还会补一句「够一个番茄」——属于替用户做决定的多余提示，去掉
             return "下一节 ${TodayTimeline.clock(next.startMin)}《${next.title}》· ${gapText}后"
         }
         return if (courses.isEmpty()) null else "今天的课已上完"
@@ -239,10 +222,8 @@ class TodayTimelineViewModel : ViewModel() {
 }
 
 /**
- * 「今天」页的时间轴卡片：把**上课 / 已完成的专注**画在同一根轴上。点一下跳到课表。
- *
- * 刻意不画"课间空档"那一行（见 `load()` 里的说明）：今天页只该回答
- * "我今天有什么课、已经专注了什么"，不替用户安排空档怎么用。
+ * 「今天的时间轴」大 Bento 卡片：
+ * 左侧等宽时间刻度 + 中轴节点 + 右侧 Bento 色块条（教务课 / 进行中 / 已完成专注清晰分层）。
  */
 @Composable
 fun TodayTimelineCard(
@@ -250,102 +231,73 @@ fun TodayTimelineCard(
     onOpenSchedule: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    // 嵌入模式（课表 Tab）下没有独立「今天」页可跳：整卡不可点、不渲染右侧箭头，
-    // 避免暗示一个点了没反应的二级页面。
-    GlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onOpenSchedule != null) {
-                    Modifier.clickable(onClick = onOpenSchedule)
-                } else {
-                    Modifier
-                },
-            ),
+    val colors = BentoTheme.colors
+
+    BentoCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onOpenSchedule,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.CalendarMonth,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Spacer(Modifier.width(8.dp))
-                Text("今天", style = MaterialTheme.typography.titleMedium)
-                if (state.weekLabel.isNotEmpty()) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = state.weekLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.weight(1f))
-                if (state.dateText.isNotEmpty()) {
-                    Text(
-                        text = state.dateText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (onOpenSchedule != null) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
-                    )
-                }
-            }
-
-            if (state.focusSeconds > 0) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = buildString {
-                        append("今日专注 ${FocusStats.humanDuration(state.focusSeconds)}")
-                        if (state.focusCount > 0) append(" · ${state.focusCount} 个番茄")
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = "今天的时间轴",
+                    color = colors.textTertiary,
+                    style = BentoTheme.typography.label,
+                )
+                Text(
+                    text = "课程 · 专注",
+                    color = colors.textTertiary,
+                    style = BentoTheme.typography.caption.copy(fontSize = 11.sp),
                 )
             }
 
-            state.nextHint?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            if (!state.loaded) {
-                Text(
-                    text = "读取中…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else if (state.entries.isEmpty()) {
-                Text(
-                    text = "今天没有课，也没有专注记录",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                state.tomorrowHint?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
+            when {
+                !state.loaded -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        PaperFoldLoader(size = 44.dp)
+                    }
                 }
-            } else {
-                HorizontalDivider(Modifier.padding(top = 2.dp))
-                TimelineList(state)
-                // 脚注：明天概览（空态的"明天第一节"已经给过了，这里只给有课的日子）
-                state.tomorrowSummary?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                state.entries.isEmpty() -> {
+                    Column(
+                        modifier = Modifier.padding(vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "今天没有课，也没有专注记录",
+                            color = colors.textSecondary,
+                            style = BentoTheme.typography.body,
+                        )
+                        state.tomorrowHint?.let {
+                            Text(
+                                text = it,
+                                color = colors.accent,
+                                style = BentoTheme.typography.bodyMedium,
+                            )
+                        }
+                    }
+                }
+                else -> {
+                    TimelineList(state)
+                    state.tomorrowSummary?.let { summary ->
+                        HorizontalDivider(color = colors.borderHairline, modifier = Modifier.padding(top = 2.dp))
+                        Text(
+                            text = summary,
+                            color = colors.textTertiary,
+                            style = BentoTheme.typography.caption,
+                        )
+                    }
                 }
             }
         }
@@ -355,134 +307,181 @@ fun TodayTimelineCard(
 @Composable
 private fun TimelineList(state: TodayTimelineUi) {
     val entries = state.entries
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        var nowPlaced = false
-        entries.forEach { entry ->
-            if (!nowPlaced && entry.startMin > state.nowMin) {
-                NowRow(state.nowMin)
-                nowPlaced = true
-            }
-            TimelineRow(entry = entry, nowMin = state.nowMin)
+    val nextCourse = entries
+        .filter { it.kind == TimelineKind.COURSE && it.startMin > state.nowMin }
+        .minByOrNull { it.startMin }
+
+    Column(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+        entries.forEachIndexed { idx, entry ->
+            val ongoing = entry.covers(state.nowMin)
+            val isNext = !ongoing && entry === nextCourse
+            val isDone = entry.endMin <= state.nowMin && entry.kind == TimelineKind.COURSE
+
+            TimelineRow(
+                entry = entry,
+                isFirst = idx == 0,
+                isLast = idx == entries.lastIndex,
+                ongoing = ongoing,
+                isNext = isNext,
+                isDone = isDone,
+            )
         }
-        if (!nowPlaced) NowRow(state.nowMin)
-    }
-}
-
-/** 「现在 HH:mm」那条线 */
-@Composable
-private fun NowRow(nowMin: Int) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = TodayTimeline.clock(nowMin),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.width(48.dp),
-        )
-        Spacer(Modifier.width(24.dp))
-        Text(
-            text = "现在",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.error,
-        )
     }
 }
 
 @Composable
-private fun TimelineRow(entry: TimelineEntry, nowMin: Int) {
-    val ongoing = entry.covers(nowMin)
-    val railColor = MaterialTheme.colorScheme.outlineVariant
-    val dotColor = when (entry.kind) {
-        TimelineKind.COURSE -> MaterialTheme.colorScheme.primary
-        TimelineKind.FOCUS -> MaterialTheme.colorScheme.tertiary
-        TimelineKind.GAP -> MaterialTheme.colorScheme.surfaceVariant
+private fun TimelineRow(
+    entry: TimelineEntry,
+    isFirst: Boolean,
+    isLast: Boolean,
+    ongoing: Boolean,
+    isNext: Boolean,
+    isDone: Boolean,
+) {
+    val colors = BentoTheme.colors
+    val isFocus = entry.kind == TimelineKind.FOCUS
+    val isHighlighted = ongoing || isNext
+
+    val cardBg = when {
+        isFocus -> colors.okSoft
+        isHighlighted -> colors.accentSoft
+        else -> colors.surfaceSubtle
     }
-    val titleColor = when {
-        ongoing -> MaterialTheme.colorScheme.primary
-        entry.kind == TimelineKind.GAP -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.onSurface
+    val leftBarColor = when {
+        isFocus -> colors.ok
+        isHighlighted -> colors.accent
+        else -> Color.Transparent
+    }
+    val nodeBorder = when {
+        isFocus -> colors.ok
+        isHighlighted -> colors.accent
+        else -> colors.textTertiary
+    }
+    val nodeFill = if (isHighlighted || isFocus) nodeBorder else colors.surface
+
+    val badge: Pair<String, BentoPillTone>? = when {
+        ongoing -> "进行中" to BentoPillTone.Ok
+        isNext -> "下一节" to BentoPillTone.Accent
+        isFocus -> "专注" to BentoPillTone.Ok
+        isDone -> "已结束" to BentoPillTone.Neutral
+        else -> "待上课" to BentoPillTone.Neutral
     }
 
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        // 左：时间栏
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(IntrinsicSize.Min)
+            .alpha(if (isDone) 0.56f else 1f)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        // 左：等宽起止时间
         Column(
-            modifier = Modifier.width(48.dp).padding(top = 2.dp),
-            horizontalAlignment = Alignment.End,
+            modifier = Modifier.width(46.dp),
+            verticalArrangement = Arrangement.Center,
         ) {
             Text(
                 text = TodayTimeline.clock(entry.startMin),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = colors.textPrimary,
+                style = BentoTheme.typography.tabularCaption.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
             )
             Text(
                 text = TodayTimeline.clock(entry.endMin),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.outline,
+                color = colors.textTertiary,
+                style = BentoTheme.typography.tabularCaption.copy(fontSize = 10.5.sp),
             )
         }
-        Spacer(Modifier.width(8.dp))
-        // 中：竖轴 + 圆点
-        Box(Modifier.width(16.dp).fillMaxHeight()) {
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .width(2.dp)
-                    .fillMaxHeight()
-                    .background(railColor),
-            )
-            Box(
-                Modifier
-                    .align(Alignment.TopCenter)
-                    .offset(y = 6.dp)
-                    .size(if (ongoing) 10.dp else 8.dp)
-                    .clip(CircleShape)
-                    .background(dotColor),
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        // 右：内容
-        Column(
-            modifier = Modifier.weight(1f).padding(bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(1.dp),
+
+        // 中：细竖轴 + 圆点节点
+        Box(
+            modifier = Modifier
+                .width(18.dp)
+                .fillMaxHeight(),
+            contentAlignment = Alignment.Center,
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entryTitle(entry),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (entry.kind == TimelineKind.GAP) FontWeight.Normal else FontWeight.Medium,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (!isFirst || !isLast) {
+                Box(
+                    Modifier
+                        .width(1.5.dp)
+                        .fillMaxHeight()
+                        .background(colors.borderHairline),
                 )
-                if (ongoing) {
-                    Spacer(Modifier.width(6.dp))
+            }
+            if (isHighlighted) {
+                Box(
+                    Modifier
+                        .size(15.dp)
+                        .clip(CircleShape)
+                        .background(colors.accentSoft),
+                )
+            }
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(nodeFill)
+                    .border(2.dp, nodeBorder, CircleShape),
+            )
+        }
+
+        Spacer(Modifier.width(6.dp))
+
+        // 右：圆角 Bento 条目卡
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(14.dp))
+                .background(cardBg)
+                .height(IntrinsicSize.Min),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (leftBarColor != Color.Transparent) {
+                Box(
+                    Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(leftBarColor),
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        text = "进行中",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
+                        text = entry.title,
+                        color = colors.textPrimary,
+                        style = BentoTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
+                    val sub = buildString {
+                        if (entry.subtitle.isNotBlank()) append(entry.subtitle)
+                        if (entry.kind == TimelineKind.COURSE && entry.focusSeconds > 0) {
+                            if (isNotEmpty()) append(" · ")
+                            append("已专注 ${FocusStats.humanDuration(entry.focusSeconds)}")
+                        }
+                    }
+                    if (sub.isNotBlank()) {
+                        Text(
+                            text = sub,
+                            color = colors.textSecondary,
+                            style = BentoTheme.typography.caption.copy(fontSize = 11.5.sp),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
-            }
-            entrySubtitle(entry)?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (entry.kind == TimelineKind.COURSE && entry.focusSeconds > 0) {
-                Text(
-                    text = "已专注 ${FocusStats.humanDuration(entry.focusSeconds)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
+                if (badge != null) {
+                    BentoPill(text = badge.first, tone = badge.second)
+                }
             }
         }
     }
 }
-
-private fun entryTitle(entry: TimelineEntry): String = entry.title
-
-private fun entrySubtitle(entry: TimelineEntry): String? =
-    entry.subtitle.takeIf { it.isNotBlank() }

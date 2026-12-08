@@ -6,8 +6,9 @@ import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.window.DialogProperties
-import com.huelpocket.glassui.GlassRoundedShape
+import com.huelpocket.bentoui.BentoTheme
 
 /**
  * 全 App 统一的对话框：参数与 M3 [AlertDialog] 一致，只改默认外观
@@ -36,10 +37,10 @@ fun AppAlertDialog(
             }
         },
         text = text,
-        shape = GlassRoundedShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(26.dp),
+        containerColor = BentoTheme.colors.surfaceElevated,
         tonalElevation = 0.dp,
-        textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        textContentColor = BentoTheme.colors.textSecondary,
         properties = properties,
     )
 }

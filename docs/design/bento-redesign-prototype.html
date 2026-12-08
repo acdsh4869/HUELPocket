@@ -1,0 +1,2933 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <script>
+    try {
+      const saved = localStorage.getItem("huel-proto-scheme");
+      document.querySelector('meta[name="color-scheme"]').content = saved || "light";
+    } catch (e) {}
+  </script>
+  <title>口袋财大 HUELPocket · Bento 设计系统交互原型 v2.1</title>
+  <style>
+    /* =========================================================================
+       HUELPocket Bento Design System v2.1
+       - Theme Engine: OKLCH Hue-Orbit driven + color-scheme light-dark()
+       - Micro-interactions inspired by UI Moments (MIT):
+         1) Ink Switch   (#ink-switch)
+         2) Notch Dock   (#notch-slider adapted for 4-Tab gesture navigation)
+         3) Paper Fold   (#paper-fold)
+         4) Hue Orbit    (#hue-orbit)
+       ========================================================================= */
+    :root {
+      color-scheme: light dark;
+      --hue: 240;
+      --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+      --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+
+      /* Dynamic OKLCH Accent calibrated for crisp contrast in both Light & Dark */
+      --accent: light-dark(oklch(0.54 0.175 var(--hue)), oklch(0.73 0.145 var(--hue)));
+      --accent-hover: light-dark(oklch(0.48 0.185 var(--hue)), oklch(0.78 0.14 var(--hue)));
+      --accent-soft: light-dark(oklch(0.54 0.175 var(--hue) / 0.10), oklch(0.73 0.145 var(--hue) / 0.17));
+      --accent-soft-strong: light-dark(oklch(0.54 0.175 var(--hue) / 0.17), oklch(0.73 0.145 var(--hue) / 0.25));
+      --accent-fg: light-dark(#FFFFFF, #0D1017);
+
+      /* Surfaces */
+      --stage-bg: light-dark(#ECEEF2, #090B0E);
+      --stage-card: light-dark(#FFFFFF, #12151C);
+      --stage-border: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+
+      --app-bg: light-dark(#F3F5F8, #0D0F14);
+      --surface: light-dark(#FFFFFF, #161922);
+      --surface-elevated: light-dark(#FFFFFF, #1D212D);
+      --surface-subtle: light-dark(#E9EEF4, #202532);
+      --surface-pressed: light-dark(#DFE6EF, #282E3E);
+      --rail: light-dark(#DCE2EC, #252B3A);
+
+      /* Borders & Shadows */
+      --border-hairline: light-dark(rgba(15, 23, 42, 0.065), rgba(255, 255, 255, 0.075));
+      --border-strong: light-dark(rgba(15, 23, 42, 0.115), rgba(255, 255, 255, 0.13));
+      --shadow-card: light-dark(0 1px 2px rgba(15, 23, 42, 0.03), 0 1px 2px rgba(0, 0, 0, 0.25));
+      --shadow-knob: light-dark(0 2px 6px rgba(15, 23, 42, 0.18), 0 3px 8px rgba(0, 0, 0, 0.48));
+      --shadow-dock: light-dark(0 10px 30px -6px rgba(15, 23, 42, 0.12), 0 14px 36px -6px rgba(0, 0, 0, 0.56));
+      --shadow-phone: light-dark(0 28px 70px -18px rgba(15, 23, 42, 0.22), 0 32px 80px -16px rgba(0, 0, 0, 0.72));
+
+      /* Text */
+      --text-primary: light-dark(#0F172A, #F2F5FA);
+      --text-secondary: light-dark(#4B5565, #9AA5B8);
+      --text-tertiary: light-dark(#8490A3, #667085);
+
+      /* Semantic */
+      --ok: light-dark(#0F9D6E, #34D399);
+      --ok-soft: light-dark(rgba(15, 157, 110, 0.11), rgba(52, 211, 153, 0.16));
+      --warn: light-dark(#D97706, #FBBF24);
+      --warn-soft: light-dark(rgba(217, 119, 6, 0.11), rgba(251, 191, 36, 0.16));
+      --danger: light-dark(#DC2626, #F87171);
+      --danger-soft: light-dark(rgba(220, 38, 38, 0.10), rgba(248, 113, 113, 0.16));
+
+      /* Course palette */
+      --c-blue-bg: light-dark(#EBF3FF, rgba(59, 130, 246, 0.22));
+      --c-blue-fg: light-dark(#1D4ED8, #93C5FD);
+      --c-blue-bar: light-dark(#3B82F6, #60A5FA);
+
+      --c-teal-bg: light-dark(#E7F7F2, rgba(16, 185, 129, 0.20));
+      --c-teal-fg: light-dark(#047857, #6EE7B7);
+      --c-teal-bar: light-dark(#10B981, #34D399);
+
+      --c-amber-bg: light-dark(#FEF4E4, rgba(245, 158, 11, 0.20));
+      --c-amber-fg: light-dark(#B45309, #FCD34D);
+      --c-amber-bar: light-dark(#F59E0B, #FBBF24);
+
+      --c-coral-bg: light-dark(#FDEEEB, rgba(244, 63, 94, 0.20));
+      --c-coral-fg: light-dark(#BE123C, #FDA4AF);
+      --c-coral-bar: light-dark(#F43F5E, #FB7185);
+
+      --c-indigo-bg: light-dark(#EFEFFE, rgba(99, 102, 241, 0.22));
+      --c-indigo-fg: light-dark(#4338CA, #A5B4FC);
+      --c-indigo-bar: light-dark(#6366F1, #818CF8);
+
+      /* Typography & Radii */
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Segoe UI", sans-serif;
+      --font-display: var(--font-sans);
+      --r-card: 22px;
+      --r-tile: 15px;
+      --r-pill: 999px;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
+    :root:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+    :root[data-serif="true"] {
+      --font-display: "Songti SC", "Source Han Serif SC", "Noto Serif SC", "STSong", "SimSun", Georgia, serif;
+    }
+    :root[data-serif="true"] .page-title,
+    :root[data-serif="true"] .next-class-title,
+    :root[data-serif="true"] .subpage-title,
+    :root[data-serif="true"] .dialog-title {
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      min-height: 100vh;
+      font-family: var(--font-sans);
+      background: var(--stage-bg);
+      color: var(--text-primary);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    button { font: inherit; color: inherit; border: none; background: none; cursor: pointer; padding: 0; }
+    .tabular { font-variant-numeric: tabular-nums; }
+    .hidden { display: none !important; }
+
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        transition-duration: 0.01ms !important;
+      }
+    }
+
+    /* =========================================================================
+       1. INK SWITCH (Faithful replica of ui-moments #ink-switch)
+          Scaled neatly for mobile UI (56x32px) with full physics:
+          clip-path ink flood + droplet core + squash/stretch knob + 3 splash dots
+       ========================================================================= */
+    .ink-switch {
+      --w: 56px;
+      --h: 32px;
+      --pad: 3.5px;
+      --knob: 25px;
+      --travel: 24px;
+      position: relative;
+      width: var(--w);
+      height: var(--h);
+      border-radius: var(--r-pill);
+      background: var(--rail);
+      overflow: hidden;
+      isolation: isolate;
+      flex-shrink: 0;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .ink-switch:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 3px;
+    }
+    .ink-switch .ink-fill {
+      position: absolute;
+      inset: 0;
+      background: var(--accent);
+      clip-path: circle(0px at 16px 50%);
+      pointer-events: none;
+    }
+    .ink-switch[aria-checked="true"] .ink-fill {
+      clip-path: circle(58px at 40px 50%);
+    }
+    .ink-switch .ink-knob {
+      position: absolute;
+      top: var(--pad);
+      left: var(--pad);
+      width: var(--knob);
+      height: var(--knob);
+      border-radius: 50%;
+      background: light-dark(#FFFFFF, #F4F6FA);
+      box-shadow: var(--shadow-knob);
+      transition: translate 520ms var(--spring), box-shadow 200ms;
+      pointer-events: none;
+    }
+    /* Signature ink droplet inside knob */
+    .ink-switch .ink-knob::after {
+      content: "";
+      position: absolute;
+      inset: 8px;
+      border-radius: 50% / 58% 58% 42% 42%;
+      background: var(--accent);
+      transition: scale 420ms var(--spring) 240ms;
+    }
+    .ink-switch[aria-checked="true"] .ink-knob {
+      translate: var(--travel) 0;
+    }
+    .ink-switch[aria-checked="true"] .ink-knob::after {
+      scale: 0;
+      transition-delay: 0s;
+      transition-duration: 210ms;
+    }
+    .ink-switch:hover .ink-knob {
+      box-shadow: var(--shadow-knob), 0 0 0 3.5px var(--accent-soft);
+    }
+    .ink-switch .ink-splash {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+    }
+    .ink-switch .ink-splash i {
+      position: absolute;
+      top: 50%;
+      left: 16px;
+      width: 4px;
+      height: 4px;
+      margin: -2px;
+      border-radius: 50%;
+      background: var(--accent);
+      opacity: 0;
+    }
+
+    /* =========================================================================
+       2. PAPER FOLD LOADER (Faithful replica of ui-moments #paper-fold)
+       ========================================================================= */
+    .um-paper-fold {
+      --size: 64px;
+      --period: 2.2s;
+      width: var(--size);
+      height: var(--size);
+      color: var(--accent);
+      display: grid;
+      place-items: center;
+      perspective: calc(var(--size) * 1.7);
+      transform-style: preserve-3d;
+      position: relative;
+      flex-shrink: 0;
+    }
+    .um-paper-fold .leaf {
+      grid-area: 1 / 1;
+      width: 55%;
+      height: 65%;
+      border: 1.25px solid currentColor;
+      border-radius: 8% 18% 16% 9%;
+      background: color-mix(in srgb, currentColor var(--ink), transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 16%, transparent);
+      transform-origin: 8% 88%;
+      transform: translate(18%, var(--shift)) rotateZ(-38deg) rotateY(0deg);
+      animation: um-open-leaf var(--period) cubic-bezier(.58, .03, .24, .99) var(--delay) infinite;
+      position: relative;
+    }
+    .um-paper-fold .leaf-back   { --shift: 14%;  --delay: -0.03s; --ink: 18%; }
+    .um-paper-fold .leaf-middle { --shift: 0%;   --delay: calc(var(--period) * -0.065); --ink: 35%; }
+    .um-paper-fold .leaf-front  { --shift: -14%; --delay: calc(var(--period) * -0.13);  --ink: 62%; }
+    .um-paper-fold .leaf-front::after {
+      content: "";
+      position: absolute;
+      inset: 16% 20% 66%;
+      border-block: 1px solid currentColor;
+      opacity: 0.6;
+    }
+    @keyframes um-open-leaf {
+      0%, 15%, 90%, 100% {
+        transform: translate(18%, var(--shift)) rotateZ(-38deg) rotateY(0deg);
+      }
+      49% {
+        transform: translate(22%, calc(var(--shift) * 1.55 - 12%)) rotateZ(-52deg) rotateY(-68deg);
+      }
+      72% {
+        transform: translate(18%, var(--shift)) rotateZ(-34deg) rotateY(8deg);
+      }
+    }
+
+    /* In-phone Loading Overlay powered by Paper Fold */
+    .loading-veil {
+      position: absolute;
+      inset: 0;
+      z-index: 24;
+      background: light-dark(rgba(243, 245, 248, 0.78), rgba(13, 15, 20, 0.80));
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 220ms var(--ease-out);
+    }
+    .loading-veil.show {
+      opacity: 1;
+      pointer-events: auto;
+    }
+    .loading-veil-card {
+      background: var(--surface-elevated);
+      border: 1px solid var(--border-strong);
+      border-radius: 26px;
+      padding: 22px 28px 18px;
+      box-shadow: var(--shadow-dock);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      min-width: 190px;
+    }
+    .loading-veil-label {
+      font-size: 13px;
+      font-weight: 650;
+      color: var(--text-primary);
+    }
+    .loading-veil-sub {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+    }
+
+    /* =========================================================================
+       3. HUE ORBIT (Faithful replica of ui-moments #hue-orbit)
+          12 OKLCH beads around an orbital core, drag or tap to spin theme hue
+       ========================================================================= */
+    .hue-orbit {
+      --orbit-size: 152px;
+      --orbit-r: 61px;
+      --bead: 15px;
+      --core-inset: 42px;
+      position: relative;
+      width: var(--orbit-size);
+      height: var(--orbit-size);
+      border-radius: 50%;
+      cursor: grab;
+      touch-action: none;
+      user-select: none;
+      margin: 0 auto;
+    }
+    .hue-orbit[data-pointer-active] { cursor: grabbing; }
+    .hue-orbit[data-pointer-active] .hue-core { scale: 0.94; }
+    .hue-orbit:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 6px;
+    }
+    .hue-orbit i {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: var(--bead);
+      height: var(--bead);
+      margin: calc(var(--bead) / -2);
+      border-radius: 50%;
+      background: oklch(0.68 0.16 var(--h));
+      transform: rotate(var(--h)) translateY(calc(var(--orbit-r) * -1)) scale(var(--s, 1));
+      transition: transform 360ms var(--spring), box-shadow 260ms;
+      pointer-events: none;
+    }
+    .hue-orbit i[data-on] {
+      --s: 1.46;
+      box-shadow: 0 0 0 2.5px var(--surface), 0 0 0 4.5px oklch(0.66 0.17 var(--h));
+    }
+    .hue-core {
+      position: absolute;
+      inset: var(--core-inset);
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 10px 26px -8px oklch(0.56 0.17 var(--hue) / 0.58);
+      transition: background 240ms, box-shadow 240ms, scale 180ms var(--ease-out);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      color: var(--accent-fg);
+      pointer-events: none;
+    }
+    .hue-core-deg {
+      font-size: 13px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .hue-core-name {
+      font-size: 10px;
+      font-weight: 600;
+      opacity: 0.86;
+      margin-top: 2px;
+    }
+    .hue-orbit.compact {
+      --orbit-size: 136px;
+      --orbit-r: 54px;
+      --bead: 13.5px;
+      --core-inset: 38px;
+    }
+
+    /* =========================================================================
+       4. LIQUID-LENS FLOATING BOTTOM DOCK (Matched to reference video)
+          - Compact & close to bottom: left/right 24px, bottom 14px, height 58px
+          - Translucent frosted glass capsule letting scrolled content peek through
+          - Press/drag enlarges the pill slightly BEYOND the bar (liquid lens
+            magnifier feel) and drives the 4-tab HorizontalPager 1:1 in real time
+       ========================================================================= */
+    .fluid-dock {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 26px;
+      z-index: 12;
+      height: 58px;
+      padding: 4px;
+      border-radius: 29px;
+      background: light-dark(rgba(255, 255, 255, 0.78), rgba(22, 26, 36, 0.78));
+      backdrop-filter: blur(24px) saturate(1.75);
+      -webkit-backdrop-filter: blur(24px) saturate(1.75);
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.14));
+      box-shadow: light-dark(
+        0 8px 26px -6px rgba(15, 23, 42, 0.13),
+        0 12px 32px -6px rgba(0, 0, 0, 0.58)
+      );
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      align-items: stretch;
+      user-select: none;
+      touch-action: none;
+      cursor: grab;
+      overflow: visible;
+    }
+    .fluid-dock[data-drag] {
+      cursor: grabbing;
+    }
+
+    /* Liquid-lens indicator pill: subtly rests inside, swells outward when pressed/dragged */
+    .dock-pill {
+      position: absolute;
+      top: 4px;
+      bottom: 4px;
+      left: 4px;
+      width: calc((100% - 8px) / 4);
+      border-radius: 25px;
+      background: light-dark(
+        color-mix(in srgb, var(--accent) 11%, rgba(236, 240, 247, 0.85)),
+        color-mix(in srgb, var(--accent) 20%, rgba(45, 52, 68, 0.85))
+      );
+      border: 1px solid light-dark(rgba(255, 255, 255, 0.75), rgba(255, 255, 255, 0.12));
+      box-shadow: light-dark(
+        0 1px 4px rgba(15, 23, 42, 0.06),
+        0 2px 8px rgba(0, 0, 0, 0.35)
+      );
+      transform: translate3d(0, 0, 0) scale(1, 1);
+      transition: transform 430ms cubic-bezier(0.24, 1.26, 0.38, 1),
+                  background 200ms,
+                  box-shadow 220ms,
+                  border-color 200ms;
+      pointer-events: none;
+      z-index: 0;
+      will-change: transform;
+    }
+    .fluid-dock[data-drag] .dock-pill {
+      transition: background 150ms, box-shadow 180ms, border-color 150ms;
+      background: light-dark(
+        color-mix(in srgb, var(--accent) 12%, rgba(255, 255, 255, 0.72)),
+        color-mix(in srgb, var(--accent) 24%, rgba(36, 42, 58, 0.76))
+      );
+      backdrop-filter: blur(8px) saturate(1.4);
+      -webkit-backdrop-filter: blur(8px) saturate(1.4);
+      border-color: light-dark(rgba(255, 255, 255, 0.96), rgba(255, 255, 255, 0.28));
+      box-shadow: light-dark(
+        0 8px 22px -4px oklch(0.54 0.175 var(--hue) / 0.24),
+        0 10px 26px -4px rgba(0, 0, 0, 0.65)
+      ), inset 0 1.5px 0 rgba(255, 255, 255, 0.85);
+    }
+
+    .dock-tab-btn {
+      position: relative;
+      z-index: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 2px;
+      color: light-dark(#2C3440, #9AA5B8);
+      font-size: 10px;
+      font-weight: 600;
+      border-radius: 25px;
+      transition: color 200ms var(--ease-out), transform 260ms var(--spring);
+      cursor: inherit;
+    }
+    .dock-tab-btn svg {
+      transition: transform 320ms var(--spring), fill 220ms;
+      fill: transparent;
+    }
+    .dock-tab-btn[data-on] {
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .dock-tab-btn[data-on] svg {
+      transform: translateY(-0.5px) scale(1.06);
+      fill: color-mix(in srgb, var(--accent) 20%, transparent);
+    }
+    /* Magnifier lift on the tab currently under the liquid lens during drag */
+    .fluid-dock[data-drag] .dock-tab-btn[data-on] {
+      transform: scale(1.11);
+    }
+
+    .dock-badge {
+      position: absolute;
+      top: 6px;
+      right: calc(50% - 15px);
+      width: 6.5px;
+      height: 6.5px;
+      border-radius: 50%;
+      background: var(--danger);
+      box-shadow: 0 0 0 1.8px light-dark(#FFFFFF, #161A24);
+    }
+
+    /* =========================================================================
+       Studio Stage Layout
+       ========================================================================= */
+    .studio {
+      max-width: 1290px;
+      margin: 0 auto;
+      min-height: 100vh;
+      padding: 26px 26px 40px;
+      display: grid;
+      grid-template-columns: 332px minmax(392px, 412px) 324px;
+      gap: 26px;
+      align-items: start;
+      justify-content: center;
+    }
+
+    @media (max-width: 1180px) {
+      .studio { grid-template-columns: 320px 396px; }
+      .widgets-column { grid-column: 1 / -1; max-width: 744px; width: 100%; margin: 0 auto; }
+      .widgets-grid-stage { display: grid !important; grid-template-columns: 1fr 1fr; gap: 14px; }
+    }
+    @media (max-width: 820px) {
+      .studio { grid-template-columns: 1fr; padding: 14px 12px 32px; gap: 18px; }
+      .panel-card, .widgets-column { max-width: 420px; margin: 0 auto; width: 100%; }
+      .widgets-grid-stage { grid-template-columns: 1fr !important; }
+    }
+
+    .panel-card {
+      background: var(--stage-card);
+      border: 1px solid var(--stage-border);
+      border-radius: 24px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .brand-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      font-weight: 650;
+      letter-spacing: 0.03em;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 5px 10px;
+      border-radius: var(--r-pill);
+      width: fit-content;
+    }
+
+    .studio-title {
+      margin: 6px 0 4px;
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+    }
+
+    .studio-desc {
+      margin: 0;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+
+    .ctrl-group {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 14px;
+      border-top: 1px solid var(--border-hairline);
+    }
+
+    .ctrl-label {
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--text-tertiary);
+      letter-spacing: 0.02em;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .seg-bar {
+      display: grid;
+      grid-auto-flow: column;
+      grid-auto-columns: 1fr;
+      background: var(--surface-subtle);
+      padding: 3px;
+      border-radius: 13px;
+      gap: 3px;
+    }
+    .seg-btn {
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: 10px;
+      color: var(--text-secondary);
+      transition: background 180ms var(--ease-out), color 180ms, box-shadow 180ms;
+      text-align: center;
+    }
+    .seg-btn[aria-pressed="true"],
+    .seg-btn.active {
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 0;
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+    .toggle-sub {
+      font-size: 11.5px;
+      color: var(--text-tertiary);
+      display: block;
+      margin-top: 1px;
+    }
+
+    .loader-demo-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 16px;
+      background: var(--surface-subtle);
+    }
+
+    /* =========================================================================
+       Phone Device Frame
+       ========================================================================= */
+    .phone-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      position: sticky;
+      top: 18px;
+    }
+
+    .phone-frame {
+      width: 392px;
+      max-width: 100%;
+      height: 840px;
+      background: var(--app-bg);
+      border-radius: 46px;
+      border: 8px solid light-dark(#1B1F27, #242936);
+      box-shadow: var(--shadow-phone);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      isolation: isolate;
+    }
+
+    .wallpaper-layer {
+      --wp-opacity: 0.92;
+      --wp-blur: 14px;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 320ms var(--ease-out);
+      z-index: 0;
+      background:
+        radial-gradient(115% 75% at 14% 8%, oklch(0.76 0.12 var(--hue) / 0.38), transparent 60%),
+        radial-gradient(90% 70% at 88% 24%, oklch(0.84 0.10 calc(var(--hue) + 55) / 0.34), transparent 58%),
+        radial-gradient(100% 85% at 45% 96%, oklch(0.86 0.08 calc(var(--hue) - 45) / 0.30), transparent 60%);
+      background-size: cover;
+      background-position: center;
+    }
+    .wallpaper-layer.custom-img {
+      filter: blur(var(--wp-blur));
+      transform: scale(1.08);
+    }
+    .phone-frame.has-wallpaper .wallpaper-layer { opacity: var(--wp-opacity); }
+
+    .range-slim {
+      width: 100%;
+      accent-color: var(--accent);
+      height: 4px;
+      cursor: pointer;
+    }
+
+    .status-bar {
+      height: 40px;
+      padding: 12px 24px 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 13px;
+      font-weight: 600;
+      position: relative;
+      z-index: 5;
+      flex-shrink: 0;
+    }
+    .camera-punch {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: #0A0C10;
+      position: absolute;
+      left: 50%;
+      top: 12px;
+      transform: translateX(-50%);
+    }
+    .status-icons { display: flex; align-items: center; gap: 6px; }
+
+    .phone-viewport {
+      flex: 1;
+      position: relative;
+      overflow: hidden;
+      z-index: 2;
+    }
+
+    /* True 4-page HorizontalPager Track */
+    .pager-track {
+      display: flex;
+      width: 400%;
+      height: 100%;
+      transform: translate3d(0, 0, 0);
+      transition: transform 400ms cubic-bezier(0.22, 1, 0.36, 1);
+      will-change: transform;
+    }
+    .pager-track.dragging {
+      transition: none;
+    }
+
+    .tab-pane {
+      width: 25%;
+      height: 100%;
+      flex-shrink: 0;
+      overflow-y: auto;
+      overflow-x: hidden;
+      padding: 6px 16px 106px;
+      scrollbar-width: none;
+    }
+    .tab-pane::-webkit-scrollbar { display: none; }
+
+    /* Subpage Overlay (Focus / Appearance) */
+    .subpage {
+      position: absolute;
+      inset: 0;
+      background: var(--app-bg);
+      z-index: 20;
+      display: flex;
+      flex-direction: column;
+      transform: translateX(100%);
+      transition: transform 280ms var(--ease-out);
+      pointer-events: none;
+    }
+    .subpage.open { transform: translateX(0); pointer-events: auto; }
+    .subpage-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 16px 12px;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+    .subpage-title {
+      font-family: var(--font-display);
+      font-size: 18px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+    .subpage-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 0 16px 36px;
+      scrollbar-width: none;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .subpage-body::-webkit-scrollbar { display: none; }
+
+    /* =========================================================================
+       Bento Primitives
+       ========================================================================= */
+    .page-header {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 2px 14px;
+    }
+    .page-title {
+      margin: 0;
+      font-family: var(--font-display);
+      font-size: 26px;
+      font-weight: 750;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
+    }
+    .page-subtitle {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: var(--surface);
+      border: 1px solid var(--border-hairline);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-primary);
+      transition: transform 140ms var(--ease-out), background 140ms;
+      flex-shrink: 0;
+    }
+    .icon-btn:active { transform: scale(0.93); background: var(--surface-pressed); }
+
+    .bento-stack { display: flex; flex-direction: column; gap: 10px; }
+    .bento-row-asym { display: grid; grid-template-columns: 1.38fr 1fr; gap: 10px; }
+    .bento-row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .bento-card {
+      background: var(--surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--r-card);
+      padding: 16px;
+      box-shadow: var(--shadow-card);
+      transition: transform 160ms var(--ease-out), background 160ms;
+      position: relative;
+      overflow: hidden;
+    }
+    .bento-card.clickable { cursor: pointer; text-align: left; width: 100%; }
+    .bento-card.clickable:active { transform: scale(0.985); }
+    .bento-card.accent-card { background: var(--accent); color: var(--accent-fg); border-color: transparent; }
+    .bento-card.tint-card {
+      background: var(--accent-soft);
+      border-color: color-mix(in srgb, var(--accent) 22%, transparent);
+    }
+    .phone-frame.has-wallpaper .bento-card:not(.accent-card):not(.tint-card),
+    .phone-frame.has-wallpaper .week-grid-card {
+      background: light-dark(rgba(255, 255, 255, 0.80), rgba(22, 25, 34, 0.80));
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+    }
+
+    .card-kicker {
+      font-size: 11.5px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text-tertiary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 650;
+      padding: 3.5px 9px;
+      border-radius: var(--r-pill);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      white-space: nowrap;
+    }
+    .pill.accent { background: var(--accent-soft); color: var(--accent); }
+    .pill.ok { background: var(--ok-soft); color: var(--ok); }
+    .pill.warn { background: var(--warn-soft); color: var(--warn); }
+    .live-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; display: inline-block; }
+
+    .day-week-seg {
+      display: inline-grid;
+      grid-template-columns: 1fr 1fr;
+      background: var(--surface-subtle);
+      padding: 3px;
+      border-radius: var(--r-pill);
+      border: 1px solid var(--border-hairline);
+    }
+    .day-week-btn {
+      padding: 5px 14px;
+      border-radius: var(--r-pill);
+      font-size: 12.5px;
+      font-weight: 650;
+      color: var(--text-secondary);
+      transition: background 180ms var(--ease-out), color 180ms;
+    }
+    .day-week-btn.active {
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.09);
+    }
+
+    .next-class-title {
+      font-family: var(--font-display);
+      font-size: 21px;
+      font-weight: 750;
+      letter-spacing: -0.02em;
+      margin: 10px 0 4px;
+      line-height: 1.25;
+    }
+    .next-class-meta {
+      font-size: 13px;
+      color: var(--text-secondary);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .meta-chip { display: inline-flex; align-items: center; gap: 4px; }
+    .progress-track {
+      height: 5px;
+      border-radius: var(--r-pill);
+      background: var(--surface-subtle);
+      overflow: hidden;
+      margin-top: 14px;
+    }
+    .progress-fill {
+      height: 100%;
+      border-radius: var(--r-pill);
+      background: var(--accent);
+      transition: width 350ms var(--ease-out), background 240ms;
+    }
+
+    .focus-metric { font-size: 24px; font-weight: 750; letter-spacing: -0.03em; margin: 8px 0 2px; line-height: 1.1; }
+    .mini-bars { display: flex; align-items: flex-end; gap: 4px; height: 24px; margin-top: 12px; }
+    .mini-bar { flex: 1; border-radius: 4px; background: var(--surface-subtle); min-height: 4px; }
+    .mini-bar.today { background: var(--accent); }
+    .focus-play-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      background: var(--accent);
+      color: var(--accent-fg);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    /* Timeline */
+    .timeline-list { display: flex; flex-direction: column; margin-top: 10px; }
+    .tl-item {
+      display: grid;
+      grid-template-columns: 48px 14px 1fr;
+      gap: 10px;
+      padding: 10px 0;
+      align-items: stretch;
+      cursor: pointer;
+      border-radius: 12px;
+      transition: background 140ms;
+    }
+    .tl-item:active { background: var(--surface-subtle); }
+    .tl-time { display: flex; flex-direction: column; justify-content: center; font-size: 12px; font-weight: 650; line-height: 1.3; }
+    .tl-time span:last-child { font-size: 11px; font-weight: 500; color: var(--text-tertiary); }
+    .tl-rail { display: flex; flex-direction: column; align-items: center; position: relative; }
+    .tl-rail::before { content: ""; position: absolute; top: 0; bottom: 0; width: 1.5px; background: var(--border-hairline); }
+    .tl-item:first-child .tl-rail::before { top: 50%; }
+    .tl-item:last-child .tl-rail::before { bottom: 50%; }
+    .tl-node { width: 9px; height: 9px; border-radius: 50%; background: var(--surface); border: 2px solid var(--text-tertiary); margin: auto 0; z-index: 1; }
+    .tl-item.current .tl-node { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+    .tl-item.done { opacity: 0.52; }
+    .tl-card {
+      background: var(--surface-subtle);
+      border-radius: var(--r-tile);
+      padding: 10px 12px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      border-left: 3px solid transparent;
+    }
+    .tl-item.current .tl-card { background: var(--accent-soft); border-left-color: var(--accent); }
+    .tl-item.is-focus .tl-card { background: var(--ok-soft); border-left-color: var(--ok); }
+    .tl-item.is-custom .tl-card { background: var(--warn-soft); border-left-color: var(--warn); }
+    .tl-name { font-size: 14px; font-weight: 650; line-height: 1.3; }
+    .tl-sub { font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; }
+
+    /* Week Timetable */
+    .week-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .week-stepper {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--r-pill);
+      padding: 3px;
+    }
+    .week-step-btn { width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--text-secondary); }
+    .week-step-btn:active { background: var(--surface-subtle); }
+    .week-label { font-size: 13px; font-weight: 700; padding: 0 8px; }
+    .week-grid-card {
+      background: var(--surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: var(--r-card);
+      padding: 10px 8px 12px;
+      box-shadow: var(--shadow-card);
+    }
+    .week-days-header { display: grid; grid-template-columns: 30px repeat(7, 1fr); gap: 3px; margin-bottom: 8px; text-align: center; }
+    .day-col-head { padding: 5px 0; border-radius: 10px; display: flex; flex-direction: column; align-items: center; gap: 1px; }
+    .day-col-head.today { background: var(--accent); color: var(--accent-fg); }
+    .day-col-head .wd { font-size: 11px; font-weight: 650; }
+    .day-col-head .dt { font-size: 10px; opacity: 0.78; }
+    .timetable-body {
+      display: grid;
+      grid-template-columns: 30px repeat(7, 1fr);
+      grid-template-rows: repeat(10, 44px);
+      gap: 3px;
+      position: relative;
+    }
+    .period-cell {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      font-size: 10.5px;
+      font-weight: 650;
+      color: var(--text-secondary);
+      border-top: 1px dashed var(--border-hairline);
+    }
+    .period-cell small { font-size: 8.5px; font-weight: 500; color: var(--text-tertiary); }
+    .course-block {
+      border-radius: 10px;
+      padding: 5px 4px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      text-align: left;
+      overflow: hidden;
+      border-top: 2.5px solid transparent;
+      transition: transform 140ms var(--ease-out);
+    }
+    .course-block:active { transform: scale(0.95); }
+    .course-block .cb-name {
+      font-size: 10px;
+      font-weight: 700;
+      line-height: 1.24;
+      display: -webkit-box;
+      -webkit-line-clamp: 3;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .course-block .cb-room { font-size: 9px; font-weight: 600; opacity: 0.85; line-height: 1.15; }
+    .cb-blue { background: var(--c-blue-bg); color: var(--c-blue-fg); border-top-color: var(--c-blue-bar); }
+    .cb-teal { background: var(--c-teal-bg); color: var(--c-teal-fg); border-top-color: var(--c-teal-bar); }
+    .cb-amber { background: var(--c-amber-bg); color: var(--c-amber-fg); border-top-color: var(--c-amber-bar); }
+    .cb-coral { background: var(--c-coral-bg); color: var(--c-coral-fg); border-top-color: var(--c-coral-bar); }
+    .cb-indigo { background: var(--c-indigo-bg); color: var(--c-indigo-fg); border-top-color: var(--c-indigo-bar); }
+    .now-line { position: absolute; left: 30px; right: 0; top: 222px; height: 1.5px; background: var(--accent); pointer-events: none; z-index: 4; }
+    .now-line::before { content: ""; position: absolute; left: -3px; top: -3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+
+    /* Study / Life / Settings */
+    .hero-feature { display: flex; flex-direction: column; justify-content: space-between; min-height: 146px; }
+    .feature-icon-box { width: 42px; height: 42px; border-radius: 14px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-soft); color: var(--accent); }
+    .accent-card .feature-icon-box { background: rgba(255, 255, 255, 0.22); color: var(--accent-fg); }
+    .tag-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }
+    .tag-chip { font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 8px; background: var(--surface-subtle); color: var(--text-secondary); }
+    .balance-amount { font-family: var(--font-display); font-size: 36px; font-weight: 800; letter-spacing: -0.04em; line-height: 1.08; margin: 10px 0 4px; }
+    .balance-amount small { font-size: 18px; font-weight: 650; margin-right: 3px; opacity: 0.7; }
+    .action-strip {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 14px;
+      border-radius: var(--r-tile);
+      background: var(--surface-subtle);
+      margin-top: 14px;
+      font-size: 13px;
+      font-weight: 600;
+      width: 100%;
+    }
+    .action-strip:active { background: var(--surface-pressed); }
+
+    .settings-group-title { font-size: 12px; font-weight: 650; color: var(--text-tertiary); padding: 8px 6px 6px; letter-spacing: 0.02em; }
+    .settings-card { background: var(--surface); border: 1px solid var(--border-hairline); border-radius: var(--r-card); overflow: hidden; box-shadow: var(--shadow-card); }
+    .setting-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 13px 15px;
+      width: 100%;
+      text-align: left;
+      position: relative;
+      transition: background 140ms;
+    }
+    .setting-row + .setting-row::before { content: ""; position: absolute; top: 0; left: 56px; right: 15px; height: 1px; background: var(--border-hairline); }
+    .setting-row:active { background: var(--surface-subtle); }
+    .setting-ico {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      background: var(--surface-subtle);
+      color: var(--text-primary);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      position: relative;
+    }
+    .setting-ico .red-dot { position: absolute; top: -2px; right: -2px; width: 9px; height: 9px; border-radius: 50%; background: var(--danger); border: 2px solid var(--surface); }
+    .setting-text { flex: 1; min-width: 0; }
+    .setting-title { font-size: 14.5px; font-weight: 600; line-height: 1.3; display: block; }
+    .setting-sub { font-size: 12px; color: var(--text-secondary); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; display: block; }
+
+    /* Focus Ring & Heatmap */
+    .ring-wrap { display: flex; flex-direction: column; align-items: center; padding: 18px 0 12px; position: relative; }
+    .ring-svg { width: 214px; height: 214px; transform: rotate(-90deg); }
+    .ring-center { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -48%); text-align: center; }
+    .ring-clock { font-size: 40px; font-weight: 750; letter-spacing: -0.04em; line-height: 1; }
+    .ring-phase { font-size: 12.5px; font-weight: 600; color: var(--text-secondary); margin-top: 6px; }
+    .focus-controls { display: flex; align-items: center; justify-content: center; gap: 14px; margin-top: 12px; }
+    .primary-pill-btn {
+      height: 44px;
+      padding: 0 24px;
+      border-radius: var(--r-pill);
+      background: var(--accent);
+      color: var(--accent-fg);
+      font-size: 14px;
+      font-weight: 650;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: transform 140ms, background 140ms;
+    }
+    .primary-pill-btn:active { transform: scale(0.96); }
+    .secondary-pill-btn {
+      height: 44px;
+      padding: 0 18px;
+      border-radius: var(--r-pill);
+      background: var(--surface-subtle);
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .heatmap-grid { display: grid; grid-template-columns: repeat(14, 1fr); gap: 4px; margin-top: 10px; }
+    .hm-cell { aspect-ratio: 1; border-radius: 4px; background: var(--surface-subtle); }
+    .hm-1 { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+    .hm-2 { background: color-mix(in srgb, var(--accent) 55%, transparent); }
+    .hm-3 { background: var(--accent); }
+
+    .gesture-bar {
+      position: absolute;
+      bottom: 7px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 108px;
+      height: 3.5px;
+      border-radius: var(--r-pill);
+      background: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.20));
+      z-index: 25;
+      pointer-events: none;
+    }
+
+    .toast {
+      position: absolute;
+      left: 24px;
+      right: 24px;
+      bottom: 96px;
+      z-index: 30;
+      background: light-dark(#151922, #F3F5F8);
+      color: light-dark(#FFFFFF, #0F172A);
+      padding: 10px 15px;
+      border-radius: 15px;
+      font-size: 12.5px;
+      font-weight: 550;
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
+      text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    /* Right Column: Widgets */
+    .widgets-column { display: flex; flex-direction: column; gap: 16px; }
+    .widget-wallpaper {
+      border-radius: 26px;
+      padding: 16px;
+      background: light-dark(
+        linear-gradient(145deg, color-mix(in srgb, var(--accent) 13%, #E5E9F0), #EDF1F6 55%, #E3EAF2),
+        linear-gradient(145deg, color-mix(in srgb, var(--accent) 14%, #10141E), #151A26 55%, #10141D)
+      );
+      border: 1px solid var(--stage-border);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .android-widget {
+      background: var(--surface);
+      border: 1px solid var(--border-hairline);
+      border-radius: 24px;
+      padding: 15px 16px;
+      box-shadow: 0 8px 24px -8px rgba(15, 23, 42, 0.14);
+    }
+    .widget-label { font-size: 11px; font-weight: 600; color: var(--text-tertiary); text-align: center; margin-top: 6px; }
+    .w-two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; }
+    .w-col-head { font-size: 11px; font-weight: 700; color: var(--text-tertiary); margin-bottom: 7px; display: flex; justify-content: space-between; }
+    .w-mini-course { background: var(--surface-subtle); border-radius: 10px; padding: 6px 8px; margin-bottom: 6px; border-left: 2.5px solid var(--accent); }
+    .w-mini-course.alt { border-left-color: var(--ok); }
+    .w-mini-course .t { font-size: 11.5px; font-weight: 650; line-height: 1.25; }
+    .w-mini-course .s { font-size: 10px; color: var(--text-secondary); margin-top: 2px; }
+
+    /* Native <dialog closedby="any"> */
+    dialog.sheet-dialog {
+      border: 1px solid var(--border-strong);
+      border-radius: 26px;
+      background: var(--surface-elevated);
+      color: var(--text-primary);
+      padding: 0;
+      width: min(360px, calc(100vw - 28px));
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.28);
+      overflow: hidden;
+    }
+    dialog.sheet-dialog::backdrop {
+      background: rgba(10, 14, 22, 0.48);
+      backdrop-filter: blur(4px);
+    }
+    .dialog-inner { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+    .dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+    .dialog-title { margin: 0; font-family: var(--font-display); font-size: 18px; font-weight: 750; }
+    .dialog-close {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: var(--surface-subtle);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--text-secondary);
+      flex-shrink: 0;
+    }
+    .dialog-kv { display: grid; grid-template-columns: 72px 1fr; gap: 8px 10px; font-size: 13px; padding: 12px 14px; border-radius: 16px; background: var(--surface-subtle); }
+    .dialog-kv dt { color: var(--text-tertiary); font-weight: 600; }
+    .dialog-kv dd { margin: 0; font-weight: 600; }
+    .dialog-actions { display: flex; gap: 8px; margin-top: 4px; }
+    .dialog-actions > button { flex: 1; }
+    .input-field {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 13px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-subtle);
+      color: var(--text-primary);
+      font: inherit;
+      font-size: 13.5px;
+    }
+  </style>
+</head>
+<body>
+  <div class="studio">
+    <!-- =======================================================================
+         LEFT COLUMN: Interactive Controls (Hue Orbit + Ink Switches + Paper Fold)
+         ======================================================================= -->
+    <aside class="panel-card" aria-label="原型控制器">
+      <div>
+        <span class="brand-eyebrow">HUELPocket · Bento v2.1</span>
+        <h1 class="studio-title">微交互融合原型</h1>
+        <p class="studio-desc">
+          已接入 <strong>Ink Switch</strong> 墨水开关、<strong>单层流体弹簧底栏</strong>（点按果冻滑移 + 按住底栏连续跟手拖滑）、<strong>Paper Fold</strong> 折纸加载、<strong>Hue Orbit</strong> OKLCH 色环调色。
+        </p>
+      </div>
+
+      <!-- Hue Orbit Live Color Engine -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>Hue Orbit · 转动切换全站主题色</span>
+          <span class="tabular" id="stageHueReadout">240° 钴蓝</span>
+        </div>
+        <div class="hue-orbit compact" id="stageHueOrbit" role="slider" tabindex="0" aria-label="前端主题色环" aria-valuemin="0" aria-valuemax="330" aria-valuenow="240">
+          <div class="hue-core">
+            <span class="hue-core-deg tabular">240°</span>
+            <span class="hue-core-name">钴蓝</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Scheme Segmented Bar -->
+      <div class="ctrl-group">
+        <div class="ctrl-label">
+          <span>深浅色模式</span>
+          <span id="schemeStatus">浅色</span>
+        </div>
+        <div class="seg-bar" role="group" aria-label="深浅色模式切换">
+          <button class="seg-btn" data-scheme="light" aria-pressed="true">浅色</button>
+          <button class="seg-btn" data-scheme="dark" aria-pressed="false">深色</button>
+          <button class="seg-btn" data-scheme="light dark" aria-pressed="false">跟随系统</button>
+        </div>
+      </div>
+
+      <!-- Ink Switch Controls -->
+      <div class="ctrl-group">
+        <div class="ctrl-label"><span>Ink Switch · 状态模拟（点击体验墨水飞溅）</span></div>
+        <div class="toggle-row">
+          <div>
+            <span>账号已登录态</span>
+            <span class="toggle-sub">关闭预览未登录空态</span>
+          </div>
+          <button class="ink-switch" id="toggleLogin" role="switch" aria-checked="true" aria-label="切换登录态">
+            <span class="ink-fill" aria-hidden="true"></span>
+            <span class="ink-knob" aria-hidden="true"></span>
+            <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span>洗衣机运行中</span>
+            <span class="toggle-sub">切换生活页胖乖状态卡</span>
+          </div>
+          <button class="ink-switch" id="toggleWasher" role="switch" aria-checked="true" aria-label="切换洗衣机状态">
+            <span class="ink-fill" aria-hidden="true"></span>
+            <span class="ink-knob" aria-hidden="true"></span>
+            <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span>课表背景壁纸层</span>
+            <span class="toggle-sub">默认开启 · 柔雾氛围+透光卡片</span>
+          </div>
+          <button class="ink-switch" id="toggleWallpaper" role="switch" aria-checked="true" aria-label="切换壁纸层">
+            <span class="ink-fill" aria-hidden="true"></span>
+            <span class="ink-knob" aria-hidden="true"></span>
+            <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+        <div class="toggle-row">
+          <div>
+            <span>衬线大标题</span>
+            <span class="toggle-sub">默认开启 · 思源宋体编辑质感</span>
+          </div>
+          <button class="ink-switch" id="toggleSerif" role="switch" aria-checked="true" aria-label="切换衬线标题">
+            <span class="ink-fill" aria-hidden="true"></span>
+            <span class="ink-knob" aria-hidden="true"></span>
+            <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Paper Fold Loader Live Preview -->
+      <div class="ctrl-group">
+        <div class="ctrl-label"><span>Paper Fold · 加载动效</span></div>
+        <div class="loader-demo-box">
+          <div class="um-paper-fold" style="--size:54px;" aria-hidden="true">
+            <span class="leaf leaf-back"></span>
+            <span class="leaf leaf-middle"></span>
+            <span class="leaf leaf-front"></span>
+          </div>
+          <div style="flex:1;">
+            <div style="font-size:13px;font-weight:650;">纸张对角翻折</div>
+            <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">随主题色实时联动</div>
+          </div>
+          <button class="pill accent" id="btnTriggerLoader" style="padding:7px 11px;">手机内演示</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- =======================================================================
+         CENTER COLUMN: Interactive Android Device Prototype
+         ======================================================================= -->
+    <main class="phone-wrap">
+      <div class="phone-frame has-wallpaper" id="phoneFrame">
+        <div class="wallpaper-layer" id="wallpaperLayer" aria-hidden="true"></div>
+
+        <!-- Status Bar -->
+        <div class="status-bar tabular">
+          <span>13:36</span>
+          <div class="camera-punch" aria-hidden="true"></div>
+          <div class="status-icons" aria-hidden="true">
+            <svg width="15" height="12" viewBox="0 0 16 12" fill="currentColor"><rect x="1" y="7" width="2.4" height="4" rx="0.8"/><rect x="5" y="5" width="2.4" height="6" rx="0.8"/><rect x="9" y="3" width="2.4" height="8" rx="0.8"/><rect x="13" y="1" width="2.4" height="10" rx="0.8"/></svg>
+            <svg width="20" height="11" viewBox="0 0 22 12" fill="none"><rect x="1" y="1.5" width="17" height="9" rx="2.5" stroke="currentColor" stroke-width="1.3"/><rect x="3" y="3.5" width="11.5" height="5" rx="1" fill="currentColor"/><path d="M19.5 4.2v3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+          </div>
+        </div>
+
+        <div class="phone-viewport" id="phoneViewport">
+          <div class="pager-track" id="pagerTrack">
+          <!-- ==================== TAB 1: 总览 ==================== -->
+          <section class="tab-pane active" id="tab-schedule" aria-label="总览">
+            <div class="page-header">
+              <div>
+                <h2 class="page-title">周三 · 12月7日</h2>
+                <div class="page-subtitle">
+                  <span class="pill accent tabular" id="weekPill">第 15 周</span>
+                  <span id="scheduleSubtext">今日 3 节课 · 1 项日程</span>
+                </div>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <div class="day-week-seg" role="tablist" aria-label="日周视图切换">
+                  <button class="day-week-btn active" data-subview="day" role="tab" aria-selected="true">日</button>
+                  <button class="day-week-btn" data-subview="week" role="tab" aria-selected="false">周</button>
+                </div>
+                <button class="icon-btn" id="btnAddPlan" title="添加自定义日程" aria-label="添加自定义日程">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                </button>
+              </div>
+            </div>
+
+            <!-- DAY VIEW -->
+            <div id="view-day" class="bento-stack">
+              <div class="bento-card tint-card hidden" id="loggedOutCard">
+                <div class="card-kicker">
+                  <span>统一身份认证</span>
+                  <span class="pill">未登录</span>
+                </div>
+                <div class="next-class-title" style="font-size:18px;">同步你的学期课表</div>
+                <p style="margin:4px 0 14px;font-size:12.5px;color:var(--text-secondary);line-height:1.5;">
+                  本机直连学校教务，不经过中转服务器，不保存密码。未登录也可正常使用番茄钟与自定义日程。
+                </p>
+                <button class="primary-pill-btn" style="height:38px;font-size:13px;padding:0 18px;" id="quickLoginBtn">立即登录教务</button>
+              </div>
+
+              <button class="bento-card clickable" id="heroNextClass" data-course-id="c2">
+                <div class="card-kicker">
+                  <span>下一节课</span>
+                  <span class="pill accent tabular"><span class="live-dot"></span>24 分钟后</span>
+                </div>
+                <div class="next-class-title">宏观经济学</div>
+                <div class="next-class-meta tabular">
+                  <span class="meta-chip">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z"/><circle cx="12" cy="11" r="2.2"/></svg>
+                    第二教学楼 304
+                  </span>
+                  <span class="meta-chip">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                    14:00 – 15:35 · 5-6 节
+                  </span>
+                </div>
+                <div class="progress-track" aria-hidden="true">
+                  <div class="progress-fill" style="width: 34%;"></div>
+                </div>
+              </button>
+
+              <div class="bento-row-asym">
+                <div class="bento-card clickable" id="openFocusCard" role="button" tabindex="0">
+                  <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;">
+                    <div>
+                      <div class="card-kicker"><span>今日专注</span></div>
+                      <div class="focus-metric tabular">1h 45m</div>
+                      <div style="font-size:11.5px;color:var(--text-secondary);" class="tabular">已完成 3 次番茄</div>
+                    </div>
+                    <span class="focus-play-badge" aria-hidden="true">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+                    </span>
+                  </div>
+                  <div class="mini-bars" aria-hidden="true">
+                    <div class="mini-bar" style="height:38%"></div>
+                    <div class="mini-bar" style="height:64%"></div>
+                    <div class="mini-bar today" style="height:92%"></div>
+                    <div class="mini-bar" style="height:28%"></div>
+                    <div class="mini-bar" style="height:50%"></div>
+                    <div class="mini-bar" style="height:18%"></div>
+                    <div class="mini-bar" style="height:18%"></div>
+                  </div>
+                </div>
+
+                <div class="bento-stack" style="gap:10px;">
+                  <button class="bento-card clickable" style="padding:13px 14px;flex:1;" id="openPromptQuick">
+                    <div class="card-kicker">
+                      <span>随机提示音</span>
+                      <span class="pill ok" style="padding:2px 7px;">就绪</span>
+                    </div>
+                    <div style="font-size:14px;font-weight:700;margin-top:8px;">独立计时模式</div>
+                    <div style="font-size:11px;color:var(--text-tertiary);margin-top:2px;">Media3 后台稳态</div>
+                  </button>
+                  <button class="bento-card clickable" style="padding:12px 14px;" id="exportIcsQuick">
+                    <div style="display:flex;align-items:center;justify-content:space-between;">
+                      <div>
+                        <div style="font-size:13px;font-weight:650;">导出日历 .ics</div>
+                        <div style="font-size:10.5px;color:var(--text-tertiary);">交给系统日历提醒</div>
+                      </div>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              <div class="bento-card">
+                <div class="card-kicker">
+                  <span>今天的时间轴</span>
+                  <span style="font-weight:500;color:var(--text-tertiary);">课程 · 专注 · 日程</span>
+                </div>
+                <div class="timeline-list" id="todayTimelineList">
+                  <div class="tl-item done" data-course-id="c1">
+                    <div class="tl-time tabular"><span>08:00</span><span>09:35</span></div>
+                    <div class="tl-rail"><span class="tl-node"></span></div>
+                    <div class="tl-card">
+                      <div>
+                        <div class="tl-name">中级财务会计</div>
+                        <div class="tl-sub">第一教学楼 208 · 1-2 节</div>
+                      </div>
+                      <span class="pill">已结束</span>
+                    </div>
+                  </div>
+                  <div class="tl-item is-focus" data-open-focus="true">
+                    <div class="tl-time tabular"><span>10:10</span><span>11:25</span></div>
+                    <div class="tl-rail"><span class="tl-node"></span></div>
+                    <div class="tl-card">
+                      <div>
+                        <div class="tl-name">图书馆自习 · 专业课</div>
+                        <div class="tl-sub">专注记录 · 2 次番茄 (50m)</div>
+                      </div>
+                      <span class="pill ok">专注</span>
+                    </div>
+                  </div>
+                  <div class="tl-item current" data-course-id="c2">
+                    <div class="tl-time tabular"><span>14:00</span><span>15:35</span></div>
+                    <div class="tl-rail"><span class="tl-node"></span></div>
+                    <div class="tl-card">
+                      <div>
+                        <div class="tl-name">宏观经济学</div>
+                        <div class="tl-sub">第二教学楼 304 · 5-6 节</div>
+                      </div>
+                      <span class="pill accent">下一节</span>
+                    </div>
+                  </div>
+                  <div class="tl-item" data-course-id="c3">
+                    <div class="tl-time tabular"><span>16:00</span><span>17:35</span></div>
+                    <div class="tl-rail"><span class="tl-node"></span></div>
+                    <div class="tl-card">
+                      <div>
+                        <div class="tl-name">概率论与数理统计</div>
+                        <div class="tl-sub">公共教学楼 A-412 · 7-8 节</div>
+                      </div>
+                      <span class="pill">待上课</span>
+                    </div>
+                  </div>
+                  <div class="tl-item is-custom" data-course-id="custom1">
+                    <div class="tl-time tabular"><span>19:30</span><span>21:00</span></div>
+                    <div class="tl-rail"><span class="tl-node"></span></div>
+                    <div class="tl-card">
+                      <div>
+                        <div class="tl-name">金融建模小组讨论</div>
+                        <div class="tl-sub">图书馆 4F 研讨间 · 自定义日程</div>
+                      </div>
+                      <span class="pill warn">日程</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- WEEK VIEW -->
+            <div id="view-week" class="hidden">
+              <div class="week-toolbar">
+                <div class="week-stepper">
+                  <button class="week-step-btn" id="prevWeek" aria-label="上一周">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>
+                  </button>
+                  <span class="week-label tabular" id="weekStepperText">第 15 周</span>
+                  <button class="week-step-btn" id="nextWeek" aria-label="下一周">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+                  </button>
+                </div>
+                <div style="display:flex;gap:6px;">
+                  <button class="pill" id="btnBackThisWeek" style="padding:6px 11px;">回本周</button>
+                  <button class="icon-btn" style="width:32px;height:32px;" id="btnSyncSchedule" title="刷新同步课表">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                  </button>
+                  <button class="icon-btn" style="width:32px;height:32px;" id="btnWeekExport" title="导出 .ics">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><polyline points="16 6 12 2 8 6"/><line x1="12" y1="2" x2="12" y2="15"/></svg>
+                  </button>
+                </div>
+              </div>
+
+              <div class="week-grid-card">
+                <div class="week-days-header tabular" id="weekDaysHeader"></div>
+                <div class="timetable-body tabular" id="timetableBody"></div>
+              </div>
+
+              <div class="bento-row-2" style="margin-top:10px;">
+                <button class="bento-card clickable" style="padding:12px 14px;" id="btnCourseOverview">
+                  <div style="font-size:13px;font-weight:650;">全学期课程总览</div>
+                  <div style="font-size:11px;color:var(--text-tertiary);margin-top:2px;">共 9 门课程 · 按周查看</div>
+                </button>
+                <button class="bento-card clickable" style="padding:12px 14px;" id="btnWallpaperFromWeek">
+                  <div style="font-size:13px;font-weight:650;">背景壁纸与显示</div>
+                  <div style="font-size:11px;color:var(--text-tertiary);margin-top:2px;">切换预览壁纸叠加效果</div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 2: 学习 ==================== -->
+          <section class="tab-pane" id="tab-study" aria-label="学习">
+            <div class="page-header">
+              <div>
+                <h2 class="page-title">学习</h2>
+                <div class="page-subtitle">教务系统免登直达 · 图书馆高频服务</div>
+              </div>
+            </div>
+
+            <div class="bento-stack">
+              <button class="bento-card clickable hero-feature" data-webview-sim="教务系统|https://xk.huel.edu.cn/jwglxt|已注入统一身份认证 Cookie，正在进入官方教务主页…">
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                  <div class="feature-icon-box">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/></svg>
+                  </div>
+                  <span class="pill ok">CAS 会话保持</span>
+                </div>
+                <div style="margin-top:16px;">
+                  <div style="font-family:var(--font-display);font-size:20px;font-weight:750;">教务系统</div>
+                  <div style="font-size:12.5px;color:var(--text-secondary);margin-top:3px;">免重复登录，直达官方教务主页</div>
+                  <div class="tag-row">
+                    <span class="tag-chip">成绩查询</span>
+                    <span class="tag-chip">考试安排</span>
+                    <span class="tag-chip">空教室</span>
+                    <span class="tag-chip">培养方案</span>
+                  </div>
+                </div>
+              </button>
+
+              <div class="settings-group-title" style="padding-top:6px;">图书馆</div>
+              <div class="bento-row-2">
+                <button class="bento-card clickable accent-card" style="min-height:152px;display:flex;flex-direction:column;justify-content:space-between;" data-webview-sim="图书馆扫码入馆|CameraX + ML Kit 原生扫码|相机已就绪，扫描闸机二维码后自动交由 WebView 核验。">
+                  <div class="feature-icon-box">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><rect x="7" y="7" width="4" height="4" rx="0.5"/><rect x="13" y="7" width="4" height="4" rx="0.5"/><rect x="7" y="13" width="4" height="4" rx="0.5"/><path d="M13 13h4v4h-4"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-size:16px;font-weight:750;">扫码入馆</div>
+                    <div style="font-size:11.5px;opacity:0.86;margin-top:3px;line-height:1.4;">直达原生相机扫码，无中间层</div>
+                  </div>
+                </button>
+
+                <button class="bento-card clickable" style="min-height:152px;display:flex;flex-direction:column;justify-content:space-between;" data-webview-sim="预约座位|超星图书馆预约系统|已保持统一身份认证登录态，可直接选择楼层与座位。">
+                  <div class="feature-icon-box" style="background:var(--ok-soft);color:var(--ok);">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v4"/><path d="M4 10h16a1 1 0 0 1 1 1v4H3v-4a1 1 0 0 1 1-1z"/><path d="M5 15v5M19 15v5"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-size:16px;font-weight:750;">预约座位</div>
+                    <div style="font-size:11.5px;color:var(--text-secondary);margin-top:3px;line-height:1.4;">直达超星预约页，免重复登录</div>
+                  </div>
+                </button>
+              </div>
+
+              <div class="bento-card" style="padding:14px 16px;background:var(--surface-subtle);border-color:transparent;">
+                <div style="display:flex;align-items:center;gap:10px;font-size:12px;color:var(--text-secondary);line-height:1.5;">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2" style="flex-shrink:0;"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                  <span>内嵌页面采用池化 WebView 复用会话，点击进入时使用 Paper Fold 折纸过渡。</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 3: 生活 ==================== -->
+          <section class="tab-pane" id="tab-life" aria-label="生活">
+            <div class="page-header">
+              <div>
+                <h2 class="page-title">生活</h2>
+                <div class="page-subtitle">一卡通余额只读 · 胖乖共享洗衣</div>
+              </div>
+              <button class="icon-btn" id="btnRefreshLife" title="刷新生活数据（触发 Paper Fold 加载）" aria-label="刷新生活数据">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              </button>
+            </div>
+
+            <div class="bento-stack">
+              <div class="bento-card">
+                <div class="card-kicker">
+                  <span>校园一卡通</span>
+                  <span class="pill">只读 · 截至刚刚</span>
+                </div>
+                <div class="balance-amount tabular" id="cardBalance"><small>¥</small>68.40</div>
+                <div style="font-size:12px;color:var(--text-secondary);">本 App 不做任何资金写操作，充值缴费走官方页面</div>
+                <button class="action-strip" data-webview-sim="一卡通官方平台|yktwx2.huel.edu.cn|已通过 WebSessionBridge 自动同步登录态，可在官方页面充值、缴费、查电费与挂失。">
+                  <span>进入官方平台（充值 / 电费 / 流水）</span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+
+              <div class="settings-group-title" style="padding-top:6px;">胖乖生活 · 共享洗衣</div>
+
+              <div class="bento-card tint-card" id="washerRunningCard">
+                <div class="card-kicker">
+                  <span style="color:var(--accent);font-weight:700;">运行中的设备</span>
+                  <span class="pill accent tabular"><span class="live-dot"></span>剩余 12 分钟</span>
+                </div>
+                <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px;">
+                  <div style="font-size:17px;font-weight:750;">北苑 3 栋 · 04 号滚筒</div>
+                  <span style="font-size:12px;color:var(--text-secondary);" class="tabular">标准洗 · 72%</span>
+                </div>
+                <div class="progress-track" style="margin-top:10px;background:light-dark(rgba(255,255,255,0.7),rgba(255,255,255,0.1));">
+                  <div class="progress-fill" style="width:72%;"></div>
+                </div>
+              </div>
+
+              <div class="bento-card hidden" id="washerIdleCard" style="padding:14px 16px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                  <div>
+                    <div style="font-size:14px;font-weight:650;">当前无运行中的洗衣机</div>
+                    <div style="font-size:12px;color:var(--text-secondary);margin-top:2px;">扫码即可查看机型与洗护方案</div>
+                  </div>
+                  <span class="pill">空闲</span>
+                </div>
+              </div>
+
+              <div class="bento-row-2">
+                <button class="bento-card clickable" style="min-height:122px;display:flex;flex-direction:column;justify-content:space-between;" data-webview-sim="胖乖扫码洗衣|CameraX 扫设备二维码|扫描机身二维码后将直达设备方案页（单脱 / 快洗 / 标准洗）。">
+                  <div class="feature-icon-box">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-size:15px;font-weight:700;">扫码洗衣</div>
+                    <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">扫机身码快速下单</div>
+                  </div>
+                </button>
+
+                <button class="bento-card clickable" style="min-height:122px;display:flex;flex-direction:column;justify-content:space-between;" data-webview-sim="我的洗衣机与订单|胖乖本地最近设备 #B3-042|可复查最近扫码的设备状态、我的历史订单或跳转胖乖客户端。">
+                  <div class="feature-icon-box" style="background:var(--warn-soft);color:var(--warn);">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="2" width="16" height="20" rx="3"/><circle cx="12" cy="13" r="4"/><path d="M8 6h.01M11 6h.01"/></svg>
+                  </div>
+                  <div>
+                    <div style="font-size:15px;font-weight:700;">我的与最近</div>
+                    <div style="font-size:11.5px;color:var(--text-secondary);margin-top:2px;">#B3-042 · 历史订单</div>
+                  </div>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== TAB 4: 设置 ==================== -->
+          <section class="tab-pane" id="tab-mine" aria-label="设置">
+            <div class="page-header">
+              <div>
+                <h2 class="page-title">设置</h2>
+                <div class="page-subtitle">本地优先 · 隐私可控</div>
+              </div>
+            </div>
+
+            <div class="bento-stack">
+              <div class="bento-card" id="profileCard">
+                <div style="display:flex;align-items:center;gap:14px;">
+                  <div style="width:48px;height:48px;border-radius:16px;background:var(--accent-soft);color:var(--accent);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px;flex-shrink:0;">
+                    财
+                  </div>
+                  <div style="flex:1;min-width:0;">
+                    <div style="display:flex;align-items:center;gap:8px;">
+                      <span style="font-size:16px;font-weight:750;" id="profileName">林同学</span>
+                      <span class="pill ok" id="profileBadge">已认证</span>
+                    </div>
+                    <div style="font-size:12px;color:var(--text-secondary);margin-top:3px;" class="tabular" id="profileDetail">
+                      2024110824 · 金融学院 · 金融学 2402 班
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="settings-group-title">课表与外观</div>
+              <div class="settings-card">
+                <button class="setting-row" id="openScheduleSettings">
+                  <span class="setting-ico">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+                  </span>
+                  <span class="setting-text">
+                    <span class="setting-title">节次时间与开学日期</span>
+                    <span class="setting-sub">13 节作息可自定义 · 第 1 周起点 9月1日</span>
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+
+                <button class="setting-row" id="openAppearanceSubpage">
+                  <span class="setting-ico">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>
+                  </span>
+                  <span class="setting-text">
+                    <span class="setting-title">外观与色彩（Hue Orbit）</span>
+                    <span class="setting-sub" id="appearanceSummary">浅色 · 240° 钴蓝 · 衬线标题</span>
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+
+                <button class="setting-row" id="openFocusStatsFromSettings">
+                  <span class="setting-ico">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v18h18"/><path d="M7 14l4-4 4 3 5-7"/></svg>
+                  </span>
+                  <span class="setting-text">
+                    <span class="setting-title">专注历史与统计</span>
+                    <span class="setting-sub">查看周 / 月专注热力图与标签分布</span>
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+
+              <div class="settings-group-title">系统</div>
+              <div class="settings-card">
+                <button class="setting-row" id="openUpdateDialog">
+                  <span class="setting-ico">
+                    <span class="red-dot" id="updateRedDot"></span>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  </span>
+                  <span class="setting-text">
+                    <span class="setting-title">检测更新</span>
+                    <span class="setting-sub" id="updateSubtitle">发现新版本 v0.16.0 · 蓝奏云 / GitHub 双通道</span>
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+
+                <button class="setting-row" id="openAboutDialog">
+                  <span class="setting-ico">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
+                  </span>
+                  <span class="setting-text">
+                    <span class="setting-title">关于口袋财大</span>
+                    <span class="setting-sub">非官方开源 · 数据仅存本机 · MIT License</span>
+                  </span>
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-tertiary)" stroke-width="2"><path d="m9 18 6-6-6-6"/></svg>
+                </button>
+              </div>
+            </div>
+          </section>
+          </div> <!-- /pager-track -->
+
+          <!-- ==================== SUBPAGE 1: 专注番茄钟 ==================== -->
+          <section class="subpage" id="subpage-focus" aria-label="专注番茄钟">
+            <div class="subpage-header">
+              <button class="icon-btn" data-close-subpage="subpage-focus" aria-label="返回">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <span class="subpage-title">专注番茄钟</span>
+              <span class="pill ok">前台保活</span>
+            </div>
+
+            <div class="subpage-body">
+              <div class="bento-card" style="padding:18px 16px;">
+                <div style="display:flex;justify-content:center;gap:6px;flex-wrap:wrap;">
+                  <button class="pill accent" data-ftag="专业课">专业课</button>
+                  <button class="pill" data-ftag="高数">高数</button>
+                  <button class="pill" data-ftag="英语六级">英语六级</button>
+                  <button class="pill" data-ftag="阅读">阅读</button>
+                </div>
+
+                <div class="ring-wrap">
+                  <svg class="ring-svg" viewBox="0 0 220 220">
+                    <circle cx="110" cy="110" r="94" fill="none" stroke="var(--surface-subtle)" stroke-width="11"/>
+                    <circle id="timerArc" cx="110" cy="110" r="94" fill="none" stroke="var(--accent)" stroke-width="11" stroke-linecap="round" stroke-dasharray="590.6" stroke-dashoffset="0"/>
+                  </svg>
+                  <div class="ring-center">
+                    <div class="ring-clock tabular" id="timerDisplay">25:00</div>
+                    <div class="ring-phase" id="timerPhase">专注阶段 · 预设 25 / 5</div>
+                  </div>
+                </div>
+
+                <div class="focus-controls">
+                  <button class="secondary-pill-btn" id="btnResetTimer">重置</button>
+                  <button class="primary-pill-btn" id="btnToggleTimer">开始专注</button>
+                </div>
+              </div>
+
+              <div class="bento-card">
+                <div class="toggle-row" style="padding:0;">
+                  <div>
+                    <div style="font-size:14.5px;font-weight:700;">随机提示音（微休息法）</div>
+                    <span class="toggle-sub">每 3–5 分钟随机播放短音，闭眼 10 秒巩固记忆</span>
+                  </div>
+                  <button class="ink-switch" id="toggleRandomPrompt" role="switch" aria-checked="true" aria-label="随机提示音开关">
+                    <span class="ink-fill" aria-hidden="true"></span>
+                    <span class="ink-knob" aria-hidden="true"></span>
+                    <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="bento-card">
+                <div class="card-kicker">
+                  <span>近两周专注热力</span>
+                  <span class="tabular" style="color:var(--text-primary);font-weight:700;">本周 6h 20m</span>
+                </div>
+                <div class="heatmap-grid" id="heatmapGrid" aria-label="专注热力图"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ==================== SUBPAGE 2: 外观与色彩（Hue Orbit + Ink Switch） ==================== -->
+          <section class="subpage" id="subpage-appearance" aria-label="外观与色彩">
+            <div class="subpage-header">
+              <button class="icon-btn" data-close-subpage="subpage-appearance" aria-label="返回">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>
+              </button>
+              <span class="subpage-title">外观与色彩</span>
+              <span class="pill accent tabular" id="appHuePill">240°</span>
+            </div>
+
+            <div class="subpage-body">
+              <div class="bento-card" style="text-align:center;padding:20px 16px;">
+                <div class="card-kicker" style="justify-content:center;margin-bottom:14px;">
+                  <span>旋转或点按轨道色珠 · 实时重塑全站主色</span>
+                </div>
+                <div class="hue-orbit" id="appHueOrbit" role="slider" tabindex="0" aria-label="App 主题色环" aria-valuemin="0" aria-valuemax="330" aria-valuenow="240">
+                  <div class="hue-core">
+                    <span class="hue-core-deg tabular">240°</span>
+                    <span class="hue-core-name">钴蓝</span>
+                  </div>
+                </div>
+                <div style="font-size:12px;color:var(--text-secondary);margin-top:14px;">
+                  采用 OKLCH 感知均匀色域，自动校准浅/深色文字对比度
+                </div>
+              </div>
+
+              <div class="bento-card">
+                <div class="card-kicker" style="margin-bottom:10px;"><span>深浅色外观</span></div>
+                <div class="seg-bar" role="group" aria-label="App 深浅色切换">
+                  <button class="seg-btn" data-scheme="light" aria-pressed="true">浅色</button>
+                  <button class="seg-btn" data-scheme="dark" aria-pressed="false">深色</button>
+                  <button class="seg-btn" data-scheme="light dark" aria-pressed="false">跟随系统</button>
+                </div>
+              </div>
+
+              <div class="bento-card">
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-size:14px;font-weight:650;">衬线大标题</div>
+                    <span class="toggle-sub">页面主标题采用思源宋体质感（推荐开启）</span>
+                  </div>
+                  <button class="ink-switch" id="appToggleSerif" role="switch" aria-checked="true" aria-label="切换衬线标题">
+                    <span class="ink-fill" aria-hidden="true"></span>
+                    <span class="ink-knob" aria-hidden="true"></span>
+                    <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+                  </button>
+                </div>
+                <div style="height:1px;background:var(--border-hairline);margin:10px 0;"></div>
+                <div class="toggle-row">
+                  <div>
+                    <div style="font-size:14px;font-weight:650;">课表柔雾壁纸层</div>
+                    <span class="toggle-sub">氛围背景 + 透光卡片保底可读性</span>
+                  </div>
+                  <button class="ink-switch" id="appToggleWallpaper" role="switch" aria-checked="true" aria-label="切换课表壁纸">
+                    <span class="ink-fill" aria-hidden="true"></span>
+                    <span class="ink-knob" aria-hidden="true"></span>
+                    <span class="ink-splash" aria-hidden="true"><i></i><i></i><i></i></span>
+                  </button>
+                </div>
+
+                <!-- Wallpaper Opacity / Blur & Custom Image Picker -->
+                <div id="wallpaperTuningBox" style="margin-top:12px;padding-top:12px;border-top:1px dashed var(--border-hairline);display:flex;flex-direction:column;gap:10px;">
+                  <div>
+                    <div class="ctrl-label" style="margin-bottom:4px;"><span>壁纸浓淡</span><span class="tabular" id="wpOpacityVal">92%</span></div>
+                    <input type="range" class="range-slim" id="wpOpacityRange" min="25" max="100" value="92" aria-label="壁纸浓淡" />
+                  </div>
+                  <div>
+                    <div class="ctrl-label" style="margin-bottom:4px;"><span>图片模糊度（选自定义图时生效）</span><span class="tabular" id="wpBlurVal">14px</span></div>
+                    <input type="range" class="range-slim" id="wpBlurRange" min="0" max="28" value="14" aria-label="图片模糊度" />
+                  </div>
+                  <div style="display:flex;gap:8px;margin-top:2px;">
+                    <label class="secondary-pill-btn" style="flex:1;height:36px;font-size:12.5px;cursor:pointer;">
+                      选择本地壁纸图
+                      <input type="file" id="wpFileInput" accept="image/*" class="hidden" />
+                    </label>
+                    <button class="pill" id="wpResetBtn" style="padding:0 12px;">恢复默认柔雾</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- In-phone Paper Fold Loading Veil -->
+          <div class="loading-veil" id="loadingVeil" aria-live="polite" aria-busy="true">
+            <div class="loading-veil-card">
+              <div class="um-paper-fold" style="--size:68px;" aria-hidden="true">
+                <span class="leaf leaf-back"></span>
+                <span class="leaf leaf-middle"></span>
+                <span class="leaf leaf-front"></span>
+              </div>
+              <div class="loading-veil-label" id="loadingVeilLabel">正在同步教务数据…</div>
+              <div class="loading-veil-sub" id="loadingVeilSub">Paper Fold · 本机直连学校接口</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ==================== FLUID SPRING 4-TAB BOTTOM DOCK ==================== -->
+        <nav class="fluid-dock" id="fluidDock" role="tablist" aria-label="主导航（点击或按住横向拖动切页）">
+          <span class="dock-pill" id="dockPill" aria-hidden="true"></span>
+          <button class="dock-tab-btn" data-tab="schedule" data-idx="0" data-on role="tab" aria-selected="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="4"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>
+            <span>总览</span>
+          </button>
+          <button class="dock-tab-btn" data-tab="study" data-idx="1" role="tab" aria-selected="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+            <span>学习</span>
+          </button>
+          <button class="dock-tab-btn" data-tab="life" data-idx="2" role="tab" aria-selected="false">
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="3"/><path d="M2 10h20"/></svg>
+            <span>生活</span>
+          </button>
+          <button class="dock-tab-btn" data-tab="mine" data-idx="3" role="tab" aria-selected="false">
+            <span class="dock-badge" id="dockUpdateBadge"></span>
+            <svg width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>设置</span>
+          </button>
+        </nav>
+
+        <div class="toast" id="phoneToast" role="status" aria-live="polite"></div>
+        <div class="gesture-bar" aria-hidden="true"></div>
+      </div>
+    </main>
+
+    <!-- =======================================================================
+         RIGHT COLUMN: Synchronized Android Desktop Widgets Preview
+         ======================================================================= -->
+    <aside class="widgets-column" aria-label="桌面小组件预览">
+      <div class="panel-card" style="gap:14px;">
+        <div>
+          <span class="brand-eyebrow">RemoteViews 同步视觉</span>
+          <h2 class="studio-title" style="font-size:18px;">桌面小组件联动</h2>
+          <p class="studio-desc">转动左侧 <strong>Hue Orbit</strong> 色环时，桌面小组件强调色与壁纸氛围实时同步更新。</p>
+        </div>
+
+        <div class="widget-wallpaper">
+          <div class="widgets-grid-stage" style="display:flex;flex-direction:column;gap:14px;">
+            <div>
+              <div class="android-widget">
+                <div class="card-kicker">
+                  <span>下一节课</span>
+                  <span class="pill accent tabular" style="padding:2px 7px;">24m 后</span>
+                </div>
+                <div style="font-family:var(--font-display);font-size:18px;font-weight:750;margin:8px 0 4px;">宏观经济学</div>
+                <div style="font-size:12px;color:var(--text-secondary);" class="tabular">14:00 – 15:35 · 二教 304</div>
+              </div>
+              <div class="widget-label">下一节课（2×2）</div>
+            </div>
+
+            <div>
+              <div class="android-widget">
+                <div class="card-kicker">
+                  <span>今明课表</span>
+                  <span class="tabular">第 15 周</span>
+                </div>
+                <div class="w-two-col">
+                  <div>
+                    <div class="w-col-head"><span>今天 · 周三</span><span class="tabular">2 节</span></div>
+                    <div class="w-mini-course">
+                      <div class="t">宏观经济学</div>
+                      <div class="s tabular">14:00 · 二教 304</div>
+                    </div>
+                    <div class="w-mini-course">
+                      <div class="t">概率论与数理统计</div>
+                      <div class="s tabular">16:00 · A-412</div>
+                    </div>
+                  </div>
+                  <div>
+                    <div class="w-col-head"><span>明天 · 周四</span><span class="tabular">2 节</span></div>
+                    <div class="w-mini-course alt">
+                      <div class="t">金融市场学</div>
+                      <div class="s tabular">08:00 · 一教 105</div>
+                    </div>
+                    <div class="w-mini-course alt">
+                      <div class="t">Python 数据分析</div>
+                      <div class="s tabular">10:10 · 实验楼 502</div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div class="widget-label">今明课表（4×2）</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- =========================================================================
+       Native <dialog closedby="any"> Modals
+       ========================================================================= -->
+  <dialog class="sheet-dialog" id="detailDialog" closedby="any" aria-labelledby="detailTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div>
+          <span class="pill accent" id="detailTag">教务课程</span>
+          <h3 class="dialog-title" id="detailTitle" style="margin-top:8px;">课程详情</h3>
+        </div>
+        <form method="dialog">
+          <button class="dialog-close" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </form>
+      </div>
+      <dl class="dialog-kv tabular" id="detailKv"></dl>
+      <div class="dialog-actions">
+        <button class="secondary-pill-btn" id="detailExportBtn" style="height:42px;">导出至日历</button>
+        <form method="dialog" style="flex:1;display:flex;">
+          <button class="primary-pill-btn" style="height:42px;width:100%;">知道了</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="sheet-dialog" id="addPlanDialog" closedby="any" aria-labelledby="addPlanTitle">
+    <form class="dialog-inner" id="addPlanForm">
+      <div class="dialog-head">
+        <h3 class="dialog-title" id="addPlanTitle">新增自定义日程</h3>
+        <button type="button" class="dialog-close" data-close-dialog="addPlanDialog" aria-label="关闭">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <input class="input-field" id="planTitleInput" placeholder="日程名称（如：英语角 / 社团例会）" required />
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+        <input class="input-field tabular" id="planTimeInput" value="20:00" placeholder="开始时间" required />
+        <input class="input-field" id="planRoomInput" placeholder="地点（选填）" />
+      </div>
+      <div class="dialog-actions">
+        <button type="button" class="secondary-pill-btn" data-close-dialog="addPlanDialog" style="height:42px;">取消</button>
+        <button type="submit" class="primary-pill-btn" style="height:42px;">加入今日时间轴</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="sheet-dialog" id="updateDialog" closedby="any" aria-labelledby="updateTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div>
+          <span class="pill accent">GitHub Releases</span>
+          <h3 class="dialog-title" id="updateTitle" style="margin-top:8px;">发现新版本 v0.16.0</h3>
+        </div>
+        <form method="dialog">
+          <button class="dialog-close" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </form>
+      </div>
+      <div style="font-size:13px;color:var(--text-secondary);line-height:1.6;">
+        · 全新清爽 Bento 设计系统 + Hue Orbit OKLCH 自由色环<br/>
+        · 升级 Ink Switch 墨水开关、Notch 阻尼滑轨底栏、Paper Fold 加载动效<br/>
+        · 覆盖安装保留全部本地课表、专注与登录态数据
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        <button class="primary-pill-btn" style="height:42px;width:100%;" id="btnLanzouDl">蓝奏云下载（国内镜像 · 推荐）</button>
+        <button class="secondary-pill-btn" style="height:40px;width:100%;" id="btnGithubDl">GitHub Releases 下载</button>
+        <button class="seg-btn" id="btnMuteUpdate" style="padding:8px;color:var(--text-tertiary);">此版本不再提醒</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog class="sheet-dialog" id="simDialog" closedby="any" aria-labelledby="simTitle">
+    <div class="dialog-inner">
+      <div class="dialog-head">
+        <div>
+          <span class="pill ok" id="simSubtitle">原生能力衔接</span>
+          <h3 class="dialog-title" id="simTitle" style="margin-top:8px;">功能跳转预览</h3>
+        </div>
+        <form method="dialog">
+          <button class="dialog-close" aria-label="关闭">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+        </form>
+      </div>
+      <p id="simDesc" style="margin:0;font-size:13px;color:var(--text-secondary);line-height:1.6;"></p>
+      <form method="dialog">
+        <button class="primary-pill-btn" style="height:42px;width:100%;">返回原型</button>
+      </form>
+    </div>
+  </dialog>
+
+  <script>
+    const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+    const motionOK = () => !reducedMotion.matches;
+
+    /* =========================================================================
+       1. Modern Web Guidance: Dialog closedby="any" fallback
+       ========================================================================= */
+    document.querySelectorAll("dialog").forEach((dialog) => {
+      if (!("closedBy" in HTMLDialogElement.prototype)) {
+        dialog.addEventListener("click", (event) => {
+          if (event.target !== dialog) return;
+          const r = dialog.getBoundingClientRect();
+          const inside = r.top <= event.clientY && event.clientY <= r.top + r.height &&
+                         r.left <= event.clientX && event.clientX <= r.left + r.width;
+          if (!inside) dialog.close();
+        });
+      }
+    });
+    document.querySelectorAll("[data-close-dialog]").forEach((btn) => {
+      btn.addEventListener("click", () => document.getElementById(btn.dataset.closeDialog)?.close());
+    });
+
+    /* =========================================================================
+       2. Toast & Paper Fold Loader Helper
+       ========================================================================= */
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("phoneToast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2300);
+    }
+
+    let loaderTimer = null;
+    function runPaperFoldLoader(label, sub, durationMs = 1350, onDone = null) {
+      const veil = document.getElementById("loadingVeil");
+      document.getElementById("loadingVeilLabel").textContent = label;
+      document.getElementById("loadingVeilSub").textContent = sub;
+      veil.classList.add("show");
+      clearTimeout(loaderTimer);
+      loaderTimer = setTimeout(() => {
+        veil.classList.remove("show");
+        if (onDone) onDone();
+      }, durationMs);
+    }
+
+    document.getElementById("btnTriggerLoader").addEventListener("click", () => {
+      runPaperFoldLoader("正在拉取最新课表…", "Paper Fold · 纸张折叠加载动效", 1800, () => {
+        showToast("同步完成 · 课程无变动");
+      });
+    });
+
+    /* =========================================================================
+       3. INK SWITCH Physics Engine (1:1 replica of ui-moments #ink-switch)
+       ========================================================================= */
+    const inkAnimations = new WeakMap();
+
+    function animateInkSwitch(btn, checked) {
+      const prev = inkAnimations.get(btn) || [];
+      prev.forEach((a) => a.cancel());
+      if (!motionOK()) return;
+
+      const fill = btn.querySelector(".ink-fill");
+      const knob = btn.querySelector(".ink-knob");
+      const dots = btn.querySelectorAll(".ink-splash i");
+      const anims = [];
+
+      // Knob squash & stretch during spring travel
+      anims.push(knob.animate(
+        [
+          { scale: "1 1" },
+          { scale: "1.30 0.84", offset: 0.32 },
+          { scale: "0.94 1.06", offset: 0.68 },
+          { scale: "1 1" }
+        ],
+        { duration: 520, easing: "cubic-bezier(.3, .7, .4, 1)" }
+      ));
+
+      if (checked) {
+        // Ink flood expanding from left center
+        anims.push(fill.animate(
+          [
+            { clipPath: "circle(0px at 16px 50%)" },
+            { clipPath: "circle(11px at 16px 50%)", offset: 0.18 },
+            { clipPath: "circle(58px at 16px 50%)" }
+          ],
+          { duration: 620, easing: "cubic-bezier(.2, .75, .25, 1)" }
+        ));
+        // 3 micro ink droplets splashing outward
+        dots.forEach((dot, idx) => {
+          const angle = (-60 + idx * 60) * Math.PI / 180;
+          const dx = Math.cos(angle) * (16 + idx * 3);
+          const dy = Math.sin(angle) * 10;
+          anims.push(dot.animate(
+            [
+              { opacity: 1, transform: "translate(0, 0) scale(1)" },
+              { opacity: 1, transform: `translate(${dx}px, ${dy}px) scale(.9)`, offset: 0.55 },
+              { opacity: 0, transform: `translate(${dx * 1.25}px, ${dy * 1.25}px) scale(0)` }
+            ],
+            { duration: 450, delay: 38 + idx * 28, easing: "cubic-bezier(.2, .8, .3, 1)" }
+          ));
+        });
+      } else {
+        // Ink receding back toward right origin
+        anims.push(fill.animate(
+          [
+            { clipPath: "circle(58px at 40px 50%)" },
+            { clipPath: "circle(13px at 40px 50%)", offset: 0.7 },
+            { clipPath: "circle(0px at 40px 50%)" }
+          ],
+          { duration: 450, easing: "cubic-bezier(.5, 0, .3, 1)" }
+        ));
+      }
+      inkAnimations.set(btn, anims);
+    }
+
+    function setInkSwitchState(btn, checked, animate = true) {
+      btn.setAttribute("aria-checked", String(checked));
+      if (animate) animateInkSwitch(btn, checked);
+    }
+
+    function bindInkSwitch(id, onChange) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("aria-checked") !== "true";
+        setInkSwitchState(btn, next, true);
+        onChange(next);
+      });
+    }
+
+    /* =========================================================================
+       4. HUE ORBIT Engine (1:1 replica of ui-moments #hue-orbit, synced in 2 places)
+       ========================================================================= */
+    const HUE_NAMES = {
+      0: "绯红", 30: "赤陶", 60: "琥珀", 90: "青柠",
+      120: "苔绿", 150: "翡翠", 180: "碧青", 210: "晴蓝",
+      240: "钴蓝", 270: "靛紫", 300: "暮紫", 330: "莓粉"
+    };
+    let currentHue = 240;
+    const hueOrbitInstances = [];
+
+    function initHueOrbit(el) {
+      const core = el.querySelector(".hue-core");
+      const beads = Array.from({ length: 12 }, (_, idx) => {
+        const dot = document.createElement("i");
+        dot.style.setProperty("--h", `${idx * 30}deg`);
+        el.appendChild(dot);
+        return dot;
+      });
+
+      function updateFromEvent(e) {
+        const rect = el.getBoundingClientRect();
+        const cx = rect.left + rect.width / 2;
+        const cy = rect.top + rect.height / 2;
+        const deg = Math.atan2(e.clientX - cx, -(e.clientY - cy)) * 180 / Math.PI;
+        setGlobalHue(deg, true);
+      }
+
+      el.addEventListener("pointerdown", (e) => {
+        el.setPointerCapture(e.pointerId);
+        el.dataset.pointerActive = "";
+        updateFromEvent(e);
+      });
+      el.addEventListener("pointermove", (e) => {
+        if (!("pointerActive" in el.dataset)) return;
+        updateFromEvent(e);
+      });
+      const release = () => { delete el.dataset.pointerActive; };
+      el.addEventListener("pointerup", release);
+      el.addEventListener("pointercancel", release);
+
+      el.addEventListener("keydown", (e) => {
+        const step = { ArrowRight: 30, ArrowUp: 30, ArrowLeft: -30, ArrowDown: -30 }[e.key];
+        if (step !== undefined) {
+          e.preventDefault();
+          setGlobalHue(currentHue + step, true);
+        }
+      });
+
+      hueOrbitInstances.push({ el, core, beads });
+    }
+
+    function setGlobalHue(rawDeg, pulse = false) {
+      const snapped = ((Math.round(rawDeg / 30) * 30) % 360 + 360) % 360;
+      const changed = snapped !== currentHue;
+      currentHue = snapped;
+      const name = HUE_NAMES[snapped] || `${snapped}°`;
+
+      document.documentElement.style.setProperty("--hue", String(snapped));
+      document.getElementById("stageHueReadout").textContent = `${snapped}° ${name}`;
+      document.getElementById("appHuePill").textContent = `${snapped}° ${name}`;
+
+      hueOrbitInstances.forEach(({ el, core, beads }) => {
+        el.setAttribute("aria-valuenow", String(snapped));
+        el.setAttribute("aria-valuetext", `色相 ${snapped}° ${name}`);
+        core.querySelector(".hue-core-deg").textContent = `${snapped}°`;
+        core.querySelector(".hue-core-name").textContent = name;
+        beads.forEach((b, i) => b.toggleAttribute("data-on", i * 30 === snapped));
+        if (changed && pulse && motionOK()) {
+          core.animate(
+            [{ scale: "1" }, { scale: "1.12" }, { scale: "1" }],
+            { duration: 320, easing: "cubic-bezier(.3, 1.5, .5, 1)" }
+          );
+        }
+      });
+      updateAppearanceSummary();
+    }
+
+    initHueOrbit(document.getElementById("stageHueOrbit"));
+    initHueOrbit(document.getElementById("appHueOrbit"));
+
+    /* =========================================================================
+       5. Scheme & Synced Switches
+       ========================================================================= */
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    const schemeLabels = { light: "浅色", dark: "深色", "light dark": "跟随系统" };
+    let currentScheme = metaScheme.content || "light";
+    let serifOn = true;
+    document.documentElement.dataset.serif = "true";
+
+    function updateAppearanceSummary() {
+      const name = HUE_NAMES[currentHue] || "";
+      document.getElementById("appearanceSummary").textContent =
+        `${schemeLabels[currentScheme]} · ${currentHue}° ${name} · ${serifOn ? "衬线标题" : "现代无衬线"}`;
+    }
+
+    function applyScheme(scheme) {
+      currentScheme = scheme;
+      metaScheme.content = scheme;
+      try {
+        if (scheme === "light dark") localStorage.removeItem("huel-proto-scheme");
+        else localStorage.setItem("huel-proto-scheme", scheme);
+      } catch (e) {}
+      document.querySelectorAll("[data-scheme]").forEach((b) => {
+        b.setAttribute("aria-pressed", String(b.dataset.scheme === scheme));
+      });
+      document.getElementById("schemeStatus").textContent = schemeLabels[scheme] || scheme;
+      updateAppearanceSummary();
+    }
+
+    document.querySelectorAll("[data-scheme]").forEach((btn) => {
+      btn.addEventListener("click", () => applyScheme(btn.dataset.scheme));
+    });
+    applyScheme(currentScheme);
+    setGlobalHue(240, false);
+
+    // Synced wallpaper & serif switches between stage & in-app appearance subpage
+    const wallpaperLayer = document.getElementById("wallpaperLayer");
+    function syncWallpaper(on, sourceId) {
+      document.getElementById("phoneFrame").classList.toggle("has-wallpaper", on);
+      document.getElementById("wallpaperTuningBox").classList.toggle("hidden", !on);
+      const other = document.getElementById(sourceId === "toggleWallpaper" ? "appToggleWallpaper" : "toggleWallpaper");
+      setInkSwitchState(other, on, false);
+    }
+    document.getElementById("wpOpacityRange").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      wallpaperLayer.style.setProperty("--wp-opacity", String(v / 100));
+      document.getElementById("wpOpacityVal").textContent = `${v}%`;
+    });
+    document.getElementById("wpBlurRange").addEventListener("input", (e) => {
+      const v = Number(e.target.value);
+      wallpaperLayer.style.setProperty("--wp-blur", `${v}px`);
+      document.getElementById("wpBlurVal").textContent = `${v}px`;
+    });
+    document.getElementById("wpFileInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const url = URL.createObjectURL(file);
+      wallpaperLayer.style.backgroundImage = `url("${url}")`;
+      wallpaperLayer.classList.add("custom-img");
+      showToast("已应用本地壁纸（可调节浓淡与模糊度）");
+    });
+    document.getElementById("wpResetBtn").addEventListener("click", () => {
+      wallpaperLayer.style.backgroundImage = "";
+      wallpaperLayer.classList.remove("custom-img");
+      showToast("已恢复主题联动柔雾壁纸");
+    });
+    function syncSerif(on, sourceId) {
+      serifOn = on;
+      document.documentElement.dataset.serif = String(on);
+      const other = document.getElementById(sourceId === "toggleSerif" ? "appToggleSerif" : "toggleSerif");
+      setInkSwitchState(other, on, false);
+      updateAppearanceSummary();
+    }
+
+    bindInkSwitch("toggleWallpaper", (on) => syncWallpaper(on, "toggleWallpaper"));
+    bindInkSwitch("appToggleWallpaper", (on) => syncWallpaper(on, "appToggleWallpaper"));
+    bindInkSwitch("toggleSerif", (on) => syncSerif(on, "toggleSerif"));
+    bindInkSwitch("appToggleSerif", (on) => syncSerif(on, "appToggleSerif"));
+
+    bindInkSwitch("toggleLogin", (loggedIn) => {
+      document.getElementById("loggedOutCard").classList.toggle("hidden", loggedIn);
+      document.getElementById("heroNextClass").classList.toggle("hidden", !loggedIn);
+      document.getElementById("profileName").textContent = loggedIn ? "林同学" : "未登录";
+      document.getElementById("profileBadge").textContent = loggedIn ? "已认证" : "访客态";
+      document.getElementById("profileBadge").className = loggedIn ? "pill ok" : "pill";
+      document.getElementById("profileDetail").textContent = loggedIn
+        ? "2024110824 · 金融学院 · 金融学 2402 班"
+        : "点击使用学校统一身份认证同步课表";
+      document.getElementById("scheduleSubtext").textContent = loggedIn
+        ? "今日 3 节课 · 1 项日程"
+        : "未登录 · 专注与自定义日程可用";
+    });
+
+    document.getElementById("quickLoginBtn").addEventListener("click", () => {
+      runPaperFoldLoader("统一身份认证中…", "直连学校 CAS · 不保存密码", 1100, () => {
+        document.getElementById("toggleLogin").click();
+        showToast("已同步本学期课表");
+      });
+    });
+
+    bindInkSwitch("toggleWasher", (running) => {
+      document.getElementById("washerRunningCard").classList.toggle("hidden", !running);
+      document.getElementById("washerIdleCard").classList.toggle("hidden", running);
+    });
+
+    bindInkSwitch("toggleRandomPrompt", (on) => {
+      showToast(on ? "已开启随机提示音（每 3–5 分钟）" : "已关闭随机提示音");
+    });
+
+    /* =========================================================================
+       6. LIQUID-LENS 4-TAB DOCK + BIDIRECTIONAL HORIZONTAL PAGER
+          - Tap Dock tab: liquid pill glides + horizontal pager slides in sync
+          - Drag Dock pill: liquid lens swells slightly outside bar, tracks finger
+            60fps, and scrubs the 4 pages horizontally 1:1
+          - Swipe Page horizontally: drags pager track 1:1 & glides dock pill 1:1
+       ========================================================================= */
+    const TAB_ORDER = ["schedule", "study", "life", "mine"];
+    const fluidDock = document.getElementById("fluidDock");
+    const dockPill = document.getElementById("dockPill");
+    const dockTabBtns = Array.from(fluidDock.querySelectorAll(".dock-tab-btn"));
+    const pagerTrack = document.getElementById("pagerTrack");
+    const phoneViewport = document.getElementById("phoneViewport");
+    let activeTabIndex = 0;
+    let pillStretchAnim = null;
+
+    function setActiveTabHighlight(idx) {
+      dockTabBtns.forEach((btn, i) => {
+        const on = i === idx;
+        btn.toggleAttribute("data-on", on);
+        btn.setAttribute("aria-selected", String(on));
+      });
+    }
+
+    function applyContinuousProgress(progress, { lensScale = false, vel = 0 } = {}) {
+      // progress in [0, 3] with optional rubber-band outside bounds
+      const { slotW } = dockMetrics();
+      const pillPx = progress * slotW;
+      const sx = lensScale ? (1.13 + Math.min(0.11, vel * 0.006)) : 1;
+      const sy = lensScale ? (1.14 - Math.min(0.05, vel * 0.002)) : 1;
+      dockPill.style.transform = `translate3d(${pillPx}px, 0, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
+      pagerTrack.style.transform = `translate3d(${-progress * 25}%, 0, 0)`;
+
+      const nearest = Math.max(0, Math.min(TAB_ORDER.length - 1, Math.round(progress)));
+      if (nearest !== activeTabIndex) {
+        activeTabIndex = nearest;
+        setActiveTabHighlight(nearest);
+      }
+    }
+
+    function snapToTab(idx, { jelly = true } = {}) {
+      idx = Math.max(0, Math.min(TAB_ORDER.length - 1, idx));
+      const prevIdx = activeTabIndex;
+      activeTabIndex = idx;
+      setActiveTabHighlight(idx);
+
+      pagerTrack.classList.remove("dragging");
+      pagerTrack.style.transform = `translate3d(${-idx * 25}%, 0, 0)`;
+      dockPill.style.transform = `translate3d(${idx * 100}%, 0, 0) scale(1, 1)`;
+
+      if (jelly && motionOK() && idx !== prevIdx) {
+        if (pillStretchAnim) pillStretchAnim.cancel();
+        const dist = Math.abs(idx - prevIdx);
+        const sx = Math.min(1.22, 1.09 + dist * 0.045);
+        const sy = Math.min(1.12, 1.04 + dist * 0.02);
+        pillStretchAnim = dockPill.animate(
+          [
+            { scale: "1 1" },
+            { scale: `${sx} ${sy}`, offset: 0.35 },
+            { scale: "0.97 1.02", offset: 0.74 },
+            { scale: "1 1" }
+          ],
+          { duration: 400, easing: "cubic-bezier(0.24, 0.88, 0.34, 1)" }
+        );
+      }
+    }
+
+    dockTabBtns.forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        if (e.detail === 0) snapToTab(Number(btn.dataset.idx), { jelly: true });
+      });
+    });
+
+    function dockMetrics() {
+      const rect = fluidDock.getBoundingClientRect();
+      const pad = 4;
+      const innerW = rect.width - pad * 2;
+      const slotW = innerW / TAB_ORDER.length;
+      return { left: rect.left + pad, innerW, slotW };
+    }
+
+    // 6A. Dock Liquid-Lens Drag & Tap
+    let dockDrag = null;
+
+    fluidDock.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      fluidDock.setPointerCapture(e.pointerId);
+      if (pillStretchAnim) pillStretchAnim.cancel();
+      dockDrag = { startX: e.clientX, lastX: e.clientX, moved: false };
+      // Immediate tactile lens swell on press (like iOS liquid glass pill)
+      fluidDock.dataset.drag = "";
+      const { slotW } = dockMetrics();
+      dockPill.style.transform = `translate3d(${activeTabIndex * slotW}px, 0, 0) scale(1.12, 1.13)`;
+    });
+
+    fluidDock.addEventListener("pointermove", (e) => {
+      if (!dockDrag) return;
+      const dx = e.clientX - dockDrag.startX;
+      if (!dockDrag.moved && Math.abs(dx) > 5) {
+        dockDrag.moved = true;
+        pagerTrack.classList.add("dragging");
+      }
+      if (!dockDrag.moved) return;
+
+      const { left, slotW } = dockMetrics();
+      let progress = (e.clientX - left - slotW / 2) / slotW;
+      const maxP = TAB_ORDER.length - 1;
+      if (progress < 0) progress *= 0.22;
+      else if (progress > maxP) progress = maxP + (progress - maxP) * 0.22;
+
+      const vel = Math.abs(e.clientX - dockDrag.lastX);
+      dockDrag.lastX = e.clientX;
+      applyContinuousProgress(progress, { lensScale: true, vel });
+    });
+
+    function finishDockDrag(e) {
+      if (!dockDrag) return;
+      const wasDrag = dockDrag.moved;
+      dockDrag = null;
+      delete fluidDock.dataset.drag;
+
+      if (wasDrag) {
+        snapToTab(activeTabIndex, { jelly: false });
+      } else {
+        const { left, slotW } = dockMetrics();
+        const clickedIdx = Math.max(0, Math.min(TAB_ORDER.length - 1, Math.floor((e.clientX - left) / slotW)));
+        snapToTab(clickedIdx, { jelly: true });
+      }
+    }
+
+    fluidDock.addEventListener("pointerup", finishDockDrag);
+    fluidDock.addEventListener("pointercancel", finishDockDrag);
+
+    // 6B. Page-area Horizontal Swipe (1:1 synced with Dock Pill + click suppression)
+    let pageSwipe = null;
+    let suppressClickUntil = 0;
+
+    phoneViewport.addEventListener("click", (e) => {
+      if (performance.now() < suppressClickUntil) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+
+    phoneViewport.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0 && e.pointerType === "mouse") return;
+      // Ignore swipe if a subpage is open or user interacts with range/buttons inside modals
+      if (document.querySelector(".subpage.open")) return;
+      if (e.target.closest("input, .hue-orbit, .ink-switch")) return;
+      pageSwipe = {
+        startX: e.clientX,
+        startY: e.clientY,
+        startTime: performance.now(),
+        baseIndex: activeTabIndex,
+        locked: null, // 'h' or 'v'
+        lastProgress: activeTabIndex,
+      };
+    });
+
+    phoneViewport.addEventListener("pointermove", (e) => {
+      if (!pageSwipe) return;
+      const dx = e.clientX - pageSwipe.startX;
+      const dy = e.clientY - pageSwipe.startY;
+      if (!pageSwipe.locked) {
+        if (Math.hypot(dx, dy) < 10) return;
+        pageSwipe.locked = Math.abs(dx) > Math.abs(dy) * 1.25 ? "h" : "v";
+        if (pageSwipe.locked === "h") {
+          pagerTrack.classList.add("dragging");
+          fluidDock.dataset.drag = "";
+        }
+      }
+      if (pageSwipe.locked !== "h") return;
+
+      const viewW = phoneViewport.clientWidth || 376;
+      let progress = pageSwipe.baseIndex - dx / viewW;
+      const maxP = TAB_ORDER.length - 1;
+      if (progress < 0) progress *= 0.25;
+      else if (progress > maxP) progress = maxP + (progress - maxP) * 0.25;
+      pageSwipe.lastProgress = progress;
+      applyContinuousProgress(progress, { lensScale: true, vel: 4 });
+    });
+
+    function finishPageSwipe(e) {
+      if (!pageSwipe) return;
+      const s = pageSwipe;
+      pageSwipe = null;
+      if (s.locked !== "h") return;
+
+      suppressClickUntil = performance.now() + 260;
+      delete fluidDock.dataset.drag;
+      const dx = e.clientX - s.startX;
+      const dt = Math.max(1, performance.now() - s.startTime);
+      const velocity = dx / dt; // px per ms
+      let target = Math.round(s.lastProgress);
+      if (Math.abs(velocity) > 0.38) {
+        target = velocity < 0 ? s.baseIndex + 1 : s.baseIndex - 1;
+      }
+      snapToTab(target, { jelly: false });
+    }
+
+    phoneViewport.addEventListener("pointerup", finishPageSwipe);
+    phoneViewport.addEventListener("pointercancel", finishPageSwipe);
+
+    // Day / Week Segmented Switch
+    document.querySelectorAll(".day-week-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const view = btn.dataset.subview;
+        document.querySelectorAll(".day-week-btn").forEach((b) => {
+          const active = b.dataset.subview === view;
+          b.classList.toggle("active", active);
+          b.setAttribute("aria-selected", String(active));
+        });
+        document.getElementById("view-day").classList.toggle("hidden", view !== "day");
+        document.getElementById("view-week").classList.toggle("hidden", view !== "week");
+      });
+    });
+
+    /* =========================================================================
+       7. Week Schedule & Course Details
+       ========================================================================= */
+    const COURSES = {
+      c1: { name: "中级财务会计", room: "一教 208", teacher: "周明远", time: "周三 1-2 节 (08:00–09:35)", weeks: "1–16 周", type: "教务课程", day: 3, start: 1, span: 2, color: "cb-indigo" },
+      c2: { name: "宏观经济学", room: "二教 304", teacher: "陈静仪", time: "周三 5-6 节 (14:00–15:35)", weeks: "1–16 周", type: "教务课程", day: 3, start: 5, span: 2, color: "cb-blue" },
+      c3: { name: "概率论与数理统计", room: "公教 A-412", teacher: "刘志强", time: "周三 7-8 节 (16:00–17:35)", weeks: "1–16 周", type: "教务课程", day: 3, start: 7, span: 2, color: "cb-teal" },
+      c4: { name: "货币银行学", room: "二教 201", teacher: "赵启明", time: "周一 1-2 节 (08:00–09:35)", weeks: "1–16 周", type: "教务课程", day: 1, start: 1, span: 2, color: "cb-blue" },
+      c5: { name: "大学英语 IV", room: "外语楼 305", teacher: "王欣然", time: "周一 5-6 节 (14:00–15:35)", weeks: "1–16 周", type: "教务课程", day: 1, start: 5, span: 2, color: "cb-amber" },
+      c6: { name: "统计学原理", room: "公教 B-206", teacher: "孙海波", time: "周二 3-4 节 (10:10–11:45)", weeks: "1–16 周", type: "教务课程", day: 2, start: 3, span: 2, color: "cb-teal" },
+      c7: { name: "公司金融", room: "二教 410", teacher: "郑伟", time: "周二 7-8 节 (16:00–17:35)", weeks: "1–16 周", type: "教务课程", day: 2, start: 7, span: 2, color: "cb-coral" },
+      c8: { name: "金融市场学", room: "一教 105", teacher: "吴晓梅", time: "周四 1-2 节 (08:00–09:35)", weeks: "1–16 周", type: "教务课程", day: 4, start: 1, span: 2, color: "cb-teal" },
+      c9: { name: "Python 数据分析", room: "实验楼 502", teacher: "林哲", time: "周四 3-4 节 (10:10–11:45)", weeks: "1–16 周", type: "教务课程", day: 4, start: 3, span: 2, color: "cb-indigo" },
+      c10: { name: "宏观经济学", room: "二教 304", teacher: "陈静仪", time: "周五 3-4 节 (10:10–11:45)", weeks: "1–16 周", type: "教务课程", day: 5, start: 3, span: 2, color: "cb-blue" },
+      c11: { name: "形势与政策", room: "大礼堂", teacher: "张建国", time: "周五 5-6 节 (14:00–15:35)", weeks: "15 周（单次）", type: "教务课程", day: 5, start: 5, span: 2, color: "cb-amber", onlyWeek: 15 },
+      custom1: { name: "金融建模小组讨论", room: "图书馆 4F 研讨间", teacher: "自定义日程", time: "周三 19:30 – 21:00", weeks: "第 15 周", type: "自定义日程", day: 3, start: 9, span: 2, color: "cb-amber" }
+    };
+    const PERIOD_TIMES = ["08:00","08:55","10:10","11:05","14:00","14:55","16:00","16:55","19:00","19:55"];
+    let currentWeek = 15;
+
+    function renderWeekGrid() {
+      document.getElementById("weekStepperText").textContent = `第 ${currentWeek} 周`;
+      document.getElementById("weekPill").textContent = `第 ${currentWeek} 周`;
+      const header = document.getElementById("weekDaysHeader");
+      const days = ["一","二","三","四","五","六","日"];
+      const baseDay = 5 + (currentWeek - 15) * 7;
+      header.innerHTML = `<div style="font-size:10px;color:var(--text-tertiary);display:flex;align-items:center;justify-content:center;">12月</div>`;
+      days.forEach((d, idx) => {
+        const isToday = currentWeek === 15 && idx === 2;
+        const dateNum = ((baseDay + idx - 1 + 31) % 31) + 1;
+        header.innerHTML += `<div class="day-col-head ${isToday ? "today" : ""}"><span class="wd">${d}</span><span class="dt">${dateNum}</span></div>`;
+      });
+      const body = document.getElementById("timetableBody");
+      body.innerHTML = "";
+      for (let p = 1; p <= 10; p++) {
+        const cell = document.createElement("div");
+        cell.className = "period-cell";
+        cell.style.gridColumn = "1";
+        cell.style.gridRow = String(p);
+        cell.innerHTML = `<span>${p}</span><small>${PERIOD_TIMES[p - 1]}</small>`;
+        body.appendChild(cell);
+      }
+      Object.entries(COURSES).forEach(([id, c]) => {
+        if (c.onlyWeek && c.onlyWeek !== currentWeek) return;
+        const block = document.createElement("button");
+        block.className = `course-block ${c.color}`;
+        block.style.gridColumn = String(c.day + 1);
+        block.style.gridRow = `${c.start} / span ${c.span}`;
+        block.innerHTML = `<span class="cb-name">${c.name}</span><span class="cb-room">${c.room}</span>`;
+        block.addEventListener("click", () => openCourseDetail(id));
+        body.appendChild(block);
+      });
+      if (currentWeek === 15) {
+        const line = document.createElement("div");
+        line.className = "now-line";
+        body.appendChild(line);
+      }
+    }
+
+    function openCourseDetail(id) {
+      const c = COURSES[id];
+      if (!c) return;
+      document.getElementById("detailTag").textContent = c.type;
+      document.getElementById("detailTitle").textContent = c.name;
+      document.getElementById("detailKv").innerHTML =
+        `<dt>时间</dt><dd>${c.time}</dd><dt>地点</dt><dd>${c.room}</dd><dt>教师/来源</dt><dd>${c.teacher}</dd><dt>周次</dt><dd>${c.weeks}</dd>`;
+      document.getElementById("detailDialog").showModal();
+    }
+
+    document.querySelectorAll("[data-course-id]").forEach((el) => {
+      el.addEventListener("click", () => openCourseDetail(el.dataset.courseId));
+    });
+    document.getElementById("prevWeek").addEventListener("click", () => { if (currentWeek > 1) { currentWeek--; renderWeekGrid(); } });
+    document.getElementById("nextWeek").addEventListener("click", () => { if (currentWeek < 20) { currentWeek++; renderWeekGrid(); } });
+    document.getElementById("btnBackThisWeek").addEventListener("click", () => { currentWeek = 15; renderWeekGrid(); showToast("已回到第 15 周（本周）"); });
+    document.getElementById("btnSyncSchedule").addEventListener("click", () => {
+      runPaperFoldLoader("正在刷新学期课表…", "直连教务系统解析最新调休", 1300, () => showToast("第 15 周课表已是最新"));
+    });
+    renderWeekGrid();
+
+    /* =========================================================================
+       8. Custom Plan, Subpages, Timer & Native Simulations
+       ========================================================================= */
+    document.getElementById("btnAddPlan").addEventListener("click", () => document.getElementById("addPlanDialog").showModal());
+    document.getElementById("addPlanForm").addEventListener("submit", (e) => {
+      e.preventDefault();
+      const title = document.getElementById("planTitleInput").value.trim();
+      const time = document.getElementById("planTimeInput").value.trim() || "20:00";
+      const room = document.getElementById("planRoomInput").value.trim() || "校园内";
+      if (!title) return;
+      const row = document.createElement("div");
+      row.className = "tl-item is-custom";
+      row.innerHTML = `
+        <div class="tl-time tabular"><span>${time}</span><span>自定义</span></div>
+        <div class="tl-rail"><span class="tl-node"></span></div>
+        <div class="tl-card"><div><div class="tl-name">${title}</div><div class="tl-sub">${room} · 刚刚添加</div></div><span class="pill warn">日程</span></div>`;
+      document.getElementById("todayTimelineList").appendChild(row);
+      document.getElementById("addPlanForm").reset();
+      document.getElementById("addPlanDialog").close();
+      showToast(`已将「${title}」加入今日时间轴`);
+    });
+
+    const openSubpage = (id) => document.getElementById(id).classList.add("open");
+    document.getElementById("openFocusCard").addEventListener("click", () => openSubpage("subpage-focus"));
+    document.getElementById("openFocusStatsFromSettings").addEventListener("click", () => openSubpage("subpage-focus"));
+    document.getElementById("openPromptQuick").addEventListener("click", () => { openSubpage("subpage-focus"); showToast("已直达专注与随机提示音"); });
+    document.getElementById("openAppearanceSubpage").addEventListener("click", () => openSubpage("subpage-appearance"));
+    document.querySelectorAll("[data-open-focus]").forEach((el) => el.addEventListener("click", () => openSubpage("subpage-focus")));
+    document.querySelectorAll("[data-close-subpage]").forEach((btn) => {
+      btn.addEventListener("click", () => document.getElementById(btn.dataset.closeSubpage).classList.remove("open"));
+    });
+
+    document.querySelectorAll("[data-ftag]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll("[data-ftag]").forEach((b) => b.classList.remove("accent"));
+        btn.classList.add("accent");
+      });
+    });
+
+    // Pomodoro Timer
+    const TOTAL_SEC = 25 * 60;
+    let remainingSec = TOTAL_SEC;
+    let timerId = null;
+    const ARC_LEN = 590.6;
+    function updateTimerUI() {
+      const m = String(Math.floor(remainingSec / 60)).padStart(2, "0");
+      const s = String(remainingSec % 60).padStart(2, "0");
+      document.getElementById("timerDisplay").textContent = `${m}:${s}`;
+      document.getElementById("timerArc").style.strokeDashoffset = String(ARC_LEN * (1 - remainingSec / TOTAL_SEC));
+    }
+    document.getElementById("btnToggleTimer").addEventListener("click", (e) => {
+      if (timerId) {
+        clearInterval(timerId); timerId = null;
+        e.target.textContent = "继续专注";
+        document.getElementById("timerPhase").textContent = "已暂停 · 随时可继续";
+      } else {
+        e.target.textContent = "暂停";
+        document.getElementById("timerPhase").textContent = "专注进行中 · 前台通知保活";
+        timerId = setInterval(() => {
+          if (remainingSec > 0) { remainingSec--; updateTimerUI(); }
+          else { clearInterval(timerId); timerId = null; showToast("本轮番茄专注完成！"); }
+        }, 1000);
+      }
+    });
+    document.getElementById("btnResetTimer").addEventListener("click", () => {
+      clearInterval(timerId); timerId = null; remainingSec = TOTAL_SEC; updateTimerUI();
+      document.getElementById("btnToggleTimer").textContent = "开始专注";
+      document.getElementById("timerPhase").textContent = "专注阶段 · 预设 25 / 5";
+    });
+
+    const hmPattern = [0,1,2,1,3,2,0, 1,2,3,2,1,0,1, 2,3,2,1,2,3,1, 0,2,3,3,2,1,3];
+    const hmEl = document.getElementById("heatmapGrid");
+    hmPattern.forEach((lvl) => {
+      const d = document.createElement("div");
+      d.className = lvl ? `hm-cell hm-${lvl}` : "hm-cell";
+      hmEl.appendChild(d);
+    });
+
+    // Native Simulations with Paper Fold transition
+    document.querySelectorAll("[data-webview-sim]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [title, sub, desc] = btn.dataset.webviewSim.split("|");
+        runPaperFoldLoader(`正在打开${title}…`, sub, 950, () => {
+          document.getElementById("simTitle").textContent = title;
+          document.getElementById("simSubtitle").textContent = sub;
+          document.getElementById("simDesc").textContent = desc;
+          document.getElementById("simDialog").showModal();
+        });
+      });
+    });
+
+    ["exportIcsQuick", "btnWeekExport", "detailExportBtn"].forEach((id) => {
+      document.getElementById(id).addEventListener("click", () => {
+        document.getElementById("detailDialog").close();
+        showToast("已生成 HUEL_第15周课表.ics，调用系统日历分享");
+      });
+    });
+
+    document.getElementById("btnCourseOverview").addEventListener("click", () => {
+      document.getElementById("simTitle").textContent = "全学期课程总览";
+      document.getElementById("simSubtitle").textContent = "9 门课程 · 共 24 学分";
+      document.getElementById("simDesc").textContent = "包含中级财务会计、宏观经济学、概率论与数理统计、货币银行学、统计学原理、公司金融、金融市场学、Python 数据分析、大学英语 IV，按周次折叠展开。";
+      document.getElementById("simDialog").showModal();
+    });
+
+    document.getElementById("btnWallpaperFromWeek").addEventListener("click", () => {
+      document.getElementById("toggleWallpaper").click();
+      showToast("已切换课表柔雾壁纸叠加预览");
+    });
+
+    document.getElementById("btnRefreshLife").addEventListener("click", () => {
+      runPaperFoldLoader("正在查询一卡通与胖乖…", "Paper Fold · 刷新余额与设备状态", 1250, () => {
+        showToast("一卡通余额与胖乖状态已刷新");
+      });
+    });
+
+    document.getElementById("openScheduleSettings").addEventListener("click", () => {
+      document.getElementById("simTitle").textContent = "节次时间与开学日期";
+      document.getElementById("simSubtitle").textContent = "13 节作息 · 2026-09-01 开学";
+      document.getElementById("simDesc").textContent = "保留现有 13 节自定义作息表与第 1 周周一校准逻辑，修改后实时联动周课表与桌面小组件。";
+      document.getElementById("simDialog").showModal();
+    });
+
+    document.getElementById("openUpdateDialog").addEventListener("click", () => document.getElementById("updateDialog").showModal());
+    document.getElementById("btnLanzouDl").addEventListener("click", () => { document.getElementById("updateDialog").close(); showToast("正在打开蓝奏云国内镜像文件夹…"); });
+    document.getElementById("btnGithubDl").addEventListener("click", () => { document.getElementById("updateDialog").close(); showToast("正在打开 GitHub Releases 下载页…"); });
+    document.getElementById("btnMuteUpdate").addEventListener("click", () => {
+      document.getElementById("updateRedDot").classList.add("hidden");
+      document.getElementById("dockUpdateBadge").classList.add("hidden");
+      document.getElementById("updateSubtitle").textContent = "当前 v0.15.12 · 已忽略 v0.16.0 提醒";
+      document.getElementById("updateDialog").close();
+      showToast("已静音 v0.16.0 更新红点");
+    });
+    document.getElementById("openAboutDialog").addEventListener("click", () => {
+      document.getElementById("simTitle").textContent = "关于口袋财大 HUELPocket";
+      document.getElementById("simSubtitle").textContent = "MIT License · 非官方";
+      document.getElementById("simDesc").textContent = "不保存密码，无自建中转服务器，所有课表与专注记录仅存储在你的设备本地。无统计 SDK，无广告。";
+      document.getElementById("simDialog").showModal();
+    });
+  </script>
+</body>
+</html>

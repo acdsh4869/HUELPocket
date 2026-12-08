@@ -32,4 +32,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "HUELPocket"
 include(":app")
-include(":glass-ui")
+include(":bento-ui")

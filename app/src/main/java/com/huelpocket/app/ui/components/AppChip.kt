@@ -28,7 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huelpocket.app.ui.theme.AppMotion
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
 
 /**
  * 选择标签：胶囊形，选中 primary 实色 / 未选中 surfaceContainerHigh。
@@ -67,7 +67,7 @@ fun AppChip(
                 alpha = if (enabled) 1f else 0.38f
             }
             .height(32.dp)
-            .clip(GlassTheme.shapes.capsule)
+            .clip(BentoTheme.shapes.pill)
             .background(container)
             .selectable(
                 selected = selected,

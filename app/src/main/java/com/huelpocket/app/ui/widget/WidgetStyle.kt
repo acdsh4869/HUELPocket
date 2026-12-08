@@ -12,9 +12,8 @@ import androidx.compose.ui.graphics.toArgb
 import com.huelpocket.app.R
 import com.huelpocket.app.data.prefs.CourseColorMode
 import com.huelpocket.app.data.prefs.DarkMode
-import com.huelpocket.app.data.prefs.ThemePreset
 import com.huelpocket.app.data.prefs.UiPrefs
-import com.huelpocket.app.ui.theme.MaterialYouScheme
+import com.huelpocket.bentoui.bentoColors
 
 /** 小组件实际用到的几个颜色（都由 App 的主题算出来，不是另挑一套） */
 data class WidgetColors(
@@ -68,36 +67,27 @@ object WidgetStyle {
                 Configuration.UI_MODE_NIGHT_YES
     }
 
-    /**
-     * 当前主题的整套配色。
-     *
-     * 「跟随系统壁纸」用 Android 12+ 的动态取色；其余预设用种子色 + M3(HCT) 算法现算，
-     * 两条路都走 Compose Material3，所以和 App 内的观感完全一致。
-     * 动态取色在个别设备上不可用时 Material3 自己会退回默认配色，不需要我们兜。
-     */
-    fun scheme(context: Context, prefs: UiPrefs, dark: Boolean): ColorScheme {
-        val seed = prefs.themePreset.seedArgb
-        return if (seed == null) {
-            if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        } else {
-            MaterialYouScheme.fromSeed(seed, dark)
-        }
-    }
-
     fun colors(context: Context, prefs: UiPrefs): WidgetColors {
         val dark = isDark(context, prefs)
-        val s = scheme(context, prefs, dark)
-        val dim = s.onSurfaceVariant.toArgb()
+        val customAccent = if (prefs.useDynamicColor) {
+            val dyn = if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            dyn.primary
+        } else {
+            Color.Unspecified
+        }
+        val b = bentoColors(
+            dark = dark,
+            accentHue = prefs.accentHue,
+            wallpaperActive = false,
+            customAccent = customAccent,
+        )
         return WidgetColors(
-            // surfaceContainer：M3 里"卡片"那一层的容器色，比 surface 稍微实一点，
-            // 放在花花绿绿的壁纸上不会糊成一片
-            bg = s.surfaceContainer.toArgb(),
-            text = s.onSurface.toArgb(),
-            dim = dim,
-            // 比 dim 再弱一档：地点、状态小字用透明度压下去，不必另挑一个灰色
-            hint = withAlpha(dim, 0.62f),
-            accent = s.primary.toArgb(),
-            error = s.error.toArgb(),
+            bg = b.surface.toArgb(),
+            text = b.textPrimary.toArgb(),
+            dim = b.textSecondary.toArgb(),
+            hint = b.textTertiary.toArgb(),
+            accent = b.accent.toArgb(),
+            error = b.danger.toArgb(),
             colorful = prefs.colorMode == CourseColorMode.COLORFUL,
         )
     }

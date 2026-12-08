@@ -1,34 +1,34 @@
 package com.huelpocket.app.ui.today
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.EditCalendar
-import androidx.compose.material3.Card
-import com.huelpocket.app.ui.components.GlassCard
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.huelpocket.bentoui.BentoCard
+import com.huelpocket.bentoui.BentoPill
+import com.huelpocket.bentoui.BentoPillTone
+import com.huelpocket.bentoui.BentoTheme
 
 /**
- * 「今天的日程」——只列**自己在课表里加的日程**（自定义日程），
- * 不和教务课程混在一起：教务课是学校排的，自定义日程是自己安排的，看的时候心理预期不一样。
- *
- * 点击跳到课表（在那里可以改时间或删掉）。
+ * 「今天的自定义日程」Bento 卡片（使用柔和琥珀语义条与教务课区分）。
  */
 @Composable
 fun TodayCustomScheduleCard(
@@ -36,75 +36,80 @@ fun TodayCustomScheduleCard(
     onOpenSchedule: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
-    // 嵌入模式（课表 Tab）下没有独立「今天」页可跳：整卡不可点、不渲染右侧箭头，
-    // 避免暗示一个点了没反应的二级页面（与 TodayTimelineCard 同一处理）。
     if (entries.isEmpty()) return
-    GlassCard(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(
-                if (onOpenSchedule != null) {
-                    Modifier.clickable(onClick = onOpenSchedule)
-                } else {
-                    Modifier
-                },
-            ),
+    val colors = BentoTheme.colors
+
+    BentoCard(
+        modifier = modifier.fillMaxWidth(),
+        onClick = onOpenSchedule,
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    Icons.Filled.EditCalendar,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "今天的自定义日程",
+                    color = colors.textTertiary,
+                    style = BentoTheme.typography.label,
                 )
-                Spacer(Modifier.width(8.dp))
-                Text("今天的日程", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.weight(1f))
-                if (onOpenSchedule != null) {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+                BentoPill(text = "${entries.size} 项", tone = BentoPillTone.Warn)
             }
+
             entries.forEach { entry ->
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                    Text(
-                        text = TodayTimeline.clock(entry.startMin),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(46.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(colors.warnSoft)
+                        .height(IntrinsicSize.Min),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(colors.warn),
                     )
-                    Column(Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = entry.title,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = TodayTimeline.clock(entry.startMin),
+                            color = colors.textPrimary,
+                            style = BentoTheme.typography.tabularCaption.copy(fontWeight = FontWeight.SemiBold),
+                            modifier = Modifier.width(46.dp),
                         )
-                        val detail = listOfNotNull(
-                            TodayTimeline.clock(entry.endMin).let { "至 $it" },
-                            entry.subtitle.takeIf { it.isNotBlank() },
-                        ).joinToString(" · ")
-                        Text(
-                            text = detail,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = entry.title,
+                                color = colors.textPrimary,
+                                style = BentoTheme.typography.bodyMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            val detail = listOfNotNull(
+                                TodayTimeline.clock(entry.endMin).let { "至 $it" },
+                                entry.subtitle.takeIf { it.isNotBlank() },
+                            ).joinToString(" · ")
+                            Text(
+                                text = detail,
+                                color = colors.textSecondary,
+                                style = BentoTheme.typography.caption.copy(fontSize = 11.5.sp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
-            Text(
-                text = "这些是你自己在课表里加的日程，点进去可以改时间或删掉。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }

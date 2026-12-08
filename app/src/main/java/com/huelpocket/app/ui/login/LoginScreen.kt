@@ -3,6 +3,7 @@ package com.huelpocket.app.ui.login
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,8 +23,9 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.huelpocket.bentoui.PaperFoldVeil
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,8 +69,10 @@ fun LoginScreen(
     }
 
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
+    Box(Modifier.fillMaxSize()) {
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
                 title = "登录",
@@ -226,14 +230,6 @@ fun LoginScreen(
                 }
             }
 
-            if (state.busy) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(modifier = Modifier.width(20.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Text("正在处理…", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-
             state.notice?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
             }
@@ -243,5 +239,11 @@ fun LoginScreen(
 
             Spacer(Modifier.height(24.dp))
         }
+    }
+    PaperFoldVeil(
+        visible = state.busy,
+        label = "正在加密登录教务…",
+        subtitle = "本地直连正方教务系统",
+    )
     }
 }

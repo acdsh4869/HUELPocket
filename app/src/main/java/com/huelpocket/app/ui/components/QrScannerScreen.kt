@@ -2,10 +2,15 @@
 
 package com.huelpocket.app.ui.components
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ExperimentalGetImage
 import androidx.camera.core.ImageAnalysis
@@ -44,10 +49,89 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.common.InputImage
-import com.huelpocket.glassui.GlassIconButton
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoIconButton
+import com.huelpocket.bentoui.BentoTheme
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * 相机权限门控：点「扫码入馆 / 扫码洗衣」时优先检查相机权限；
+ * - 已授权：直接触发 [onGranted] 进入扫码；
+ * - 未授权：先拉起系统权限申请；若被拒绝/永久拒绝，不跳转空白页，而是直接在当前页弹出 [AppAlertDialog] 引导去系统设置。
+ */
+@Composable
+fun rememberCameraPermissionGate(
+    onGranted: () -> Unit,
+    rationale: String = "扫码需要使用相机。请到系统设置中允许口袋财大访问相机。",
+): () -> Unit {
+    val context = LocalContext.current
+    var showSettingsDialog by remember { mutableStateOf(false) }
+
+    val launcher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onGranted()
+        } else {
+            showSettingsDialog = true
+        }
+    }
+
+    if (showSettingsDialog) {
+        CameraPermissionDialog(
+            hint = rationale,
+            onOpenSettings = {
+                showSettingsDialog = false
+                val settings = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(settings) }
+            },
+            onDismiss = { showSettingsDialog = false },
+        )
+    }
+
+    return {
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CAMERA,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            onGranted()
+        } else {
+            launcher.launch(Manifest.permission.CAMERA)
+        }
+    }
+}
+
+@Composable
+private fun CameraPermissionDialog(
+    hint: String,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AppAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("需要相机权限") },
+        text = {
+            Text(
+                text = hint,
+                style = MaterialTheme.typography.bodyMedium,
+                color = BentoTheme.colors.textSecondary,
+            )
+        },
+        confirmButton = {
+            TertiaryButton(onClick = onOpenSettings) { Text("去系统设置") }
+        },
+        dismissButton = {
+            TertiaryButton(
+                contentColor = BentoTheme.colors.textSecondary,
+                onClick = onDismiss,
+            ) { Text("取消") }
+        },
+    )
+}
 
 /**
  * 通用二维码扫码页（ML Kit + CameraX）。
@@ -113,39 +197,19 @@ fun QrScannerScreen(
     }
 
     if (!hasCamera || showPermissionGuide) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.Center,
-        ) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text("需要相机权限", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        cameraDeniedHint,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textSecondary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PrimaryButton(
-                            onClick = {
-                                val settings = Intent(
-                                    android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.fromParts("package", context.packageName, null),
-                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                runCatching { context.startActivity(settings) }
-                            },
-                        ) { Text("去系统设置") }
-                        SecondaryButton(onClick = onBack) { Text("返回") }
-                    }
-                }
-            }
-        }
+        // 兜底：若绕过门控直接进入且无相机权限，改为弹窗引导而非空白占位页
+        CameraPermissionDialog(
+            hint = cameraDeniedHint,
+            onOpenSettings = {
+                val settings = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.fromParts("package", context.packageName, null),
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                runCatching { context.startActivity(settings) }
+                onBack()
+            },
+            onDismiss = onBack,
+        )
         return
     }
 
@@ -236,7 +300,7 @@ fun QrScannerScreen(
                     Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    GlassIconButton(onClick = onBack) {
+                    BentoIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                     Column(Modifier.padding(horizontal = 8.dp)) {
@@ -244,7 +308,7 @@ fun QrScannerScreen(
                         Text(
                             hint,
                             style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textSecondary,
+                            color = BentoTheme.colors.textSecondary,
                         )
                     }
                 }
@@ -253,7 +317,7 @@ fun QrScannerScreen(
                 Text(
                     error,
                     style = MaterialTheme.typography.bodySmall,
-                    color = GlassTheme.colors.textSecondary,
+                    color = BentoTheme.colors.textSecondary,
                     modifier = Modifier.padding(top = 8.dp),
                 )
             }

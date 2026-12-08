@@ -35,9 +35,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.ui.theme.AppMotion
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldLoader
 
-/** 与 glass-ui 按压手感一致的进度（0 = 松开，1 = 按下）；glass-ui 的实现是 internal，这里自备等价版本，AppChip 等同样复用 */
+/** 与 bento-ui 按压手感一致的进度（0 = 松开，1 = 按下），AppChip 等同样复用 */
 @Composable
 internal fun rememberButtonPress(interaction: MutableInteractionSource, enabled: Boolean): State<Float> {
     val pressed by interaction.collectIsPressedAsState()
@@ -84,7 +85,7 @@ private fun AppButtonImpl(
                 scaleX = scale
                 scaleY = scale
             }
-            .clip(GlassTheme.shapes.button)
+            .clip(BentoTheme.shapes.pill)
             .background(resolvedContainer)
             .drawWithContent {
                 drawContent()
@@ -104,7 +105,7 @@ private fun AppButtonImpl(
         contentAlignment = Alignment.Center,
     ) {
         CompositionLocalProvider(LocalContentColor provides resolvedContent) {
-            ProvideTextStyle(GlassTheme.typography.body.copy(fontWeight = FontWeight.SemiBold)) {
+            ProvideTextStyle(BentoTheme.typography.bodyMedium) {
                 // 加载时文字行保持布局（alpha = 0），按钮宽度不跳
                 Row(
                     modifier = Modifier.alpha(if (loading) 0f else 1f),
@@ -118,10 +119,9 @@ private fun AppButtonImpl(
                 }
             }
             if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
+                PaperFoldLoader(
+                    size = 24.dp,
                     color = resolvedContent,
-                    strokeWidth = 2.dp,
                 )
             }
         }

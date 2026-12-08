@@ -107,8 +107,8 @@ data class UiPrefs(
     val themePreset: ThemePreset = ThemePreset.GLASS,
     /** 深浅色（默认跟随系统） */
     val darkMode: DarkMode = DarkMode.SYSTEM,
-    /** 标题是否改用思源宋体（默认关，任何配色下都可开） */
-    val serifTitles: Boolean = false,
+    /** 标题是否改用思源宋体（默认开，任何配色下都可关） */
+    val serifTitles: Boolean = true,
     /**
      * 两个槽位**各自**的房间可读名（如"柳园20号楼 101"）。
      *
@@ -124,6 +124,12 @@ data class UiPrefs(
     val acRoomLabel: String? = null,
     /** 检测更新里被用户「不再提醒」的版本号（如 "0.33.0"）；null = 没屏蔽过任何版本 */
     val updateMutedVersion: String? = null,
+    /** Hue Orbit 色相（度）：默认 240 = 钴蓝 */
+    val accentHue: Float = 240f,
+    /** 柔和的 ambient 壁纸层是否启用 */
+    val ambientWallpaperEnabled: Boolean = true,
+    /** 跟随系统壁纸动态取色 */
+    val useDynamicColor: Boolean = false,
 ) {
     val dayCount: Int get() = if (showWeekend) 7 else 5
 
@@ -182,10 +188,13 @@ class UiPrefsStore(context: Context) {
                 ?: ThemePreset.GLASS,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
                 ?: DarkMode.SYSTEM,
-            serifTitles = p[KEY_SERIF_TITLES] ?: false,
+            serifTitles = p[KEY_SERIF_TITLES] ?: true,
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             acRoomLabel = p[KEY_AC_ROOM_LABEL]?.takeIf { it.isNotBlank() },
             updateMutedVersion = p[KEY_UPDATE_MUTED]?.takeIf { it.isNotBlank() },
+            accentHue = normalizeHue(p[KEY_ACCENT_HUE] ?: 240f),
+            ambientWallpaperEnabled = p[KEY_AMBIENT_WALLPAPER] ?: true,
+            useDynamicColor = p[KEY_USE_DYNAMIC_COLOR] ?: false,
         )
     }
 
@@ -229,6 +238,14 @@ class UiPrefsStore(context: Context) {
     suspend fun setDarkMode(v: DarkMode) = store.edit { p -> p[KEY_DARK_MODE] = v.name }
 
     suspend fun setSerifTitles(v: Boolean) = store.edit { p -> p[KEY_SERIF_TITLES] = v }
+
+    suspend fun setAccentHue(hueDegrees: Float) = store.edit { p -> p[KEY_ACCENT_HUE] = normalizeHue(hueDegrees) }
+
+    suspend fun setAmbientWallpaperEnabled(enabled: Boolean) =
+        store.edit { p -> p[KEY_AMBIENT_WALLPAPER] = enabled }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) =
+        store.edit { p -> p[KEY_USE_DYNAMIC_COLOR] = enabled }
 
     /**
      * 写**其中一路**的房间可读名。
@@ -343,6 +360,9 @@ class UiPrefsStore(context: Context) {
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
         val KEY_SERIF_TITLES = booleanPreferencesKey("serif_titles")
+        val KEY_ACCENT_HUE = floatPreferencesKey("accent_hue")
+        val KEY_AMBIENT_WALLPAPER = booleanPreferencesKey("ambient_wallpaper_enabled")
+        val KEY_USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
 
         /** 旧的单槽位房间名（历史遗留）：已不再读写，留着只是没去动老用户的存储 */
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")
@@ -355,6 +375,10 @@ class UiPrefsStore(context: Context) {
 
         /** 一次性迁移标记：老锚点已清理（见 [UiPrefsStore.migrateLegacyWeekAnchor]） */
         val KEY_WEEK_SETTINGS_MIGRATED = booleanPreferencesKey("week_settings_migrated_v1")
+
+        /** 色相归一化到 [0, 360)：读写共用，非有限值退回默认 240f，避免 NaN 逃出去 */
+        fun normalizeHue(raw: Float): Float =
+            if (raw.isFinite()) ((raw % 360f) + 360f) % 360f else 240f
 
         // 教学周参数按学期分开存：键名里带学期 id
         fun weekOneKey(semesterId: Int) = androidx.datastore.preferences.core.longPreferencesKey("week_one_$semesterId")

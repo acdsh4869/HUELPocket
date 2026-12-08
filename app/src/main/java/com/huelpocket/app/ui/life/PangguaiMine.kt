@@ -39,8 +39,8 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.glassui.GlassIconButton
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoIconButton
+import com.huelpocket.bentoui.BentoTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -510,7 +510,7 @@ fun PangguaiLoginScreen(
                 Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(onClick = onBack) {
+                BentoIconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
                 Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
@@ -518,7 +518,7 @@ fun PangguaiLoginScreen(
                     Text(
                         "登录后可看「我的洗衣机」剩余时间（只读，不代下单/支付）",
                         style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textSecondary,
+                        color = BentoTheme.colors.textSecondary,
                     )
                 }
             }
@@ -567,7 +567,7 @@ fun PangguaiLoginScreen(
                         Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textSecondary,
+                            color = BentoTheme.colors.textSecondary,
                         )
                     }
                     PrimaryButton(
@@ -584,7 +584,7 @@ fun PangguaiLoginScreen(
                 "验证码由胖乖官方短信下发；App 只保存登录令牌（加密存储），不保存密码，" +
                     "也不会代你下单或支付。",
                 style = MaterialTheme.typography.bodySmall,
-                color = GlassTheme.colors.textTertiary,
+                color = BentoTheme.colors.textTertiary,
             )
             Spacer(Modifier.height(24.dp))
         }

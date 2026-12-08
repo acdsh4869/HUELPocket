@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,13 +46,20 @@ import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.InkSwitch
+import com.huelpocket.bentoui.LeafTabs
+import com.huelpocket.bentoui.NotchSlider
+import com.huelpocket.bentoui.OdometerStepper
+import com.huelpocket.bentoui.PlanOption
+import com.huelpocket.bentoui.PlanPicker
+import com.huelpocket.app.ui.components.AppTopBar
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -99,6 +108,7 @@ import com.huelpocket.app.ui.components.AppAlertDialog
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FocusScreen(
+    onBack: () -> Unit = {},
     onOpenStats: () -> Unit = {},
     vm: FocusViewModel = viewModel(),
 ) {
@@ -126,9 +136,11 @@ fun FocusScreen(
     }
 
     Scaffold(
+        containerColor = Color.Transparent,
         topBar = {
-            TopAppBar(
-                title = { Text("专注") },
+            AppTopBar(
+                title = "专注",
+                onBack = onBack,
                 actions = {
                     IconButton(onClick = onOpenStats) {
                         Icon(Icons.Filled.Insights, contentDescription = "学习统计")
@@ -402,7 +414,7 @@ private fun TagSection(
             AppChip(
                 selected = false,
                 onClick = onNew,
-                label = "＋ 新建",
+                label = "新建",
                 leadingIcon = Icons.Filled.Add,
             )
             if (ui.courseCandidates.isNotEmpty()) {
@@ -649,18 +661,44 @@ private fun TimerSettingsDialog(
     onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
 ) {
-    var focus by remember(ui.prefs.focusMinutes) { mutableStateOf(ui.prefs.focusMinutes.toString()) }
-    var short by remember(ui.prefs.shortBreakMinutes) { mutableStateOf(ui.prefs.shortBreakMinutes.toString()) }
-    var long by remember(ui.prefs.longBreakMinutes) { mutableStateOf(ui.prefs.longBreakMinutes.toString()) }
-    var every by remember(ui.prefs.longBreakEvery) { mutableStateOf(ui.prefs.longBreakEvery.toString()) }
+    val colors = BentoTheme.colors
+    var focus by remember(ui.prefs.focusMinutes) { mutableStateOf(ui.prefs.focusMinutes.coerceIn(1, 180)) }
+    var short by remember(ui.prefs.shortBreakMinutes) { mutableStateOf(ui.prefs.shortBreakMinutes.coerceIn(1, 60)) }
+    var long by remember(ui.prefs.longBreakMinutes) { mutableStateOf(ui.prefs.longBreakMinutes.coerceIn(1, 90)) }
+    var every by remember(ui.prefs.longBreakEvery) { mutableStateOf(ui.prefs.longBreakEvery.coerceIn(1, 12)) }
     var autoBreak by remember(ui.prefs.autoStartBreak) { mutableStateOf(ui.prefs.autoStartBreak) }
     var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
 
     val rp = ui.prefs.randomPrompts
-    // 跟随番茄钟 = randomPrompts.enabled：同一个开关，间隔与音源沿用独立页的配置
     var rpEnabled by remember(rp.enabled) { mutableStateOf(rp.enabled) }
     var helpOpen by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
+
+    val presetOptions = remember {
+        listOf(
+            PlanOption("经典", "25 / 5"),
+            PlanOption("深度", "50 / 10"),
+            PlanOption("长跑", "90 / 15"),
+            PlanOption("自定义", "自由"),
+        )
+    }
+    val matchedPreset = when {
+        focus == TimerPreset.CLASSIC.focusMinutes &&
+            short == TimerPreset.CLASSIC.shortBreakMinutes &&
+            long == TimerPreset.CLASSIC.longBreakMinutes &&
+            every == TimerPreset.CLASSIC.longBreakEvery -> TimerPreset.CLASSIC
+        focus == TimerPreset.DEEP.focusMinutes &&
+            short == TimerPreset.DEEP.shortBreakMinutes &&
+            long == TimerPreset.DEEP.longBreakMinutes &&
+            every == TimerPreset.DEEP.longBreakEvery -> TimerPreset.DEEP
+        focus == TimerPreset.ENDURANCE.focusMinutes &&
+            short == TimerPreset.ENDURANCE.shortBreakMinutes &&
+            long == TimerPreset.ENDURANCE.longBreakMinutes &&
+            every == TimerPreset.ENDURANCE.longBreakEvery -> TimerPreset.ENDURANCE
+        else -> TimerPreset.CUSTOM
+    }
+    val selectedPresetIdx = TimerPreset.entries.indexOf(matchedPreset).coerceAtLeast(0)
+    val intervalLabels = remember { listOf("2 轮", "3 轮", "4 轮", "5 轮", "6 轮") }
 
     // 首次开启时主动展开一次注意事项，之后可以手动再看
     LaunchedEffect(rpEnabled) {
@@ -672,95 +710,145 @@ private fun TimerSettingsDialog(
 
     AppAlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("计时设置") },
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text("计时设置")
+                Text(
+                    text = "$focus/$short/$long · 每${every}轮",
+                    style = BentoTheme.typography.tabularCaption,
+                    color = colors.textTertiary,
+                )
+            }
+        },
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("预设", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    TimerPreset.entries.forEachIndexed { index, preset ->
-                        SegmentedButton(
-                            selected = ui.prefs.preset == preset,
-                            onClick = { onPreset(preset) },
-                            shape = SegmentedButtonDefaults.itemShape(index, TimerPreset.entries.size),
-                        ) { Text(preset.label.substringBefore(' '), style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("专注", focus, Modifier.weight(1f)) { focus = it }
-                    NumberField("短休", short, Modifier.weight(1f)) { short = it }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("长休", long, Modifier.weight(1f)) { long = it }
-                    NumberField("长休间隔", every, Modifier.weight(1f)) { every = it }
-                }
-                Text(
-                    text = "单位：分钟。长休间隔 = 每完成几个番茄进一次长休息。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                DialogSectionLabel("预设节奏")
+                PlanPicker(
+                    options = presetOptions,
+                    selectedIndex = selectedPresetIdx,
+                    onSelected = { idx ->
+                        val picked = TimerPreset.entries.getOrNull(idx) ?: return@PlanPicker
+                        if (picked != TimerPreset.CUSTOM) {
+                            focus = picked.focusMinutes
+                            short = picked.shortBreakMinutes
+                            long = picked.longBreakMinutes
+                            every = picked.longBreakEvery
+                        }
+                    },
                 )
 
-                SwitchRow("专注结束自动开始休息", autoBreak) { autoBreak = it }
-                SwitchRow("休息结束自动开始专注", autoFocus) { autoFocus = it }
+                DialogSectionLabel("时长微调", hint = "长按连发 · 点击直输")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OdometerStepper(
+                        label = "专注",
+                        value = focus,
+                        range = 5..180,
+                        step = 5,
+                        unit = "分钟",
+                        onValueChange = { focus = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OdometerStepper(
+                        label = "短休",
+                        value = short,
+                        range = 1..60,
+                        step = 1,
+                        unit = "分钟",
+                        onValueChange = { short = it },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                OdometerStepper(
+                    label = "长休时长",
+                    value = long,
+                    range = 5..90,
+                    step = 5,
+                    unit = "分钟",
+                    onValueChange = { long = it },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                NotchSlider(
+                    title = "长休间隔",
+                    summary = "每 $every 个番茄进一次长休",
+                    labels = intervalLabels,
+                    selectedIndex = (every - 2).coerceIn(0, 4),
+                    onSelectedIndexChange = { idx -> every = idx + 2 },
+                )
+
+                DialogSectionLabel("自动流转")
+                BentoDialogGroup {
+                    SwitchRow("专注结束自动开始休息", autoBreak) { autoBreak = it }
+                    HorizontalDivider(color = colors.borderHairline)
+                    SwitchRow("休息结束自动开始专注", autoFocus) { autoFocus = it }
+                }
 
                 // ── 随机提示音：跟随模式（音源、间隔、试听都在独立页配）──
-                Text(
-                    "随机提示音 · 跟随番茄钟",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                SwitchRow("跟随番茄钟响（仅专注段）", rpEnabled) { rpEnabled = it }
-                Text(
-                    "开着 = 专注段里按随机间隔响提示，暂停/休息不响；间隔和提示音在总览的「随机提示音」里设置。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                // 保障状态只说真话：出错了就写原因
-                Text(
-                    text = when (guard) {
-                        PromptGuard.PREPARING -> "状态：${guard.label}"
-                        PromptGuard.RUNNING -> "状态：${guard.label}"
-                        PromptGuard.PAUSED -> "状态：${guard.label}"
-                        PromptGuard.DEGRADED -> "状态：${guard.label}，可能延迟几分钟"
-                        PromptGuard.ERROR -> "状态：${guard.label}"
-                        else -> "状态：${guard.label}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (guard) {
-                        PromptGuard.DEGRADED, PromptGuard.ERROR -> MaterialTheme.colorScheme.error
-                        PromptGuard.RUNNING -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-
-                TertiaryButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
-                }
-                AnimatedVisibility(visible = helpOpen) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        PROMPT_USAGE_TEXT.forEach { line ->
-                            Text(line, style = MaterialTheme.typography.bodySmall)
+                DialogSectionLabel("随机提示音 · 跟随番茄钟")
+                BentoDialogGroup {
+                    SwitchRow(
+                        label = "跟随番茄钟响（仅专注段）",
+                        subtitle = "专注段内按随机间隔响提示，暂停/休息不响；间隔与音源在总览「随机提示音」中设置",
+                        checked = rpEnabled,
+                    ) { rpEnabled = it }
+                    HorizontalDivider(color = colors.borderHairline)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when (guard) {
+                                PromptGuard.DEGRADED -> "状态：${guard.label}，可能延迟几分钟"
+                                else -> "状态：${guard.label}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = when (guard) {
+                                PromptGuard.DEGRADED, PromptGuard.ERROR -> colors.danger
+                                PromptGuard.RUNNING -> colors.accent
+                                else -> colors.textTertiary
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                        TertiaryButton(onClick = { helpOpen = !helpOpen }) {
+                            Text(if (helpOpen) "收起说明" else "使用说明", fontSize = 12.sp)
                         }
-                        Text(
-                            PROMPT_WHY_TEXT,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Text(
-                            PROMPT_SOURCE_TEXT,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
-                                Text("来源一", style = MaterialTheme.typography.labelSmall)
+                    }
+                    AnimatedVisibility(visible = helpOpen) {
+                        Column(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            PROMPT_USAGE_TEXT.forEach { line ->
+                                Text(line, style = MaterialTheme.typography.bodySmall, color = colors.textSecondary)
                             }
-                            TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
-                                Text("来源二", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                PROMPT_WHY_TEXT,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textTertiary,
+                            )
+                            Text(
+                                PROMPT_SOURCE_TEXT,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colors.textTertiary,
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS.first()) }) {
+                                    Text("来源一", style = MaterialTheme.typography.labelSmall)
+                                }
+                                TertiaryButton(onClick = { uriHandler.openUri(PROMPT_SOURCE_LINKS[1]) }) {
+                                    Text("来源二", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
                         }
                     }
@@ -769,20 +857,58 @@ private fun TimerSettingsDialog(
         },
         confirmButton = {
             TertiaryButton(onClick = {
-                // 跟随开关 + 已有随机提示配置一起保存（间隔/音源沿用独立页的设置）
                 onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = rpEnabled))
-                onSave(
-                    focus.toIntOrNull() ?: ui.prefs.focusMinutes,
-                    short.toIntOrNull() ?: ui.prefs.shortBreakMinutes,
-                    long.toIntOrNull() ?: ui.prefs.longBreakMinutes,
-                    every.toIntOrNull() ?: ui.prefs.longBreakEvery,
-                    autoBreak,
-                    autoFocus,
-                )
+                if (matchedPreset != TimerPreset.CUSTOM) {
+                    onPreset(matchedPreset)
+                }
+                onSave(focus, short, long, every, autoBreak, autoFocus)
             }) { Text("保存") }
         },
-        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("取消") } },
+        dismissButton = {
+            TertiaryButton(contentColor = colors.textSecondary, onClick = onDismiss) { Text("取消") }
+        },
     )
+}
+
+@Composable
+private fun DialogSectionLabel(title: String, hint: String? = null) {
+    val colors = BentoTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            color = colors.textSecondary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        if (!hint.isNullOrBlank()) {
+            Text(
+                text = hint,
+                color = colors.textTertiary,
+                fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun BentoDialogGroup(content: @Composable () -> Unit) {
+    val colors = BentoTheme.colors
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(colors.surfaceSubtle, shape)
+            .border(1.dp, colors.borderHairline, shape),
+    ) {
+        content()
+    }
 }
 
 // 随机提示的文案与来源链接集中在 focus/PromptCopy.kt，设置弹窗和「关于」页共用一份
@@ -805,10 +931,35 @@ internal fun NumberField(
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    onChange: (Boolean) -> Unit,
+) {
+    val colors = BentoTheme.colors
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.textPrimary,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.textTertiary,
+                )
+            }
+        }
+        InkSwitch(checked = checked, onCheckedChange = onChange, contentDescription = label)
     }
 }
 
@@ -859,58 +1010,55 @@ private fun ManualRecordDialog(
     onDismiss: () -> Unit,
     onConfirm: (minutes: Int, daysBack: Int) -> Unit,
 ) {
-    var minutes by remember { mutableStateOf("25") }
+    var minutes by remember { mutableStateOf(25) }
     var daysBack by remember { mutableStateOf(0) }
-    val dayLabels = listOf("今天", "昨天", "前天")
-    val presets = listOf(15, 25, 45, 60, 90)
+    val dayLabels = remember { listOf("今天", "昨天", "前天") }
+    val presets = remember { listOf(15, 25, 45, 60, 90) }
 
     AppAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("补录专注") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("哪一天", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    dayLabels.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            selected = daysBack == index,
-                            onClick = { daysBack = index },
-                            shape = SegmentedButtonDefaults.itemShape(index, dayLabels.size),
-                        ) { Text(label) }
-                    }
-                }
+                DialogSectionLabel("哪一天")
+                LeafTabs(
+                    labels = dayLabels,
+                    selectedIndex = daysBack,
+                    onSelected = { daysBack = it },
+                )
 
-                Text("多久（分钟）", style = MaterialTheme.typography.labelLarge)
+                DialogSectionLabel("多久（分钟）", hint = "快捷点选或步进")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     presets.forEach { m ->
                         AppChip(
-                            selected = minutes == m.toString(),
-                            onClick = { minutes = m.toString() },
+                            selected = minutes == m,
+                            onClick = { minutes = m },
                             label = "$m",
                         )
                     }
                 }
-                OutlinedTextField(
+                OdometerStepper(
+                    label = "专注时长",
                     value = minutes,
-                    onValueChange = { raw -> minutes = raw.filter(Char::isDigit).take(4) },
-                    label = { Text("分钟") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    range = 1..600,
+                    step = 5,
+                    unit = "分钟",
+                    onValueChange = { minutes = it },
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Text(
                     text = "会记成一条已完成的专注，时长按你填的算。标签用当前选中的那个。",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = BentoTheme.colors.textTertiary,
                 )
             }
         },
         confirmButton = {
             TertiaryButton(
-                onClick = { onConfirm(minutes.toIntOrNull() ?: 0, daysBack) },
-                enabled = (minutes.toIntOrNull() ?: 0) > 0,
+                onClick = { onConfirm(minutes, daysBack) },
+                enabled = minutes > 0,
             ) { Text("补录") }
         },
-        dismissButton = { TertiaryButton(contentColor = MaterialTheme.colorScheme.onSurfaceVariant, onClick = onDismiss) { Text("取消") } },
+        dismissButton = { TertiaryButton(contentColor = BentoTheme.colors.textSecondary, onClick = onDismiss) { Text("取消") } },
     )
 }

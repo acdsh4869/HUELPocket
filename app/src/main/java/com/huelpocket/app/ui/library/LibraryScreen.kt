@@ -53,8 +53,7 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.QrScannerScreen
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
-import com.huelpocket.glassui.GlassIconButton
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import com.huelpocket.app.ui.components.PrimaryButton
@@ -160,7 +159,7 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
                             Text(
                                 "图书馆会话未建立成功，需要重新完成统一身份认证。",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
+                                color = BentoTheme.colors.textSecondary,
                             )
                             PrimaryButton(
                                 onClick = {

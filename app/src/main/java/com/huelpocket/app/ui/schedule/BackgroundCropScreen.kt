@@ -22,7 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.CircularProgressIndicator
+import com.huelpocket.bentoui.PaperFoldLoader
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -191,7 +191,7 @@ fun BackgroundCropScreen(
             if (bitmap == null) {
                 val err = loadError
                 if (err == null) {
-                    CircularProgressIndicator()
+                    PaperFoldLoader(size = 56.dp)
                 } else {
                     // 失败时必须说清楚，并给出可操作的建议（华为云相册是最常见的坑）
                     Text(

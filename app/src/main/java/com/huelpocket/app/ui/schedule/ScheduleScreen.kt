@@ -30,7 +30,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.CircularProgressIndicator
+import com.huelpocket.bentoui.PaperFoldLoader
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -60,9 +60,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.FileProvider
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.nav.DOCK_CLEARANCE
-import com.huelpocket.glassui.GlassLevel
-import com.huelpocket.glassui.GlassSurface
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.layout.fillMaxWidth
+import kotlin.math.abs
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -222,7 +224,7 @@ fun ScheduleScreen(
                         enabled = !state.refreshing,
                     ) {
                         if (state.refreshing) {
-                            CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                            PaperFoldLoader(size = 24.dp)
                         } else {
                             Icon(
                                 Icons.Filled.Refresh,
@@ -392,7 +394,7 @@ fun ScheduleScreen(
                         // 刷新
                         IconButton(onClick = { vm.refresh() }, enabled = !state.refreshing) {
                             if (state.refreshing) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp))
+                                PaperFoldLoader(size = 24.dp)
                             } else {
                                 Icon(
                                 Icons.Filled.Refresh,
@@ -721,30 +723,41 @@ private fun ScheduleGrid(
     }
 }
 
-/** 课程块：灰色玻璃卡；课程名两行省略 + 教室 + 教师，文字不溢出块外 */
+/** 课程块：柔和低饱和粉彩 Bento 瓷砖（带顶部 2.5dp 同色条），浅/深色双校准 */
 @Composable
 private fun CourseBlock(
     sessions: List<Session>,
     modifier: Modifier,
 ) {
-    GlassSurface(
-        modifier = modifier,
-        shape = GlassTheme.shapes.compact,
-        level = GlassLevel.Regular,
-        contentColor = GlassTheme.colors.textPrimary,
+    val isDark = BentoTheme.colors.isDark
+    val seed = sessions.firstOrNull()?.courseName.orEmpty()
+    val palette = rememberCourseTilePalette(seed, isDark)
+    val shape = RoundedCornerShape(10.dp)
+
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(palette.bg, shape),
         contentAlignment = Alignment.TopStart,
     ) {
+        // 顶部 2.5dp 精致色条
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(2.5.dp)
+                .background(palette.bar),
+        )
         Column(
-            Modifier.padding(5.dp),
+            Modifier.padding(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 5.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             sessions.forEach { session ->
                 Text(
                     session.courseName,
                     style = MaterialTheme.typography.labelSmall,
-                    color = GlassTheme.colors.textPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    lineHeight = 11.sp,
+                    color = palette.fg,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 11.5.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -752,9 +765,9 @@ private fun CourseBlock(
                     Text(
                         session.roomText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textSecondary,
-                        fontSize = 8.sp,
-                        lineHeight = 9.sp,
+                        color = palette.fg.copy(alpha = 0.82f),
+                        fontSize = 8.5.sp,
+                        lineHeight = 9.5.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -763,7 +776,7 @@ private fun CourseBlock(
                     Text(
                         session.teacherName,
                         style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textTertiary,
+                        color = palette.fg.copy(alpha = 0.68f),
                         fontSize = 8.sp,
                         lineHeight = 9.sp,
                         maxLines = 1,
@@ -771,6 +784,29 @@ private fun CourseBlock(
                     )
                 }
             }
+        }
+    }
+}
+
+private data class CourseTilePalette(val bg: Color, val fg: Color, val bar: Color)
+
+private fun rememberCourseTilePalette(seed: String, isDark: Boolean): CourseTilePalette {
+    val idx = abs(seed.hashCode()) % 5
+    return if (isDark) {
+        when (idx) {
+            0 -> CourseTilePalette(Color(0xFF3B82F6).copy(alpha = 0.22f), Color(0xFF93C5FD), Color(0xFF60A5FA))
+            1 -> CourseTilePalette(Color(0xFF10B981).copy(alpha = 0.20f), Color(0xFF6EE7B7), Color(0xFF34D399))
+            2 -> CourseTilePalette(Color(0xFFF59E0B).copy(alpha = 0.20f), Color(0xFFFCD34D), Color(0xFFFBBF24))
+            3 -> CourseTilePalette(Color(0xFFF43F5E).copy(alpha = 0.20f), Color(0xFFFDA4AF), Color(0xFFFB7185))
+            else -> CourseTilePalette(Color(0xFF6366F1).copy(alpha = 0.22f), Color(0xFFA5B4FC), Color(0xFF818CF8))
+        }
+    } else {
+        when (idx) {
+            0 -> CourseTilePalette(Color(0xFFEBF3FF), Color(0xFF1D4ED8), Color(0xFF3B82F6))
+            1 -> CourseTilePalette(Color(0xFFE7F7F2), Color(0xFF047857), Color(0xFF10B981))
+            2 -> CourseTilePalette(Color(0xFFFEF4E4), Color(0xFFB45309), Color(0xFFF59E0B))
+            3 -> CourseTilePalette(Color(0xFFFDEEEB), Color(0xFFBE123C), Color(0xFFF43F5E))
+            else -> CourseTilePalette(Color(0xFFEFEFFE), Color(0xFF4338CA), Color(0xFF6366F1))
         }
     }
 }

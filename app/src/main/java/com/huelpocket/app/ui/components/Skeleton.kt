@@ -33,7 +33,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.ui.theme.AppMotion
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
 
 /**
  * 骨架块：onSurface 8% 填充，透明度在 0.5 与 1 之间呼吸（不做扫光，省 GPU）。
@@ -42,7 +42,7 @@ import com.huelpocket.glassui.GlassTheme
 @Composable
 fun SkeletonBlock(
     modifier: Modifier = Modifier,
-    shape: Shape = GlassTheme.shapes.tag,
+    shape: Shape = BentoTheme.shapes.small,
 ) {
     val transition = rememberInfiniteTransition(label = "skeleton")
     val alpha by transition.animateFloat(
@@ -98,7 +98,7 @@ fun WashMachineSkeleton(modifier: Modifier = Modifier) {
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                SkeletonBlock(Modifier.size(40.dp), shape = GlassTheme.shapes.capsule)
+                SkeletonBlock(Modifier.size(40.dp), shape = BentoTheme.shapes.pill)
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SkeletonBlock(Modifier.fillMaxWidth(0.5f).height(14.dp))
                     SkeletonBlock(Modifier.fillMaxWidth(0.3f).height(12.dp))
@@ -120,7 +120,7 @@ fun ScheduleSkeleton(modifier: Modifier = Modifier) {
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             repeat(7) {
-                SkeletonBlock(Modifier.weight(1f).height(32.dp), shape = GlassTheme.shapes.compact)
+                SkeletonBlock(Modifier.weight(1f).height(32.dp), shape = BentoTheme.shapes.small)
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -144,5 +144,5 @@ fun ScheduleSkeleton(modifier: Modifier = Modifier) {
 
 @Composable
 private fun ScheduleSkeletonCell(heightDp: Int) {
-    SkeletonBlock(Modifier.fillMaxWidth().height(heightDp.dp), shape = GlassTheme.shapes.compact)
+    SkeletonBlock(Modifier.fillMaxWidth().height(heightDp.dp), shape = BentoTheme.shapes.small)
 }

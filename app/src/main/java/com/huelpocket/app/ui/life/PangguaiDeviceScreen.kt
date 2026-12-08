@@ -42,8 +42,9 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
-import com.huelpocket.glassui.GlassIconButton
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoIconButton
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldLoader
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -283,7 +284,7 @@ fun PangguaiDeviceScreen(
                 Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                GlassIconButton(onClick = onBack) {
+                BentoIconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
                 Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
@@ -291,17 +292,17 @@ fun PangguaiDeviceScreen(
                     Text(
                         "选好时长点「付款」，会弹出胖乖官方收银台",
                         style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textSecondary,
+                        color = BentoTheme.colors.textSecondary,
                     )
                 }
                 IconButton(onClick = { vm.refresh(context) }, enabled = !state.loading) {
                     if (state.loading) {
-                        CircularProgressIndicator(modifier = Modifier.height(18.dp))
+                        PaperFoldLoader(size = 24.dp)
                     } else {
                         Icon(
                             Icons.Filled.Refresh,
                             contentDescription = "刷新",
-                            tint = GlassTheme.colors.textSecondary,
+                            tint = BentoTheme.colors.textSecondary,
                         )
                     }
                 }
@@ -328,7 +329,7 @@ fun PangguaiDeviceScreen(
                             Text(
                                 state.message.orEmpty(),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
+                                color = BentoTheme.colors.textSecondary,
                             )
                             PrimaryButton(onClick = onScanAgain) {
                                 Text("重新扫码")
@@ -347,7 +348,7 @@ fun PangguaiDeviceScreen(
                             Text(
                                 "对准洗衣机上的二维码，选好时长后到胖乖里付款启动。",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
+                                color = BentoTheme.colors.textSecondary,
                             )
                             PrimaryButton(onClick = onScanAgain) {
                                 Text("扫码")
@@ -372,16 +373,16 @@ fun PangguaiDeviceScreen(
                                 Text(
                                     "设备号 " + device.goodsId,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = GlassTheme.colors.textTertiary,
+                                    color = BentoTheme.colors.textTertiary,
                                 )
                             }
                             Text(
                                 statusText(state),
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = when {
-                                    state.remainSeconds > 0 -> GlassTheme.colors.accent
-                                    state.offline -> GlassTheme.colors.textTertiary
-                                    else -> GlassTheme.colors.textPrimary
+                                    state.remainSeconds > 0 -> BentoTheme.colors.accent
+                                    state.offline -> BentoTheme.colors.textTertiary
+                                    else -> BentoTheme.colors.textPrimary
                                 },
                             )
                         }
@@ -393,7 +394,7 @@ fun PangguaiDeviceScreen(
                             Text(
                                 "洗衣时长",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = GlassTheme.colors.textTertiary,
+                                color = BentoTheme.colors.textTertiary,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                             )
                             when {
@@ -401,7 +402,7 @@ fun PangguaiDeviceScreen(
                                     Text(
                                         "登录胖乖后这里会显示可选时长和价格",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = GlassTheme.colors.textSecondary,
+                                        color = BentoTheme.colors.textSecondary,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                 }
@@ -409,7 +410,7 @@ fun PangguaiDeviceScreen(
                                     Text(
                                         "官方暂未返回可选时长，请直接在胖乖内扫码选择",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = GlassTheme.colors.textSecondary,
+                                        color = BentoTheme.colors.textSecondary,
                                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                                     )
                                 }
@@ -435,13 +436,13 @@ fun PangguaiDeviceScreen(
                                                 Text(
                                                     "${mins} 分钟",
                                                     style = MaterialTheme.typography.labelSmall,
-                                                    color = GlassTheme.colors.textSecondary,
+                                                    color = BentoTheme.colors.textSecondary,
                                                 )
                                             }
                                             Text(
                                                 if (sku.priceYuan > 0) "¥%.2f".format(sku.priceYuan) else "—",
                                                 style = MaterialTheme.typography.titleMedium,
-                                                color = GlassTheme.colors.accent,
+                                                color = BentoTheme.colors.accent,
                                             )
                                             // 时长就是本地倒计时的依据，点这里改（独立按钮，不触发选中）
                                             TertiaryButton(onClick = { editingMode = sku.name }) {
@@ -458,7 +459,7 @@ fun PangguaiDeviceScreen(
                         Text(
                             n,
                             style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textSecondary,
+                            color = BentoTheme.colors.textSecondary,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         )
                     }
@@ -501,7 +502,7 @@ fun PangguaiDeviceScreen(
                         "点「付款」会用官方接口下单，并弹出胖乖官方收银台（微信/支付宝/银联都在里面）；" +
                             "收银台只有 25 秒有效期，超时需重新付款。付完回来会按所选模式的时长自动倒计时。",
                         style = MaterialTheme.typography.bodySmall,
-                        color = GlassTheme.colors.textTertiary,
+                        color = BentoTheme.colors.textTertiary,
                     )
                 }
             }

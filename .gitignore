@@ -6,7 +6,7 @@
 /.idea/
 .DS_Store
 /build
-glass-ui/build/
+bento-ui/build/
 /captures
 .externalNativeBuild
 .cxx

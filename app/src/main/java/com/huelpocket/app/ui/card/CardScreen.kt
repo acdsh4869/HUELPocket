@@ -42,7 +42,8 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.ecard.SynjonesClient
-import com.huelpocket.glassui.GlassTheme
+import com.huelpocket.bentoui.BentoTheme
+import com.huelpocket.bentoui.PaperFoldLoader
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -317,7 +318,7 @@ fun LifeCardSection(
                             if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
                             else "首次使用请去官方页登录一次，之后自动同步余额。",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = GlassTheme.colors.textSecondary,
+                            color = BentoTheme.colors.textSecondary,
                         )
                         PrimaryButton(
                             onClick = onOpenWeb,
@@ -336,7 +337,7 @@ fun LifeCardSection(
                             Text(
                                 "项目",
                                 style = MaterialTheme.typography.labelMedium,
-                                color = GlassTheme.colors.textTertiary,
+                                color = BentoTheme.colors.textTertiary,
                                 modifier = Modifier.weight(1f),
                             )
                             val updated = state.updatedAt?.let {
@@ -347,16 +348,16 @@ fun LifeCardSection(
                             Text(
                                 updated,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = GlassTheme.colors.textTertiary,
+                                color = BentoTheme.colors.textTertiary,
                             )
                             IconButton(onClick = { vm.refresh() }, enabled = !state.loading) {
                                 if (state.loading) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp))
+                                    PaperFoldLoader(size = 24.dp)
                                 } else {
                                     Icon(
                                         Icons.Filled.Refresh,
                                         contentDescription = "刷新",
-                                        tint = GlassTheme.colors.textSecondary,
+                                        tint = BentoTheme.colors.textSecondary,
                                     )
                                 }
                             }
@@ -382,7 +383,7 @@ fun LifeCardSection(
                                 Text(
                                     "数据可能延迟（展示的是上次查询结果）",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = GlassTheme.colors.textTertiary,
+                                    color = BentoTheme.colors.textTertiary,
                                 )
                             }
                             if (state.needsRelogin) {
@@ -390,7 +391,7 @@ fun LifeCardSection(
                                 Text(
                                     "会话已过期，余额为缓存数据；去官方页登录一次即可恢复",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = GlassTheme.colors.textSecondary,
+                                    color = BentoTheme.colors.textSecondary,
                                 )
                             } else if (state.lastQueryFailed) {
                                 Row(
@@ -400,7 +401,7 @@ fun LifeCardSection(
                                     Text(
                                         state.message ?: "查询失败",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = GlassTheme.colors.textSecondary,
+                                        color = BentoTheme.colors.textSecondary,
                                         modifier = Modifier.weight(1f),
                                     )
                                     TertiaryButton(
@@ -421,7 +422,7 @@ fun LifeCardSection(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 style = MaterialTheme.typography.bodySmall,
-                color = GlassTheme.colors.textSecondary,
+                color = BentoTheme.colors.textSecondary,
             )
         }
 
@@ -450,13 +451,13 @@ private fun NavRow(icon: ImageVector, label: String, onClick: () -> Unit) {
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            color = GlassTheme.colors.textPrimary,
+            color = BentoTheme.colors.textPrimary,
             modifier = Modifier.weight(1f),
         )
         Text(
             "›",
             style = MaterialTheme.typography.titleMedium,
-            color = GlassTheme.colors.textTertiary,
+            color = BentoTheme.colors.textTertiary,
         )
     }
 }
@@ -478,20 +479,20 @@ private fun StatusRowWithLogout(label: String, value: String, onClick: () -> Uni
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            color = GlassTheme.colors.textSecondary,
+            color = BentoTheme.colors.textSecondary,
             modifier = Modifier.weight(1f),
         )
         Text(
             value,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
-            color = GlassTheme.colors.textPrimary,
+            color = BentoTheme.colors.textPrimary,
         )
         IconButton(onClick = onClick) {
             Icon(
                 Icons.AutoMirrored.Filled.Logout,
                 contentDescription = "清除登录",
-                tint = GlassTheme.colors.textTertiary,
+                tint = BentoTheme.colors.textTertiary,
                 modifier = Modifier.size(22.dp),
             )
         }
@@ -504,7 +505,7 @@ internal fun EntryIcon(icon: ImageVector) {
     Icon(
         icon,
         contentDescription = null,
-        tint = GlassTheme.colors.accent,
+        tint = BentoTheme.colors.accent,
         modifier = Modifier.size(22.dp),
     )
 }
@@ -521,14 +522,14 @@ private fun TableRow(label: String, value: String) {
         Text(
             label,
             style = MaterialTheme.typography.bodyLarge,
-            color = GlassTheme.colors.textSecondary,
+            color = BentoTheme.colors.textSecondary,
             modifier = Modifier.weight(1f),
         )
         Text(
             value,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
-            color = GlassTheme.colors.textPrimary,
+            color = BentoTheme.colors.textPrimary,
         )
     }
 }
@@ -540,6 +541,6 @@ private fun TableDivider() {
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .height(0.5.dp)
-            .background(GlassTheme.colors.textTertiary.copy(alpha = 0.25f)),
+            .background(BentoTheme.colors.textTertiary.copy(alpha = 0.25f)),
     )
 }

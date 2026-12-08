@@ -120,7 +120,7 @@ ksp {
 }
 
 dependencies {
-    implementation(project(":glass-ui"))
+    implementation(project(":bento-ui"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -142,6 +142,9 @@ dependencies {
 
     // Material You 配色生成（由种子色算出整套 M3 浅/深配色，见 ui/theme/MaterialYouScheme.kt）
     implementation(libs.material.color.utilities)
+    constraints {
+        implementation("dev.drewhamilton.poko:poko-annotations:0.17.2")
+    }
 
     // 网络（不用 Retrofit：接口少，且 CAS 登录的 POST 走 query string，裸 OkHttp 更直接）
     implementation(libs.okhttp)

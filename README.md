@@ -41,9 +41,9 @@ HUEL 校园助手（Android，非官方）
 **系统**
 
 - **应用内更新**：自动检查 GitHub Releases，发现新版本给红点与更新弹窗（蓝奏云镜像 + GitHub 双下载入口），可"不再提醒"
-- **主题与深色模式**：灰玻璃质感默认，深浅色自适应，另有「暖米」暖色配色与可选配色（支持 Material You 动态取色）；标题可切换为思源宋体衬线
+- **主题与深色模式**：现代清爽 Bento 设计系统 + 柔雾氛围壁纸默认开启，支持 Hue Orbit 12 档 OKLCH 色环调色、深浅色自适应与 Material You 动态取色；标题默认采用思源宋体衬线（可切换）
 - **节次时间与开学日期**：13 节作息可改，教学周起点可确认
-- **手势与导航**：底部 dock 选中胶囊 + 页面横滑切 tab；非总览页按返回键先回总览
+- **手势与导航**：紧致悬浮液态透镜底部 Dock 与 4 Tab `HorizontalPager` 双向 1:1 跟手切换；非总览页按返回键先回总览
 
 ## 下载安装
 
@@ -95,14 +95,14 @@ app/src/main/java/com/huelpocket/app/
 └── ui/              Compose 界面：today / schedule / focus / study / life / card /
                      campus / widget（桌面小组件）/ login / about / settings / nav
 
-glass-ui/            玻璃质感设计系统：磨砂卡片、dock、配色 token
+bento-ui/            现代 Bento 设计系统：OKLCH 主题引擎、InkSwitch、LiquidLensDock、PaperFoldLoader、HueOrbitPicker
 ```
 
 ## 技术栈
 
 | 方面 | 选型 |
 | --- | --- |
-| 语言 / UI | Kotlin 2.0 + Jetpack Compose + Material 3（Material You 动态取色 + 自研 glass-ui 质感层） |
+| 语言 / UI | Kotlin 2.0 + Jetpack Compose + 自研 bento-ui 设计系统（OKLCH 色彩引擎 + Material 3 桥接） |
 | 依赖注入 | **手写**（`core/AppGraph.kt`）—— 依赖不多，DI 框架收益为负 |
 | 网络 | OkHttp + kotlinx.serialization（**不用 Retrofit**：接口少，裸 OkHttp 更直接） |
 | 本地存储 | Room（课表 / 专注）、DataStore（偏好）、EncryptedSharedPreferences + Tink（令牌） |

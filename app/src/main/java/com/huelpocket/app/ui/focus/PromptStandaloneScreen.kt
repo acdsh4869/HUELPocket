@@ -13,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 
 import androidx.compose.runtime.Composable
@@ -49,6 +48,8 @@ import com.huelpocket.app.ui.components.SecondaryButton
 import com.huelpocket.app.ui.components.TertiaryButton
 import com.huelpocket.app.ui.components.AppAlertDialog
 import com.huelpocket.app.ui.components.AppTopBar
+import com.huelpocket.bentoui.OdometerStepper
+import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 
@@ -70,9 +71,9 @@ fun PromptStandaloneScreen(
     val guard by vm.promptGuard.collectAsStateWithLifecycle()
     val rp = ui.prefs.randomPrompts
 
-    var duration by remember { mutableStateOf("90") }
-    var rpMin by remember { mutableStateOf(rp.minMinutes.toString()) }
-    var rpMax by remember { mutableStateOf(rp.maxMinutes.toString()) }
+    var duration by remember { mutableStateOf(90) }
+    var rpMin by remember { mutableStateOf(rp.minMinutes.coerceIn(1, 60)) }
+    var rpMax by remember { mutableStateOf(rp.maxMinutes.coerceIn(1, 90)) }
     var sound by remember { mutableStateOf(FocusPromptSound.of(rp.soundId)) }
     var helpOpen by remember { mutableStateOf(false) }
     var conflict by remember { mutableStateOf<StartResult.Conflict?>(null) }
@@ -84,6 +85,7 @@ fun PromptStandaloneScreen(
     val scrollBehavior = TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(scrollBehavior.nestedScrollConnection),
+        containerColor = Color.Transparent,
         topBar = {
             AppTopBar(
                 title = "随机提示音",
@@ -102,12 +104,36 @@ fun PromptStandaloneScreen(
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text("本次时长（分钟）", style = MaterialTheme.typography.labelLarge)
-                    NumberField("时长", duration, Modifier.fillMaxWidth()) { duration = it }
+                    OdometerStepper(
+                        label = "运行时长",
+                        value = duration,
+                        range = 5..360,
+                        step = 5,
+                        unit = "分钟",
+                        onValueChange = { duration = it },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
 
                     Text("随机间隔（分钟）", style = MaterialTheme.typography.labelLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        NumberField("最短", rpMin, Modifier.weight(1f)) { rpMin = it }
-                        NumberField("最长", rpMax, Modifier.weight(1f)) { rpMax = it }
+                        OdometerStepper(
+                            label = "最短",
+                            value = rpMin,
+                            range = 1..60,
+                            step = 1,
+                            unit = "分钟",
+                            onValueChange = { rpMin = it },
+                            modifier = Modifier.weight(1f),
+                        )
+                        OdometerStepper(
+                            label = "最长",
+                            value = rpMax,
+                            range = 1..90,
+                            step = 1,
+                            unit = "分钟",
+                            onValueChange = { rpMax = it },
+                            modifier = Modifier.weight(1f),
+                        )
                     }
 
                     Text("提示音", style = MaterialTheme.typography.labelLarge)
@@ -151,9 +177,9 @@ fun PromptStandaloneScreen(
                         if (!running) {
                             PrimaryButton(
                                 onClick = {
-                                    val dur = duration.toIntOrNull() ?: -1
-                                    val lo = rpMin.toIntOrNull() ?: -1
-                                    val hi = rpMax.toIntOrNull() ?: -1
+                                    val dur = duration
+                                    val lo = rpMin
+                                    val hi = rpMax
                                     if (dur < 1 || lo < 1 || hi < lo || lo >= dur) {
                                         invalid = true
                                         return@PrimaryButton
@@ -254,11 +280,11 @@ fun PromptStandaloneScreen(
                     vm.stopStandalonePrompt()
                     conflict = null
                     // 替换后重试一次开始
-                    val dur = duration.toIntOrNull() ?: 90
+                    val dur = duration
                     val config = RandomPromptConfig(
                         enabled = true,
-                        minMinutes = rpMin.toIntOrNull() ?: 3,
-                        maxMinutes = rpMax.toIntOrNull() ?: 8,
+                        minMinutes = rpMin,
+                        maxMinutes = rpMax,
                         soundId = sound.stableId,
                     )
                     vm.startStandalone(dur, config, onConflict = { conflict = it })

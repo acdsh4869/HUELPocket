@@ -46,6 +46,7 @@ import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.WeekMode
 import com.huelpocket.app.ui.components.TertiaryButton
 import com.huelpocket.app.ui.components.AppAlertDialog
+import com.huelpocket.bentoui.OdometerStepper
 
 /** 快捷名称：学生最常加的那几类 */
 private val QUICK_NAMES = listOf("自习", "实验", "复习", "作业", "论文", "社团")
@@ -243,8 +244,23 @@ fun PlanEditDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    WeekNumberField("从", weekFrom, Modifier.weight(1f)) { weekFrom = it }
-                    WeekNumberField("到", weekTo, Modifier.weight(1f)) { weekTo = it }
+                    val weekRange = firstWeek..maxOf(lastWeek, 25)
+                    OdometerStepper(
+                        label = "开始周",
+                        value = (weekFrom.toIntOrNull() ?: firstWeek).coerceIn(weekRange),
+                        range = weekRange,
+                        unit = "周",
+                        onValueChange = { weekFrom = it.toString() },
+                        modifier = Modifier.weight(1f),
+                    )
+                    OdometerStepper(
+                        label = "结束周",
+                        value = (weekTo.toIntOrNull() ?: lastWeek).coerceIn(weekRange),
+                        range = weekRange,
+                        unit = "周",
+                        onValueChange = { weekTo = it.toString() },
+                        modifier = Modifier.weight(1f),
+                    )
                 }
                 Text(
                     text = if (!rangeOk) {
