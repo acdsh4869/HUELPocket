@@ -17,6 +17,7 @@ import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 
 /** 课程格里显示哪些内容（老师不在这里显示：点开课程详情能看到，格子太小放不下） */
 enum class CourseTextMode {
@@ -149,12 +150,9 @@ enum class ThemeStyle {
 }
 
 /**
- * 全应用调色盘 / 取色来源（共 12 套，4×3 网格排布，与 [ThemeStyle] 正交组合）。
+ * 全应用调色盘 / 取色来源（共 13 套：[DYNAMIC] 为独立跟随系统壁纸开关，其余 12 套为精选色盘）。
  *
- * 排布顺序：
- * - 第 1 行：中性灰 / 跟随壁纸 / 北欧霜蓝 / 暗夜靛紫
- * - 第 2 行：陶土橙 / 勃艮第酒红 / 流光黑金 / 拿铁棕
- * - 第 3 行：紫罗兰 / 松柏绿 / 海盐青 / 烟灰粉
+ * 12 色珠转盘顺序见 [CURATED_WHEEL_ORDER]。
  */
 enum class ColorPalette(val seedArgb: Int?) {
     /** 中性灰（默认，延续原灰玻璃黑白高级感） */
@@ -184,6 +182,9 @@ enum class ColorPalette(val seedArgb: Int?) {
     /** 紫罗兰（老版经典紫 #6750A4） */
     PURPLE(0xFF6750A4.toInt()),
 
+    /** 青苔鼠尾草（低饱和暖黄绿，桥接流光黑金与松柏绿的 88° 自然调） */
+    SAGE_GREEN(0xFF566B3B.toInt()),
+
     /** 松柏绿（老版经典绿 #2E7D32） */
     GREEN(0xFF2E7D32.toInt()),
 
@@ -191,7 +192,25 @@ enum class ColorPalette(val seedArgb: Int?) {
     TEAL(0xFF00838F.toInt()),
 
     /** 烟灰粉（参考 Rosé Pine Dawn / Main 干枯玫瑰莫兰迪粉灰） */
-    ROSE_PINE(0xFF9E4B63.toInt()),
+    ROSE_PINE(0xFF9E4B63.toInt());
+
+    companion object {
+        /** 12 颗精选色珠按色相与冷暖过渡的顺时针排布（不含 [DYNAMIC]）。 */
+        val CURATED_WHEEL_ORDER: List<ColorPalette> = listOf(
+            NEUTRAL,
+            CLAUDE_CLAY,
+            MOCHA_BROWN,
+            LAMBORGHINI_GOLD,
+            SAGE_GREEN,
+            GREEN,
+            TEAL,
+            NORD_BLUE,
+            LINEAR_INDIGO,
+            PURPLE,
+            ROSE_PINE,
+            BURGUNDY_RED,
+        )
+    }
 }
 
 /**
@@ -239,6 +258,20 @@ internal fun resolveThemeSelection(
     return style to palette
 }
 
+/**
+ * 「柔雾氛围壁纸层」的默认浓淡（65%）。
+ *
+ * 取值区间统一夹紧到 [AMBIENT_WALLPAPER_INTENSITY_MIN]..[AMBIENT_WALLPAPER_INTENSITY_MAX]：
+ * 下限保证「开了就看得见」，上限保证「最浓也不会糊住正文对比度」。
+ */
+const val DEFAULT_AMBIENT_WALLPAPER_INTENSITY = 0.65f
+
+/** 氛围壁纸浓淡下限（再淡就等于没开）。 */
+const val AMBIENT_WALLPAPER_INTENSITY_MIN = 0.25f
+
+/** 氛围壁纸浓淡上限（再浓就会压到正文对比度）。 */
+const val AMBIENT_WALLPAPER_INTENSITY_MAX = 1.0f
+
 data class UiPrefs(
     /** 是否显示周六周日（关掉就是只显示工作日 5 列，列宽更宽、字更大） */
     val showWeekend: Boolean = true,
@@ -259,6 +292,10 @@ data class UiPrefs(
     val themeStyle: ThemeStyle = ThemeStyle.LIQUID_GLASS,
     /** 调色盘（默认中性灰） */
     val colorPalette: ColorPalette = ColorPalette.NEUTRAL,
+    /** 上一次选中的固定精选色盘（关闭「跟随系统壁纸」后无损恢复） */
+    val lastStaticPalette: ColorPalette = ColorPalette.NEUTRAL,
+    /** 页面顶部日期与大标题是否启用衬线体 */
+    val serifHeadlines: Boolean = false,
     /** 深浅色（默认跟随系统） */
     val darkMode: DarkMode = DarkMode.SYSTEM,
     /**
@@ -284,6 +321,10 @@ data class UiPrefs(
     val classReminderEnabled: Boolean = false,
     /** 提前多少分钟提醒（合法 5..60，默认 15） */
     val classReminderLeadMinutes: Int = 15,
+    /** 柔雾氛围壁纸层开关（默认开启：让玻璃卡片后面有一层随主题色联动的柔光） */
+    val ambientWallpaper: Boolean = true,
+    /** 氛围壁纸浓淡（0.25..1.0，默认 [DEFAULT_AMBIENT_WALLPAPER_INTENSITY]） */
+    val ambientWallpaperIntensity: Float = DEFAULT_AMBIENT_WALLPAPER_INTENSITY,
 ) {
     /** 当前可见的首页模块：按自定义顺序过滤掉隐藏项 */
     val visibleHomeModules: List<HomeModule>
@@ -315,9 +356,100 @@ data class UiPrefs(
 
 private val Context.uiPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "ui_prefs")
 
+/**
+ * 冷启动主题镜像（同步 SharedPreferences）。
+ *
+ * 为什么需要它：DataStore 是**异步**的，第一帧永远读不到它 —— 以前冷启动会先拿
+ * `UiPrefs()` 的默认值渲染一帧中性灰，再跳变到用户真正的主题，也就是"灰闪"。
+ * 这里把**只影响首帧配色**的 7 个键同步镜像一份到 SharedPreferences（读取 < 1ms），
+ * [MainActivity] 在 `setContent` 之前就能拿到真实主题，连原生 window 底色都能对上。
+ */
+private const val BOOT_CACHE_NAME = "ui_prefs_boot_cache"
+
 class UiPrefsStore(context: Context) {
 
     private val store = context.applicationContext.uiPrefsStore
+
+    /** 同步镜像的宿主：只在主线程读一次，写入用 apply() 异步落盘 */
+    private val bootCache = context.applicationContext
+        .getSharedPreferences(BOOT_CACHE_NAME, Context.MODE_PRIVATE)
+
+    /**
+     * 同步读取首帧需要的主题快照（7 个键，< 1ms）。
+     *
+     * 全新安装时这几个键都不存在 —— 每个键各自回落到默认值，等价于 [UiPrefs] 的默认主题，
+     * 不会崩也不会拿到半套设置。
+     */
+    fun readBootSnapshot(): UiPrefs {
+        val (style, palette) = resolveThemeSelection(
+            rawStyle = bootCache.getString(BOOT_KEY_THEME_STYLE, null),
+            rawPalette = bootCache.getString(BOOT_KEY_COLOR_PALETTE, null),
+            legacyPreset = null,
+        )
+        val lastStatic = bootCache.getString(BOOT_KEY_LAST_STATIC_PALETTE, null)
+            ?.let(::parseColorPaletteAlias)
+            ?.takeIf { it != ColorPalette.DYNAMIC }
+            ?: palette.takeIf { it != ColorPalette.DYNAMIC }
+            ?: ColorPalette.NEUTRAL
+        val dark = bootCache.getString(BOOT_KEY_DARK_MODE, null)
+            ?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
+            ?: DarkMode.SYSTEM
+        val serif = bootCache.getBoolean(BOOT_KEY_SERIF_HEADLINES, false)
+        // 氛围壁纸也属于「首帧就该对上」的键：否则冷启动会先画一层没有柔光的纯色背景，
+        // 再跳变成有柔光的，视觉上就是一次"背景闪一下"。
+        val ambient = bootCache.getBoolean(BOOT_KEY_AMBIENT_WALLPAPER, true)
+        val ambientIntensity = bootCache
+            .getFloat(BOOT_KEY_AMBIENT_WALLPAPER_INTENSITY, DEFAULT_AMBIENT_WALLPAPER_INTENSITY)
+            .coerceIn(AMBIENT_WALLPAPER_INTENSITY_MIN, AMBIENT_WALLPAPER_INTENSITY_MAX)
+        return UiPrefs(
+            themeStyle = style,
+            colorPalette = palette,
+            lastStaticPalette = lastStatic,
+            darkMode = dark,
+            serifHeadlines = serif,
+            ambientWallpaper = ambient,
+            ambientWallpaperIntensity = ambientIntensity,
+        )
+    }
+
+    /** 把主题相关的 7 个键镜像到同步缓存；只在值真的变了时才写，避免每次 flow 都落盘。 */
+    private fun mirrorBootSnapshot(prefs: UiPrefs) {
+        val palette = prefs.colorPalette.name
+        val lastStatic = prefs.lastStaticPalette.name
+        val style = prefs.themeStyle.name
+        val dark = prefs.darkMode.name
+        val serif = prefs.serifHeadlines
+        val ambient = prefs.ambientWallpaper
+        val ambientIntensity = prefs.ambientWallpaperIntensity.coerceIn(
+            AMBIENT_WALLPAPER_INTENSITY_MIN,
+            AMBIENT_WALLPAPER_INTENSITY_MAX,
+        )
+        if (bootCache.getString(BOOT_KEY_COLOR_PALETTE, null) == palette &&
+            bootCache.getString(BOOT_KEY_LAST_STATIC_PALETTE, null) == lastStatic &&
+            bootCache.getString(BOOT_KEY_THEME_STYLE, null) == style &&
+            bootCache.getString(BOOT_KEY_DARK_MODE, null) == dark &&
+            bootCache.getBoolean(BOOT_KEY_SERIF_HEADLINES, false) == serif &&
+            bootCache.getBoolean(BOOT_KEY_AMBIENT_WALLPAPER, true) == ambient &&
+            bootCache.getFloat(BOOT_KEY_AMBIENT_WALLPAPER_INTENSITY, DEFAULT_AMBIENT_WALLPAPER_INTENSITY) ==
+            ambientIntensity
+        ) {
+            return
+        }
+        bootCache.edit()
+            .putString(BOOT_KEY_THEME_STYLE, style)
+            .putString(BOOT_KEY_COLOR_PALETTE, palette)
+            .putString(BOOT_KEY_LAST_STATIC_PALETTE, lastStatic)
+            .putString(BOOT_KEY_DARK_MODE, dark)
+            .putBoolean(BOOT_KEY_SERIF_HEADLINES, serif)
+            .putBoolean(BOOT_KEY_AMBIENT_WALLPAPER, ambient)
+            .putFloat(BOOT_KEY_AMBIENT_WALLPAPER_INTENSITY, ambientIntensity)
+            .apply()
+    }
+
+    /** 写完设置后从 DataStore 回读一次（已含 [mirrorBootSnapshot]）把同步缓存对齐。 */
+    private suspend fun mirrorCurrentPrefs() {
+        mirrorBootSnapshot(flow.first())
+    }
 
     val flow: Flow<UiPrefs> = store.data.map { p ->
         val (resolvedStyle, resolvedPalette) = resolveThemeSelection(
@@ -342,6 +474,12 @@ class UiPrefsStore(context: Context) {
             energyPricePerKwh = p[KEY_ENERGY_PRICE] ?: 0.568f,
             themeStyle = resolvedStyle,
             colorPalette = resolvedPalette,
+            lastStaticPalette = p[KEY_LAST_STATIC_PALETTE]
+                ?.let(::parseColorPaletteAlias)
+                ?.takeIf { it != ColorPalette.DYNAMIC }
+                ?: resolvedPalette.takeIf { it != ColorPalette.DYNAMIC }
+                ?: ColorPalette.NEUTRAL,
+            serifHeadlines = p[KEY_SERIF_HEADLINES] ?: false,
             darkMode = p[KEY_DARK_MODE]?.let { runCatching { DarkMode.valueOf(it) }.getOrNull() }
                 ?: DarkMode.SYSTEM,
             lightRoomLabel = p[KEY_LIGHT_ROOM_LABEL]?.takeIf { it.isNotBlank() },
@@ -351,8 +489,15 @@ class UiPrefsStore(context: Context) {
             hiddenHomeModules = parseHiddenHomeModules(p[KEY_HIDDEN_HOME_MODULES]),
             classReminderEnabled = p[KEY_CLASS_REMINDER_ENABLED] ?: false,
             classReminderLeadMinutes = (p[KEY_CLASS_REMINDER_LEAD_MINUTES] ?: 15).coerceIn(5, 60),
+            ambientWallpaper = p[KEY_AMBIENT_WALLPAPER] ?: true,
+            ambientWallpaperIntensity = (p[KEY_AMBIENT_WALLPAPER_INTENSITY]
+                ?: DEFAULT_AMBIENT_WALLPAPER_INTENSITY)
+                .coerceIn(AMBIENT_WALLPAPER_INTENSITY_MIN, AMBIENT_WALLPAPER_INTENSITY_MAX),
         )
     }
+        // 老用户升级：第一次跑 flow 就把 DataStore 里的真实主题镜像进同步缓存，
+        // 下次冷启动立刻生效，不需要用户去改一次设置。
+        .onEach { mirrorBootSnapshot(it) }
 
     // ── 上课前提醒 ──────────────────────────────────────────────────
 
@@ -415,16 +560,57 @@ class UiPrefsStore(context: Context) {
         if (p[KEY_COLOR_PALETTE] == null) {
             p[KEY_COLOR_PALETTE] = migrateLegacyThemePreset(p[KEY_THEME_PRESET]).second.name
         }
-    }
+    }.also { mirrorCurrentPrefs() }
 
     suspend fun setColorPalette(v: ColorPalette) = store.edit { p ->
         p[KEY_COLOR_PALETTE] = v.name
+        if (v != ColorPalette.DYNAMIC) {
+            p[KEY_LAST_STATIC_PALETTE] = v.name
+        }
         if (p[KEY_THEME_STYLE] == null) {
             p[KEY_THEME_STYLE] = migrateLegacyThemePreset(p[KEY_THEME_PRESET]).first.name
         }
-    }
+    }.also { mirrorCurrentPrefs() }
+
+    /** 独立开关「跟随系统壁纸」：开启切到 DYNAMIC，关闭无损恢复上次选中的精选色盘。 */
+    suspend fun setDynamicWallpaper(enabled: Boolean) = store.edit { p ->
+        val fallbackStatic = p[KEY_LAST_STATIC_PALETTE]
+            ?.let(::parseColorPaletteAlias)
+            ?.takeIf { it != ColorPalette.DYNAMIC }
+            ?: p[KEY_COLOR_PALETTE]
+                ?.let(::parseColorPaletteAlias)
+                ?.takeIf { it != ColorPalette.DYNAMIC }
+            ?: ColorPalette.NEUTRAL
+        if (enabled) {
+            p[KEY_LAST_STATIC_PALETTE] = fallbackStatic.name
+            p[KEY_COLOR_PALETTE] = ColorPalette.DYNAMIC.name
+        } else {
+            p[KEY_COLOR_PALETTE] = fallbackStatic.name
+        }
+        if (p[KEY_THEME_STYLE] == null) {
+            p[KEY_THEME_STYLE] = migrateLegacyThemePreset(p[KEY_THEME_PRESET]).first.name
+        }
+    }.also { mirrorCurrentPrefs() }
+
+    suspend fun setSerifHeadlines(enabled: Boolean) = store.edit { p ->
+        p[KEY_SERIF_HEADLINES] = enabled
+    }.also { mirrorCurrentPrefs() }
+
+    /** 柔雾氛围壁纸层总开关；同步镜像首帧缓存，冷启动背景一次到位不闪。 */
+    suspend fun setAmbientWallpaper(enabled: Boolean) = store.edit { p ->
+        p[KEY_AMBIENT_WALLPAPER] = enabled
+    }.also { mirrorCurrentPrefs() }
+
+    /** 氛围壁纸浓淡：写入即夹紧到 0.25..1.0，界面怎么拖都不会落库成非法值。 */
+    suspend fun setAmbientWallpaperIntensity(intensity: Float) = store.edit { p ->
+        p[KEY_AMBIENT_WALLPAPER_INTENSITY] = intensity.coerceIn(
+            AMBIENT_WALLPAPER_INTENSITY_MIN,
+            AMBIENT_WALLPAPER_INTENSITY_MAX,
+        )
+    }.also { mirrorCurrentPrefs() }
 
     suspend fun setDarkMode(v: DarkMode) = store.edit { p -> p[KEY_DARK_MODE] = v.name }
+        .also { mirrorCurrentPrefs() }
 
     /**
      * 写**其中一路**的房间可读名。
@@ -524,7 +710,13 @@ class UiPrefsStore(context: Context) {
         val KEY_THEME_PRESET = stringPreferencesKey("theme_preset")
         val KEY_THEME_STYLE = stringPreferencesKey("theme_style")
         val KEY_COLOR_PALETTE = stringPreferencesKey("color_palette")
+        val KEY_LAST_STATIC_PALETTE = stringPreferencesKey("last_static_palette")
+        val KEY_SERIF_HEADLINES = booleanPreferencesKey("serif_headlines")
         val KEY_DARK_MODE = stringPreferencesKey("dark_mode")
+
+        /** 柔雾氛围壁纸层：开关 + 浓淡 */
+        val KEY_AMBIENT_WALLPAPER = booleanPreferencesKey("ambient_wallpaper")
+        val KEY_AMBIENT_WALLPAPER_INTENSITY = floatPreferencesKey("ambient_wallpaper_intensity")
 
         /** 旧的单槽位房间名（历史遗留）：已不再读写，留着只是没去动老用户的存储 */
         val KEY_LIGHT_ROOM_LABEL = stringPreferencesKey("light_room_label")
@@ -552,5 +744,14 @@ class UiPrefsStore(context: Context) {
         fun weekTotalKey(semesterId: Int) = intPreferencesKey("week_total_$semesterId")
         fun weekConfirmedKey(semesterId: Int) = booleanPreferencesKey("week_confirmed_$semesterId")
         fun weekSourceKey(semesterId: Int) = stringPreferencesKey("week_source_$semesterId")
+
+        // ── 同步启动缓存（SharedPreferences，非 DataStore）的键名 ──
+        const val BOOT_KEY_THEME_STYLE = "theme_style"
+        const val BOOT_KEY_COLOR_PALETTE = "color_palette"
+        const val BOOT_KEY_LAST_STATIC_PALETTE = "last_static_palette"
+        const val BOOT_KEY_DARK_MODE = "dark_mode"
+        const val BOOT_KEY_SERIF_HEADLINES = "serif_headlines"
+        const val BOOT_KEY_AMBIENT_WALLPAPER = "ambient_wallpaper"
+        const val BOOT_KEY_AMBIENT_WALLPAPER_INTENSITY = "ambient_wallpaper_intensity"
     }
 }

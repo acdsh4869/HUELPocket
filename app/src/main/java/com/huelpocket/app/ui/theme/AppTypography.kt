@@ -10,17 +10,19 @@ import com.huelpocket.app.R
 import com.huelpocket.glassui.GlassTypography
 
 /**
- * HarmonyOS Sans 三档字重。
+ * HarmonyOS Sans：**只打包 Regular 一份字形**。
  *
- * Medium 同时挂在 Medium(500) 与 SemiBold(600) 上：全项目有 15 处 `fontWeight = SemiBold`，
- * 若不给 600 一个真实字重，Compose 会就近取 Bold(700)，标题会明显偏粗、与用户要求的
- * "Medium（中黑）"不符。用同一份 Medium 字形兜住 600，视觉稳定。
+ * 以前 Regular / Medium / Bold 三份 TTF 各约 8 MB，一共 24 MB 全进 APK；
+ * 而 Compose 的 [androidx.compose.ui.text.font.FontSynthesis] 本来就会用
+ * `synthetic bold`（描边加粗）合成 Medium / SemiBold / Bold 三档字重，
+ * 视觉上足够区分、也不会把标题掉回系统字体。
+ *
+ * ⚠️ 千万不要把 Regular 再显式映射到 [FontWeight.Bold] 之类的高字重上：
+ * 一旦某个字重有了"真实字形"，Compose 就不再为它做假粗体合成，
+ * 标题会变成和正文一样粗细，层级直接塌掉。
  */
 val HarmonySans: FontFamily = FontFamily(
     Font(R.font.harmonyos_sans_regular, FontWeight.Normal),
-    Font(R.font.harmonyos_sans_medium, FontWeight.Medium),
-    Font(R.font.harmonyos_sans_medium, FontWeight.SemiBold),
-    Font(R.font.harmonyos_sans_bold, FontWeight.Bold),
 )
 
 /** 等宽数字：倒计时跳秒时数字不会左右晃。 */
@@ -123,3 +125,28 @@ val AppGlassTypography: GlassTypography = GlassTypography(
         lineHeight = 18.sp, letterSpacing = 0.1.sp,
     ),
 )
+
+/**
+ * 按需返回带衬线大标题或默认无衬线体排版：
+ * 开启 [serifHeadlines] 时仅切换 `headlineLarge` / `titleLarge`，其余正文与等宽数字保持 [HarmonySans]。
+ */
+fun appTypography(serifHeadlines: Boolean): Typography = if (!serifHeadlines) {
+    AppTypography
+} else {
+    AppTypography.copy(
+        headlineLarge = AppTypography.headlineLarge.copy(fontFamily = FontFamily.Serif),
+        titleLarge = AppTypography.titleLarge.copy(fontFamily = FontFamily.Serif),
+    )
+}
+
+/** 同步 [AppGlassTypography] 大标题字体开关。 */
+fun appGlassTypography(serifHeadlines: Boolean): GlassTypography = if (!serifHeadlines) {
+    AppGlassTypography
+} else {
+    GlassTypography(
+        largeTitle = AppGlassTypography.largeTitle.copy(fontFamily = FontFamily.Serif),
+        title = AppGlassTypography.title,
+        body = AppGlassTypography.body,
+        caption = AppGlassTypography.caption,
+    )
+}

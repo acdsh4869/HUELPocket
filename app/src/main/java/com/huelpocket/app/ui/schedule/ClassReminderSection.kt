@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,6 +40,7 @@ import com.huelpocket.app.reminder.CLASS_REMINDER_LEAD_OPTIONS
 import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.reminder.ReminderNotifications
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.LiquidInkSwitch
 import kotlinx.coroutines.launch
 
 /**
@@ -143,7 +143,7 @@ fun ClassReminderContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(
+            LiquidInkSwitch(
                 checked = uiPrefs.classReminderEnabled,
                 onCheckedChange = { enabled -> setEnabled(enabled) },
             )

@@ -22,6 +22,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.focus.StandaloneUi
 import com.huelpocket.app.focus.StandaloneUiFactory
@@ -46,16 +47,18 @@ fun PromptMiniBar(
     onStop: () -> Unit,
     backdrop: LiquidBackdropState? = null,
 ) {
+    val capsule = GlassTheme.shapes.capsule
     val barModifier = Modifier
         .fillMaxWidth()
         .padding(horizontal = 20.dp)
         .height(40.dp)
-        .clickable { onOpen() }
 
     val content: @Composable BoxScope.() -> Unit = {
         Row(
             Modifier
                 .fillMaxSize()
+                .clip(capsule)
+                .clickable { onOpen() }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -95,7 +98,6 @@ fun PromptMiniBar(
         }
     }
 
-    val capsule = GlassTheme.shapes.capsule
     if (backdrop != null) {
         val isDark = GlassTheme.isDark
         val colors = GlassTheme.colors

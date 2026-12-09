@@ -10,6 +10,12 @@ package com.huelpocket.app.core
  */
 object HuelTimetable {
 
+    /** 纯数字（节次/周次）：热路径常量，避免每次解析重建 Pattern。 */
+    private val DIGITS_REGEX = Regex("""\d+""")
+
+    /** 数字区间：`1-2` / `3~4` / `5到6` / `7至8` / `9—10`。 */
+    private val RANGE_REGEX = Regex("""(\d+)\s*[-–—~到至]\s*(\d+)""")
+
     /** 单节作息；时间用当天分钟数存储，便于排序与“正在上课”判断。 */
     data class Period(
         val indexNo: Int,
@@ -99,7 +105,7 @@ object HuelTimetable {
         if (text.isEmpty()) return null
 
         // 连续多节写法："11-12-13" / "11,12,13" —— 直接取全部正整数中的首尾
-        val nums = Regex("""\d+""").findAll(text)
+        val nums = DIGITS_REGEX.findAll(text)
             .mapNotNull { it.value.toIntOrNull() }
             .filter { it >= 1 }
             .toList()
@@ -257,8 +263,8 @@ object HuelTimetable {
             val oddOnly = seg.contains("单")
             val evenOnly = seg.contains("双")
             // 只取数字与区间，忽略 "周"、括号、"第" 等装饰字符
-            val range = Regex("""(\d+)\s*[-–—~到至]\s*(\d+)""").find(seg)
-            val singles = Regex("""\d+""").findAll(seg).mapNotNull { it.value.toIntOrNull() }.toList()
+            val range = RANGE_REGEX.find(seg)
+            val singles = DIGITS_REGEX.findAll(seg).mapNotNull { it.value.toIntOrNull() }.toList()
             val candidates: List<Int> = if (range != null) {
                 val a = range.groupValues[1].toIntOrNull()
                 val b = range.groupValues[2].toIntOrNull()

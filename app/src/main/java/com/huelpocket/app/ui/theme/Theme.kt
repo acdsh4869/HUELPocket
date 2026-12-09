@@ -13,6 +13,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -31,6 +32,21 @@ import com.huelpocket.glassui.GlassThemeMode
 /** 当前全局界面风格，驱动全应用卡片（GlassCard）、悬浮 Dock 与迷你条等组件的质感呈现。 */
 val LocalThemeStyle = staticCompositionLocalOf { ThemeStyle.LIQUID_GLASS }
 
+/**
+ * 柔雾氛围壁纸层的运行时规格（开关 + 浓淡）。
+ *
+ * 做成 [Immutable] 的 data class：`AppNav` 的背景绘制与设置页的滑杆共享同一份快照，
+ * 浓淡变化时整条子树一起重组，不会出现"设置页动了但背景不动"。
+ */
+@Immutable
+data class AmbientWallpaperSpec(
+    val enabled: Boolean = true,
+    val intensity: Float = 0.65f,
+)
+
+/** 向子树注入当前的氛围壁纸规格（默认开启 65%）。 */
+val LocalAmbientWallpaper = staticCompositionLocalOf { AmbientWallpaperSpec() }
+
 /** 将界面风格映射到悬浮 Dock 渲染样式（保留扩展位以便后续接入新风格）。 */
 fun ThemeStyle.toDockSurfaceStyle(): DockSurfaceStyle = when (this) {
     ThemeStyle.LIQUID_GLASS -> DockSurfaceStyle.LiquidGlass
@@ -41,13 +57,17 @@ fun ThemeStyle.toDockSurfaceStyle(): DockSurfaceStyle = when (this) {
  *
  * - [style]：界面质感抽象（当前统一为 [ThemeStyle.LIQUID_GLASS] 液态玻璃，预留后续扩展位）；
  * - [palette]：配色盘 / 取色来源（默认 [ColorPalette.NEUTRAL] 中性灰，支持 [ColorPalette.DYNAMIC] 跟随壁纸、大厂特色色与经典色系）；
- * - [darkMode]：深浅色策略（跟随系统 / 始终浅色 / 始终深色）。
+ * - [darkMode]：深浅色策略（跟随系统 / 始终浅色 / 始终深色）；
+ * - [ambientWallpaper] / [ambientWallpaperIntensity]：柔雾氛围壁纸层的开关与浓淡（颜色仍全部取色于当前配色）。
  */
 @Composable
 fun HUELPocketTheme(
     darkMode: DarkMode = DarkMode.SYSTEM,
     style: ThemeStyle = ThemeStyle.LIQUID_GLASS,
     palette: ColorPalette = ColorPalette.NEUTRAL,
+    serifHeadlines: Boolean = false,
+    ambientWallpaper: Boolean = true,
+    ambientWallpaperIntensity: Float = 0.65f,
     content: @Composable () -> Unit,
 ) {
     val dark = when (darkMode) {
@@ -56,6 +76,8 @@ fun HUELPocketTheme(
         DarkMode.DARK -> true
     }
     val colorScheme = rememberAppColorScheme(palette = palette, dark = dark)
+    val typography = remember(serifHeadlines) { appTypography(serifHeadlines) }
+    val glassTypography = remember(serifHeadlines) { appGlassTypography(serifHeadlines) }
     val dockStyle = remember(style) { style.toDockSurfaceStyle() }
 
     // 系统栏图标颜色跟着主题走：否则浅色主题下状态栏仍是白字（背景是白底 → 看不见），
@@ -73,14 +95,18 @@ fun HUELPocketTheme(
 
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = AppTypography,
+        typography = typography,
         content = {
             // 兜底：全项目大量 Text() 依赖 LocalTextStyle 继承 HarmonyOS Sans 字体；
             // 同时向子树注入 LocalThemeStyle 与 LocalDockSurfaceStyle，实现全 App 卡片与 Dock 统一切换。
             CompositionLocalProvider(
-                LocalTextStyle provides AppTypography.bodyLarge,
+                LocalTextStyle provides typography.bodyLarge,
                 LocalThemeStyle provides style,
                 LocalDockSurfaceStyle provides dockStyle,
+                LocalAmbientWallpaper provides AmbientWallpaperSpec(
+                    enabled = ambientWallpaper,
+                    intensity = ambientWallpaperIntensity.coerceIn(0.25f, 1f),
+                ),
             ) {
                 GlassTheme(
                     themeMode = when (darkMode) {
@@ -89,7 +115,7 @@ fun HUELPocketTheme(
                         DarkMode.DARK -> GlassThemeMode.Dark
                     },
                     accentColor = colorScheme.primary,
-                    typography = AppGlassTypography,
+                    typography = glassTypography,
                 ) {
                     content()
                 }
@@ -162,6 +188,7 @@ internal fun paletteColorScheme(
     ColorPalette.LAMBORGHINI_GOLD -> lamborghiniGoldColorScheme(dark, variant)
     ColorPalette.MOCHA_BROWN -> mochaBrownColorScheme(dark, variant)
     ColorPalette.ROSE_PINE -> rosePineColorScheme(dark, variant)
+    ColorPalette.SAGE_GREEN -> sageGreenColorScheme(dark, variant)
     ColorPalette.PURPLE, ColorPalette.GREEN, ColorPalette.TEAL -> {
         val seed = palette.seedArgb ?: return neutralGlassColorScheme(dark)
         MaterialYouScheme.fromSeed(seedArgb = seed, dark = dark, variant = variant)
@@ -656,6 +683,65 @@ private fun rosePineColorScheme(dark: Boolean, variant: SchemeVariant): ColorSch
             surfaceContainer = Color(0xFFF2E9E1),
             surfaceContainerHigh = Color(0xFFEAE0D7),
             surfaceContainerHighest = Color(0xFFDFD4CA),
+        )
+    }
+}
+
+/**
+ * 青苔鼠尾草（SAGE_GREEN，~88° 低饱和暖黄绿调）：
+ * 填补流光黑金 (~44°) 与松柏绿 (~123°) 之间的色相空档，平衡转盘暖/冷色分布。
+ */
+private fun sageGreenColorScheme(dark: Boolean, variant: SchemeVariant): ColorScheme {
+    val base = MaterialYouScheme.fromSeed(ColorPalette.SAGE_GREEN.seedArgb!!, dark, variant)
+    return if (dark) {
+        base.copy(
+            primary = Color(0xFFA9C58B),
+            onPrimary = Color(0xFF19260B),
+            primaryContainer = Color(0xFF2D3D1E),
+            onPrimaryContainer = Color(0xFFDCEFC7),
+            secondary = Color(0xFFB5C79F),
+            onSecondary = Color(0xFF1E2912),
+            secondaryContainer = Color(0xFF27341B),
+            onSecondaryContainer = Color(0xFFE1EED2),
+            tertiary = Color(0xFF9AC7BC),
+            background = Color(0xFF141812),
+            onBackground = Color(0xFFEAEFE5),
+            surface = Color(0xFF141812),
+            onSurface = Color(0xFFEAEFE5),
+            surfaceVariant = Color(0xFF1F251C),
+            onSurfaceVariant = Color(0xFFA2AE99),
+            outline = Color(0xFF6C7864),
+            outlineVariant = Color(0xFF333C2E),
+            surfaceContainerLowest = Color(0xFF0E120C),
+            surfaceContainerLow = Color(0xFF1A1F17),
+            surfaceContainer = Color(0xFF1F251C),
+            surfaceContainerHigh = Color(0xFF272E23),
+            surfaceContainerHighest = Color(0xFF31392C),
+        )
+    } else {
+        base.copy(
+            primary = Color(0xFF566B3B),
+            onPrimary = Color(0xFFFFFFFF),
+            primaryContainer = Color(0xFFE3ECD8),
+            onPrimaryContainer = Color(0xFF1C290D),
+            secondary = Color(0xFF6B7F4E),
+            onSecondary = Color(0xFFFFFFFF),
+            secondaryContainer = Color(0xFFEAF0E2),
+            onSecondaryContainer = Color(0xFF233015),
+            tertiary = Color(0xFF4F7A6E),
+            background = Color(0xFFF6F8F3),
+            onBackground = Color(0xFF1B2117),
+            surface = Color(0xFFF6F8F3),
+            onSurface = Color(0xFF1B2117),
+            surfaceVariant = Color(0xFFEBF0E5),
+            onSurfaceVariant = Color(0xFF56624D),
+            outline = Color(0xFF839177),
+            outlineVariant = Color(0xFFD3DCC9),
+            surfaceContainerLowest = Color(0xFFFFFFFF),
+            surfaceContainerLow = Color(0xFFFAFBF8),
+            surfaceContainer = Color(0xFFEBF0E5),
+            surfaceContainerHigh = Color(0xFFE2E8DA),
+            surfaceContainerHighest = Color(0xFFD7DFCE),
         )
     }
 }

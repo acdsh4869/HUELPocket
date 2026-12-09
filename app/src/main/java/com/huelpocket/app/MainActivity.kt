@@ -1,6 +1,7 @@
 package com.huelpocket.app
 
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -9,13 +10,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.huelpocket.app.core.AppGraph
-import com.huelpocket.app.data.prefs.UiPrefs
+import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.ui.nav.AppNav
 import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.theme.HUELPocketTheme
+import com.huelpocket.app.ui.theme.resolveAppColorScheme
 import com.huelpocket.app.ui.widget.Widgets
 import kotlinx.coroutines.launch
 
@@ -39,14 +42,39 @@ class MainActivity : ComponentActivity() {
 
         consumeWidgetRoute(intent)
 
+        // ── 消灭冷启动的"中性灰闪" ──
+        // DataStore 是异步的，第一帧必然拿不到它；以前这里用 UiPrefs() 默认值先画一帧中性灰，
+        // 再跳变到用户真实主题。现在先从同步镜像（SharedPreferences，< 1ms）取一份真实快照：
+        // 1) 把**原生 window 底色**也刷成用户主题的 surface —— 连 Compose 第一帧之前的那块
+        //    系统窗口表面都是对的；
+        // 2) 再把同一份快照作为 collectAsStateWithLifecycle 的 initialValue，首帧即是终态。
+        val initialPrefs = AppGraph.uiPrefsStore.readBootSnapshot()
+        val systemDark = (resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val initialDark = when (initialPrefs.darkMode) {
+            DarkMode.SYSTEM -> systemDark
+            DarkMode.LIGHT -> false
+            DarkMode.DARK -> true
+        }
+        val initialScheme = resolveAppColorScheme(
+            context = this,
+            palette = initialPrefs.colorPalette,
+            dark = initialDark,
+        )
+        window.decorView.setBackgroundColor(initialScheme.surface.toArgb())
+
         setContent {
             // 配色与深浅色是全局设置，直接在这里喂给主题（改完立刻全应用生效）
             val prefs by AppGraph.uiPrefsStore.flow
-                .collectAsStateWithLifecycle(initialValue = UiPrefs())
+                .collectAsStateWithLifecycle(initialValue = initialPrefs)
             HUELPocketTheme(
                 darkMode = prefs.darkMode,
                 style = prefs.themeStyle,
                 palette = prefs.colorPalette,
+                serifHeadlines = prefs.serifHeadlines,
+                // 柔雾氛围壁纸层：开关与浓淡都从偏好来，改完立刻全应用生效
+                ambientWallpaper = prefs.ambientWallpaper,
+                ambientWallpaperIntensity = prefs.ambientWallpaperIntensity,
             ) {
                 // 首次启动先看用户须知（勾选确认后写 flag，之后不再弹）；关于页可重看全文
                 var firstRunAck by remember {

@@ -7,39 +7,45 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -67,6 +73,9 @@ import java.time.LocalTime
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /**
  * 同 [runCatching]，但**不吞掉 [kotlinx.coroutines.CancellationException]**：
@@ -80,7 +89,12 @@ private inline fun <T> runCatchingCancellable(fallback: T, block: () -> T): T = 
     fallback
 }
 
+/** 时间轴展示专注记录时的过滤规则：过滤时长不足 1 分钟（< 60s）且未完成（已中断）的误触/测试碎片。 */
+internal fun shouldShowFocusOnTimeline(record: com.huelpocket.app.domain.FocusRecord): Boolean =
+    record.completed || record.actualSeconds >= 60
+
 /** 「今天」时间轴的界面状态 */
+@androidx.compose.runtime.Immutable
 data class TodayTimelineUi(
     val loaded: Boolean = false,
     /** 当前是学期第几周（拿不到就是 null） */
@@ -98,10 +112,10 @@ data class TodayTimelineUi(
     val focusCount: Int = 0,
     /** "下一节 14:00《…》· 40 分钟后" 这类提示 */
     val nextHint: String? = null,
-    /** 今天一节课也没有时："明天 08:00《…》" —— 空态也能回答"那我下节课是啥" */
-    val tomorrowHint: String? = null,
-    /** 有课日子的脚注："明天 3 节 · 第一节 08:00《…》" */
-    val tomorrowSummary: String? = null,
+    /** 明天的首节课（没有课就是 null）：顶栏 hero 卡片据此回答"那我下节课是啥" */
+    val tomorrowFirstCourse: TimelineEntry? = null,
+    /** 明天共有几节课（0 表示明天无课） */
+    val tomorrowCourseCount: Int = 0,
     /** 今天**自己加的**日程（课表里的自定义日程），单独列一张卡，不和教务课程混在一起 */
     val customEntries: List<TimelineEntry> = emptyList(),
 )
@@ -184,29 +198,18 @@ class TodayTimelineViewModel : ViewModel() {
             .mapNotNull { session -> courseEntry(session, periods, session.semesterId, focusByRef) }
             .sortedBy { it.startMin }
         val focusEntries = records
+            .filter(::shouldShowFocusOnTimeline)
             .map { record -> focusEntry(record, naturalDayStart, naturalDayEnd) }
             .filter { it.endMin > it.startMin }
             .sortedBy { it.startMin }
 
-        // 明天的课概览：没课的空态给"明天第一节"，有课的日子给"明天 N 节"脚注
+        // 明天的课概览：只给"明天第一节"与"明天 N 节"两个结构化字段，
+        // 文案由顶栏 hero 卡片统一生成（时间轴卡里不再重复预览明天）
         val tomorrowEntries = runCatchingCancellable(emptyList<TimelineEntry>()) {
             com.huelpocket.app.data.repo.TodayTimetable
                 .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today.plusDays(1))
                 .mapNotNull { courseEntry(it, periods, null, emptyMap()) }
                 .sortedBy { it.startMin }
-        }
-        val tomorrowHint = if (courseEntries.isEmpty()) {
-            tomorrowEntries.firstOrNull()
-                ?.let { "明天 ${TodayTimeline.clock(it.startMin)}《${it.title}》" }
-        } else {
-            null
-        }
-        val tomorrowSummary = if (courseEntries.isNotEmpty()) {
-            tomorrowEntries.takeIf { it.isNotEmpty() }?.let { list ->
-                "明天 ${list.size} 节 · 第一节 ${TodayTimeline.clock(list.first().startMin)}《${list.first().title}》"
-            }
-        } else {
-            null
         }
 
         val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
@@ -229,8 +232,8 @@ class TodayTimelineViewModel : ViewModel() {
             focusSeconds = records.sumOf { it.actualSeconds },
             focusCount = records.count { it.completed },
             nextHint = nextHint(courseEntries, nowMin),
-            tomorrowHint = tomorrowHint,
-            tomorrowSummary = tomorrowSummary,
+            tomorrowFirstCourse = tomorrowEntries.firstOrNull(),
+            tomorrowCourseCount = tomorrowEntries.size,
             customEntries = customEntries,
         )
     }
@@ -329,8 +332,9 @@ fun TodayTimelineCard(
     notes: Map<String, String> = emptyMap(),
     onCourseClick: ((TimelineEntry) -> Unit)? = null,
 ) {
-    // 嵌入模式（课表 Tab）下没有独立「今天」页可跳：整卡不可点、不渲染右侧箭头，
-    // 避免暗示一个点了没反应的二级页面。
+    // 嵌入模式（课表 Tab）下没有独立「今天」页可跳：整卡不可点；
+    // 右侧箭头改为打开完整时间轴抽屉，仍然是一个点了就有反应的入口。
+    var showFullTimelineSheet by remember { mutableStateOf(false) }
     GlassCard(
         modifier = modifier
             .fillMaxWidth()
@@ -343,6 +347,9 @@ fun TodayTimelineCard(
             ),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val finishedCourseCount = remember(state.entries, state.nowMin) {
+                state.entries.count { it.kind == TimelineKind.COURSE && it.endMin <= state.nowMin }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Filled.CalendarMonth,
@@ -352,62 +359,56 @@ fun TodayTimelineCard(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "今天",
+                    text = "今天的时间轴",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     softWrap = false,
                 )
-                // 学期状态不再挤在标题行：它与日期都是「可长可短」的文案，并排时
-                // 任一侧变长就把另一侧挤成两行（真机「未设置开学日期 / 11 月 28 日 星期六」
-                // 双双折行就是这么来的）。日期独占右端、只许一行，状态下沉成第二行小字。
                 Spacer(Modifier.weight(1f))
-                if (state.dateText.isNotEmpty()) {
-                    Text(
-                        text = state.dateText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
                 if (onOpenSchedule != null) {
+                    if (state.courseCount > 0) {
+                        Text(
+                            text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                     Icon(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.outline,
                     )
+                } else if (state.loaded && state.entries.isNotEmpty()) {
+                    // 计数与箭头整体可点：只点 18dp 的小箭头太考验手指了
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { showFullTimelineSheet = true }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        if (state.courseCount > 0) {
+                            Text(
+                                text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        Icon(
+                            Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = "展开完整时间轴",
+                            tint = MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
                 }
-            }
-
-            if (state.weekLabel.isNotEmpty()) {
-                Text(
-                    text = state.weekLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-
-            if (state.focusSeconds > 0) {
-                Text(
-                    text = buildString {
-                        append("今日专注 ${FocusStats.humanDuration(state.focusSeconds)}")
-                        if (state.focusCount > 0) append(" · ${state.focusCount} 个番茄")
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            }
-
-            state.nextHint?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
             }
 
             if (!state.loaded) {
@@ -422,26 +423,20 @@ fun TodayTimelineCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                state.tomorrowHint?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
             } else {
                 HorizontalDivider(Modifier.padding(top = 2.dp))
                 TimelineList(state = state, notes = notes, onCourseClick = onCourseClick)
-                // 脚注：明天概览（空态的"明天第一节"已经给过了，这里只给有课的日子）
-                state.tomorrowSummary?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
             }
         }
+    }
+
+    if (showFullTimelineSheet) {
+        FullTimelineSheet(
+            state = state,
+            notes = notes,
+            onCourseClick = onCourseClick,
+            onDismiss = { showFullTimelineSheet = false },
+        )
     }
 }
 
@@ -454,25 +449,165 @@ private fun TimelineList(
     val items = remember(state.entries, state.nowMin) {
         TodayTimeline.buildRenderItems(state.entries, state.nowMin)
     }
-    Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
-        items.forEach { item ->
-            when (item) {
-                is TimelineRenderItem.NowIndicatorItem -> NowRow(item)
-                is TimelineRenderItem.EntryItem -> {
-                    val note = item.entry.noteKey?.let { notes[it] }
-                    val clickable = if (item.entry.kind == TimelineKind.COURSE && onCourseClick != null) {
-                        { onCourseClick(item.entry) }
-                    } else {
-                        null
-                    }
-                    TimelineRow(
-                        item = item,
-                        nowMin = state.nowMin,
-                        note = note,
-                        onClick = clickable,
+    // 首页只露固定 3 条（锚在「现在」附近），不再内滑：
+    // 想回看整天就点右上角 › 打开完整抽屉，滚动只发生在抽屉里。
+    val visibleItems = remember(items) { TodayTimeline.compactSlice(items) }
+    val hasOngoingCourse = items.any {
+        it is TimelineRenderItem.EntryItem && it.entry.kind == TimelineKind.COURSE && it.ongoing
+    }
+    val nextCourseEntry = if (hasOngoingCourse) {
+        null
+    } else {
+        items.asSequence()
+            .filterIsInstance<TimelineRenderItem.EntryItem>()
+            .map { it.entry }
+            .firstOrNull { it.kind == TimelineKind.COURSE && it.startMin > state.nowMin }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
+    ) {
+        visibleItems.forEach { item ->
+            TimelineItemNode(
+                item = item,
+                nowMin = state.nowMin,
+                nextCourseEntry = nextCourseEntry,
+                notes = notes,
+                onCourseClick = onCourseClick,
+            )
+        }
+    }
+}
+
+/**
+ * 完整时间轴抽屉：卡片内只露出「现在」附近几条，想回看整天就来这里。
+ *
+ * 点课程会先关抽屉再回调，避免两个 ModalBottomSheet 叠在一起。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FullTimelineSheet(
+    state: TodayTimelineUi,
+    notes: Map<String, String>,
+    onCourseClick: ((TimelineEntry) -> Unit)?,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val items = remember(state.entries, state.nowMin) {
+        TodayTimeline.buildRenderItems(state.entries, state.nowMin)
+    }
+    val finishedCourseCount = remember(state.entries, state.nowMin) {
+        state.entries.count { it.kind == TimelineKind.COURSE && it.endMin <= state.nowMin }
+    }
+    val hasOngoingCourse = items.any {
+        it is TimelineRenderItem.EntryItem && it.entry.kind == TimelineKind.COURSE && it.ongoing
+    }
+    val nextCourseEntry = if (hasOngoingCourse) {
+        null
+    } else {
+        items.asSequence()
+            .filterIsInstance<TimelineRenderItem.EntryItem>()
+            .map { it.entry }
+            .firstOrNull { it.kind == TimelineKind.COURSE && it.startMin > state.nowMin }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Filled.CalendarMonth,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "今天的时间轴",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+            )
+            Spacer(Modifier.weight(1f))
+            Column(horizontalAlignment = Alignment.End) {
+                if (state.dateText.isNotBlank()) {
+                    Text(
+                        text = state.dateText,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+                if (state.courseCount > 0) {
+                    Text(
+                        text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+        ) {
+            items(items.size) { index ->
+                TimelineItemNode(
+                    item = items[index],
+                    nowMin = state.nowMin,
+                    nextCourseEntry = nextCourseEntry,
+                    notes = notes,
+                    onCourseClick = if (onCourseClick == null) {
+                        null
+                    } else {
+                        { entry ->
+                            onDismiss()
+                            onCourseClick(entry)
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** 单个时间轴节点：卡片内与完整抽屉共用同一套渲染逻辑。 */
+@Composable
+private fun TimelineItemNode(
+    item: TimelineRenderItem,
+    nowMin: Int,
+    nextCourseEntry: TimelineEntry?,
+    notes: Map<String, String>,
+    onCourseClick: ((TimelineEntry) -> Unit)?,
+) {
+    when (item) {
+        is TimelineRenderItem.NowIndicatorItem -> NowRow(item)
+        is TimelineRenderItem.EntryItem -> {
+            val note = item.entry.noteKey?.let { notes[it] }
+            val clickable = if (item.entry.kind == TimelineKind.COURSE && onCourseClick != null) {
+                { onCourseClick(item.entry) }
+            } else {
+                null
+            }
+            TimelineRow(
+                item = item,
+                nowMin = nowMin,
+                isNextCourse = nextCourseEntry === item.entry,
+                note = note,
+                onClick = clickable,
+            )
         }
     }
 }
@@ -500,6 +635,7 @@ private fun TimelineRail(
     dotColor: Color,
     dotRadiusDp: Dp,
     ongoing: Boolean,
+    hollow: Boolean = false,
 ) {
     val railColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     val surfaceColor = MaterialTheme.colorScheme.surface
@@ -531,27 +667,152 @@ private fun TimelineRail(
                 center = Offset(centerX, dotCenterY),
             )
         }
-        drawCircle(
-            color = dotColor,
-            radius = radiusPx,
-            center = Offset(centerX, dotCenterY),
-        )
-        drawCircle(
-            color = surfaceColor,
-            radius = radiusPx + 0.75.dp.toPx(),
-            center = Offset(centerX, dotCenterY),
-            style = Stroke(width = 1.5.dp.toPx()),
-        )
+        if (hollow) {
+            // 已结束节点：镂空圆环，区分已完成与未发生日程
+            drawCircle(
+                color = surfaceColor,
+                radius = radiusPx,
+                center = Offset(centerX, dotCenterY),
+            )
+            drawCircle(
+                color = dotColor.copy(alpha = 0.72f),
+                radius = radiusPx,
+                center = Offset(centerX, dotCenterY),
+                style = Stroke(width = 2.dp.toPx()),
+            )
+        } else {
+            drawCircle(
+                color = dotColor,
+                radius = radiusPx,
+                center = Offset(centerX, dotCenterY),
+            )
+            drawCircle(
+                color = surfaceColor,
+                radius = radiusPx + 0.75.dp.toPx(),
+                center = Offset(centerX, dotCenterY),
+                style = Stroke(width = 1.5.dp.toPx()),
+            )
+        }
     }
+}
+
+/**
+ * RGB → HSL（`h` 在 0f..360f，`s`/`l` 在 0f..1f）。
+ *
+ * 纯 Kotlin/Compose Color 数学，不依赖 Android Context，也不引入 OKLCH：
+ * 「现在」节点的强调色只需要一个可预测、可单测的色相旋转，HSL 足够且可读。
+ */
+private fun rgbToHsl(color: Color): Triple<Float, Float, Float> {
+    val r = color.red
+    val g = color.green
+    val b = color.blue
+    val maxC = maxOf(r, g, b)
+    val minC = minOf(r, g, b)
+    val delta = maxC - minC
+    val light = (maxC + minC) / 2f
+    if (delta <= 1e-6f) return Triple(0f, 0f, light)
+    val denom = if (light > 0.5f) (2f - maxC - minC) else (maxC + minC)
+    val sat = if (denom <= 1e-6f) 0f else (delta / denom).coerceIn(0f, 1f)
+    val rawHue = when (maxC) {
+        r -> 60f * (((g - b) / delta) % 6f)
+        g -> 60f * (((b - r) / delta) + 2f)
+        else -> 60f * (((r - g) / delta) + 4f)
+    }
+    return Triple(((rawHue % 360f) + 360f) % 360f, sat, light.coerceIn(0f, 1f))
+}
+
+/** HSL → [Color]（alpha 恒为 1）。 */
+private fun hslToColor(hue: Float, sat: Float, light: Float): Color {
+    val h = ((hue % 360f) + 360f) % 360f
+    val s = sat.coerceIn(0f, 1f)
+    val l = light.coerceIn(0f, 1f)
+    val c = (1f - abs(2f * l - 1f)) * s
+    val x = c * (1f - abs(((h / 60f) % 2f) - 1f))
+    val m = l - c / 2f
+    val rgb = when {
+        h < 60f -> Triple(c, x, 0f)
+        h < 120f -> Triple(x, c, 0f)
+        h < 180f -> Triple(0f, c, x)
+        h < 240f -> Triple(0f, x, c)
+        h < 300f -> Triple(x, 0f, c)
+        else -> Triple(c, 0f, x)
+    }
+    return Color(rgb.first + m, rgb.second + m, rgb.third + m, 1f)
+}
+
+/** WCAG 相对对比度（1f..21f）。 */
+private fun contrastRatio(a: Color, b: Color): Float {
+    val l1 = max(a.luminance(), b.luminance())
+    val l2 = min(a.luminance(), b.luminance())
+    return (l1 + 0.05f) / (l2 + 0.05f)
+}
+
+/**
+ * 解出「现在」节点/文字用的强调色：
+ * 1. 优先用 [tertiary]（当它和 [primary] 色相拉开足够远时）；
+ * 2. 否则把 [primary] 色相旋转 150°（避免旋转到正红区），得到明显可辨的邻近色；
+ * 3. 主色为无彩色（如中性灰主题）时用琥珀赭石；
+ * 4. 最后只调节明度，保证与 [surface] 的 WCAG AA 对比度 ≥ 4.5:1。
+ */
+internal fun resolveNowAccentColor(primary: Color, tertiary: Color, surface: Color): Color {
+    val (pHue, pSat, _) = rgbToHsl(primary)
+    val (tHue, tSat, tLight) = rgbToHsl(tertiary)
+    val isDark = surface.luminance() < 0.5f
+
+    var hue: Float
+    var sat: Float
+    var light: Float
+    if (pSat < 0.08f) {
+        if (tSat >= 0.12f) {
+            hue = tHue
+            sat = tSat
+            light = tLight
+        } else {
+            hue = 28f
+            sat = 0.56f
+            light = if (isDark) 0.68f else 0.38f
+        }
+    } else {
+        val hueDiff = min(abs(tHue - pHue), 360f - abs(tHue - pHue))
+        if (tSat >= 0.12f && hueDiff >= 45f) {
+            hue = tHue
+            sat = tSat
+            light = tLight
+        } else {
+            val rawShift = (pHue + 150f) % 360f
+            hue = if (rawShift >= 340f || rawShift < 18f) 32f else rawShift
+            sat = pSat.coerceIn(0.42f, 0.62f)
+            light = if (isDark) 0.70f else 0.38f
+        }
+    }
+
+    var color = hslToColor(hue, sat, light)
+    while (contrastRatio(color, surface) < 4.5f) {
+        if (isDark) {
+            if (light >= 0.90f) break
+            light = (light + 0.01f).coerceAtMost(0.90f)
+        } else {
+            if (light <= 0.12f) break
+            light = (light - 0.01f).coerceAtLeast(0.12f)
+        }
+        color = hslToColor(hue, sat, light)
+    }
+    return color
 }
 
 /** 「现在 HH:mm」独立指示行（仅在非上课时段 / 课间空隙出现，保持竖轴不断裂）。 */
 @Composable
 private fun NowRow(item: TimelineRenderItem.NowIndicatorItem) {
+    val primary = MaterialTheme.colorScheme.primary
+    val tertiary = MaterialTheme.colorScheme.tertiary
+    val surface = MaterialTheme.colorScheme.surface
+    val accentColor = remember(primary, tertiary, surface) {
+        resolveNowAccentColor(primary, tertiary, surface)
+    }
     val bottomPad = if (item.connectBottom) {
         TodayTimeline.gapDpValue(item.gapAfterMinutes).dp
     } else {
-        0.dp
+        2.dp
     }
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         Column(
@@ -561,7 +822,8 @@ private fun NowRow(item: TimelineRenderItem.NowIndicatorItem) {
             Text(
                 text = TodayTimeline.clock(item.nowMin),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.error,
+                color = accentColor,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
             )
@@ -570,28 +832,28 @@ private fun NowRow(item: TimelineRenderItem.NowIndicatorItem) {
         TimelineRail(
             connectTop = item.connectTop,
             connectBottom = item.connectBottom,
-            dotColor = MaterialTheme.colorScheme.error,
-            dotRadiusDp = 4.dp,
-            ongoing = false,
+            dotColor = accentColor,
+            dotRadiusDp = 4.5.dp,
+            ongoing = true,
         )
         Spacer(Modifier.width(8.dp))
-        Row(
+        Box(
             modifier = Modifier
                 .weight(1f)
-                .padding(top = 1.dp, bottom = bottomPad),
-            verticalAlignment = Alignment.CenterVertically,
+                .padding(bottom = bottomPad),
+            contentAlignment = Alignment.CenterStart,
         ) {
             Text(
                 text = "现在",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
                 maxLines = 1,
                 softWrap = false,
-            )
-            Spacer(Modifier.width(8.dp))
-            HorizontalDivider(
-                modifier = Modifier.weight(1f),
-                color = MaterialTheme.colorScheme.error.copy(alpha = 0.45f),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(accentColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
             )
         }
     }
@@ -601,18 +863,22 @@ private fun NowRow(item: TimelineRenderItem.NowIndicatorItem) {
 private fun TimelineRow(
     item: TimelineRenderItem.EntryItem,
     nowMin: Int,
+    isNextCourse: Boolean,
     note: String?,
     onClick: (() -> Unit)?,
 ) {
     val entry = item.entry
     val ongoing = item.ongoing
-    val dotColor = when (entry.kind) {
-        TimelineKind.COURSE -> MaterialTheme.colorScheme.primary
-        TimelineKind.FOCUS -> MaterialTheme.colorScheme.tertiary
-        TimelineKind.GAP -> MaterialTheme.colorScheme.surfaceVariant
+    val finished = !ongoing && entry.endMin <= nowMin
+    val highlighted = ongoing || isNextCourse
+    val dotColor = when {
+        finished -> MaterialTheme.colorScheme.outline
+        entry.kind == TimelineKind.COURSE -> MaterialTheme.colorScheme.primary
+        entry.kind == TimelineKind.FOCUS -> MaterialTheme.colorScheme.tertiary
+        else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val titleColor = when {
-        ongoing -> MaterialTheme.colorScheme.primary
+        highlighted -> MaterialTheme.colorScheme.primary
         entry.kind == TimelineKind.GAP -> MaterialTheme.colorScheme.onSurfaceVariant
         else -> MaterialTheme.colorScheme.onSurface
     }
@@ -626,10 +892,11 @@ private fun TimelineRow(
         modifier = Modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
+            .alpha(if (finished) 0.62f else 1f)
             .then(
                 if (onClick != null) {
                     Modifier
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable(onClick = onClick)
                 } else {
                     Modifier
@@ -656,95 +923,113 @@ private fun TimelineRow(
             connectTop = item.connectTop,
             connectBottom = item.connectBottom,
             dotColor = dotColor,
-            dotRadiusDp = if (ongoing) 5.5.dp else 4.5.dp,
-            ongoing = ongoing,
+            dotRadiusDp = if (highlighted) 5.5.dp else 4.5.dp,
+            ongoing = highlighted,
+            hollow = finished,
         )
         Spacer(Modifier.width(8.dp))
-        // 右：内容（间距放在行内 bottom padding，使竖线自然跨越相邻节点的真实课间空隙）
-        Column(
-            modifier = Modifier.weight(1f).padding(bottom = bottomPad),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+        // 右：内容（进行中 / 下一节加浅底高亮框与左侧主色竖条，其余节点维持紧凑排布）
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(bottom = bottomPad),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = entryTitle(entry),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (entry.kind == TimelineKind.GAP) FontWeight.Normal else FontWeight.Medium,
-                    color = titleColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
-                if (ongoing) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "进行中",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        softWrap = false,
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(
+                        if (highlighted) {
+                            Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (highlighted) {
+                    Box(
                         modifier = Modifier
-                            .background(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                RoundedCornerShape(4.dp),
-                            )
-                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
-            }
-            entrySubtitle(entry)?.let {
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (ongoing) {
-                val remainMin = (entry.endMin - nowMin).coerceAtLeast(0)
-                Text(
-                    text = "现在 ${TodayTimeline.clock(nowMin)} · 剩余 ${TodayTimeline.duration(remainMin)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                LinearProgressIndicator(
-                    progress = { item.progress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 2.dp)
-                        .height(3.dp)
-                        .clip(CircleShape),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                )
-            }
-            if (entry.kind == TimelineKind.COURSE && entry.focusSeconds > 0) {
-                Text(
-                    text = "已专注 ${FocusStats.humanDuration(entry.focusSeconds)}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.tertiary,
-                )
-            }
-            if (!note.isNullOrBlank()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Filled.EditNote,
-                        contentDescription = "课程备注",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = note,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = entryTitle(entry),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = when {
+                                highlighted -> FontWeight.SemiBold
+                                entry.kind == TimelineKind.GAP -> FontWeight.Normal
+                                else -> FontWeight.Medium
+                            },
+                            textDecoration = if (finished) TextDecoration.LineThrough else null,
+                            color = titleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (ongoing || isNextCourse) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (ongoing) "进行中" else "下一节",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier
+                                    .background(
+                                        MaterialTheme.colorScheme.primaryContainer,
+                                        RoundedCornerShape(999.dp),
+                                    )
+                                    .padding(horizontal = 7.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
+                    entrySubtitle(entry)?.let {
+                        Text(
+                            text = it,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (entry.kind == TimelineKind.COURSE && entry.focusSeconds > 0) {
+                        Text(
+                            text = "已专注 ${FocusStats.humanDuration(entry.focusSeconds)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.tertiary,
+                        )
+                    }
+                    if (!note.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.EditNote,
+                                contentDescription = "课程备注",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = note,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                 }
             }
         }

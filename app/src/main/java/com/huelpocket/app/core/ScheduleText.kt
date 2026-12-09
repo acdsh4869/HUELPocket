@@ -9,6 +9,9 @@ import java.util.Locale
  */
 object ScheduleText {
 
+    /** ISO 时间串里的 `T08:00` 部分（纯展示热路径，预先编译）。 */
+    private val TIME_OF_DAY_REGEX = Regex("T(\\d{2}):(\\d{2})")
+
     val WEEKDAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
 
     fun weekdayName(weekday: Int): String =
@@ -117,7 +120,7 @@ object ScheduleText {
     /** 把 "2026-09-22T08:00:00+08:00" 之类的串取成 "08:00"；失败返回 null */
     fun timeOfDay(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
-        val m = Regex("T(\\d{2}):(\\d{2})").find(raw) ?: return null
+        val m = TIME_OF_DAY_REGEX.find(raw) ?: return null
         return "${m.groupValues[1]}:${m.groupValues[2]}"
     }
 

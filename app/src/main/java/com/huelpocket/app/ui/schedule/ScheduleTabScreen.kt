@@ -1,35 +1,48 @@
 package com.huelpocket.app.ui.schedule
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
+import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.today.HomeLayoutSheet
 import com.huelpocket.app.ui.today.TodayScreen
+import com.huelpocket.app.ui.today.TodayTimelineViewModel
 import com.huelpocket.glassui.GlassSegmentedControl
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 private enum class ScheduleTabView { DAY, WEEK }
+
+private val HEADER_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("M月d日 EEE", Locale.CHINA)
 
 /**
  * 课表 Tab：日 / 周一体化入口。
@@ -54,31 +67,77 @@ fun ScheduleTabScreen(
     }
     var showHomeLayoutSheet by rememberSaveable { mutableStateOf(false) }
 
+    val timelineVm: TodayTimelineViewModel = viewModel()
+    val timeline by timelineVm.state.collectAsStateWithLifecycle()
+    val today by rememberToday()
+    val dateHeaderText = remember(today) { HEADER_DATE_FMT.format(today) }
+
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding(),
     ) {
-        // 仅标题与分段切换条保留 16dp 水平页边距，避免嵌入的日/周视图叠加双重 32dp 缩窄内容区
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Spacer(Modifier.height(8.dp))
-            // 固定最小高度 48dp（与 IconButton 最小触控高度对齐），切「日/周」标题行零抽动
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        // Bento 顶部概览栏：左侧「日期 + 周次胶囊 + 今日节数」，右侧紧凑「日 / 周」切换条
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                Text("课表", style = MaterialTheme.typography.titleLarge)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = dateHeaderText,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (timeline.weekLabel.isNotEmpty()) {
+                        Text(
+                            text = timeline.weekLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(MaterialTheme.colorScheme.primaryContainer)
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+                if (viewIndex == ScheduleTabView.DAY.ordinal && timeline.loaded) {
+                    Text(
+                        text = if (timeline.courseCount > 0) {
+                            "今日 ${timeline.courseCount} 节课"
+                        } else {
+                            "今日无课"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            Spacer(Modifier.height(10.dp))
+
             GlassSegmentedControl(
                 options = listOf("日", "周"),
                 selectedIndex = viewIndex,
                 onSelectedChange = { viewIndex = it },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.width(104.dp),
             )
-            Spacer(Modifier.height(8.dp))
         }
 
         Box(Modifier.weight(1f)) {
@@ -89,6 +148,7 @@ fun ScheduleTabScreen(
                     onOpenPrompt = onOpenPrompt,
                     onOpenStudyBoard = onOpenStudyBoard,
                     onOpenHomeLayout = { showHomeLayoutSheet = true },
+                    timelineVm = timelineVm,
                 )
                 else -> ScheduleScreen(
                     onOpenLogin = onOpenLogin,

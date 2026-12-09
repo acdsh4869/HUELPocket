@@ -1,13 +1,28 @@
 package com.huelpocket.app.ui.today
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import com.huelpocket.app.data.prefs.ColorPalette
 import com.huelpocket.app.data.prefs.CourseNoteStore
+import com.huelpocket.app.ui.settings.colorHueDegrees
+import com.huelpocket.app.ui.theme.paletteColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 
 /** 时间轴构建规则的回归测试：空档怎么切、排序、边界。 */
 class TodayTimelineTest {
+
+    private fun contrastRatio(a: Color, b: Color): Float {
+        val l1 = max(a.luminance(), b.luminance())
+        val l2 = min(a.luminance(), b.luminance())
+        return (l1 + 0.05f) / (l2 + 0.05f)
+    }
 
     private fun course(start: Int, end: Int, name: String = "课") =
         TimelineEntry(TimelineKind.COURSE, start, end, title = name)
@@ -206,6 +221,70 @@ class TodayTimelineTest {
     }
 
     @Test
+    fun `现在节点强调色在所有精选主题深浅色下均满足 WCAG AA 对比度`() {
+        for (palette in ColorPalette.CURATED_WHEEL_ORDER) {
+            for (dark in listOf(false, true)) {
+                val scheme = paletteColorScheme(palette, dark)
+                val accent = resolveNowAccentColor(scheme.primary, scheme.tertiary, scheme.surface)
+                val ratio = contrastRatio(accent, scheme.surface)
+                assertTrue(
+                    "$palette/$dark 现在节点强调色对比度应 >= 4.5:1，实测 $ratio",
+                    ratio >= 4.5f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `辅色与主色过于接近的主题会把现在强调色色相拉开至少 45 度`() {
+        val closeTertiaryPalettes = listOf(
+            ColorPalette.NORD_BLUE,
+            ColorPalette.LINEAR_INDIGO,
+            ColorPalette.BURGUNDY_RED,
+        )
+        for (palette in closeTertiaryPalettes) {
+            for (dark in listOf(false, true)) {
+                val scheme = paletteColorScheme(palette, dark)
+                val accent = resolveNowAccentColor(scheme.primary, scheme.tertiary, scheme.surface)
+                val primaryHue = colorHueDegrees(scheme.primary)
+                val accentHue = colorHueDegrees(accent)
+                assertTrue("$palette/$dark 强调色应有可测色相", primaryHue != null && accentHue != null)
+                val raw = abs(accentHue!!.toFloat() - primaryHue!!.toFloat())
+                val separation = min(raw, 360f - raw)
+                assertTrue(
+                    "$palette/$dark 强调色与主色色相间隔应 >= 45°，实测 $separation",
+                    separation >= 45f,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `辅色本身已足够区分的主题直接沿用辅色色相`() {
+        val tertiaryPalettes = listOf(
+            ColorPalette.CLAUDE_CLAY,
+            ColorPalette.LAMBORGHINI_GOLD,
+            ColorPalette.MOCHA_BROWN,
+            ColorPalette.ROSE_PINE,
+            ColorPalette.SAGE_GREEN,
+        )
+        for (palette in tertiaryPalettes) {
+            for (dark in listOf(false, true)) {
+                val scheme = paletteColorScheme(palette, dark)
+                val accent = resolveNowAccentColor(scheme.primary, scheme.tertiary, scheme.surface)
+                val tertiaryHue = colorHueDegrees(scheme.tertiary)!!
+                val accentHue = colorHueDegrees(accent)!!
+                val raw = abs(accentHue.toFloat() - tertiaryHue.toFloat())
+                val diff = min(raw, 360f - raw)
+                assertTrue(
+                    "$palette/$dark 强调色色相应沿用辅色（偏差 $diff 度）",
+                    diff <= 3f,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `课程备注键按课程与时段稳定生成且跨周一致`() {
         val week1 = CourseNoteStore.keyOf(
             semesterId = 20261,
@@ -269,5 +348,223 @@ class TodayTimelineTest {
             weekday = 2, startUnit = 1, endUnit = 2,
         )
         assertTrue("换学期应重新记备注", spring != autumn)
+    }
+
+    // ---- 专注碎片过滤 ----
+
+    private fun focusRecord(
+        actualSeconds: Int,
+        completed: Boolean,
+        phase: com.huelpocket.app.domain.Phase = com.huelpocket.app.domain.Phase.FOCUS,
+    ) = com.huelpocket.app.domain.FocusRecord(
+        id = 1L,
+        tagId = null,
+        tagName = "自习",
+        phase = phase,
+        startedAt = 1_000_000L,
+        endedAt = 1_000_000L + actualSeconds * 1_000L,
+        actualSeconds = actualSeconds,
+        completed = completed,
+    )
+
+    @Test
+    fun `不足 1 分钟且已中断的专注碎片不上时间轴`() {
+        assertFalse(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 3, completed = false)))
+        assertFalse(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 59, completed = false)))
+    }
+
+    @Test
+    fun `满 1 分钟的中断专注仍上时间轴`() {
+        assertTrue(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 60, completed = false)))
+        assertTrue(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 120, completed = false)))
+    }
+
+    @Test
+    fun `完成的专注无论多短都上时间轴`() {
+        assertTrue(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 30, completed = true)))
+        assertTrue(shouldShowFocusOnTimeline(focusRecord(actualSeconds = 1500, completed = true)))
+    }
+
+    // ---- 首页静态 3 条切片 ----
+
+    private fun entryItem(
+        start: Int,
+        end: Int,
+        ongoing: Boolean = false,
+    ): TimelineRenderItem = TimelineRenderItem.EntryItem(
+        entry = course(start, end),
+        ongoing = ongoing,
+        progress = 0f,
+        connectTop = true,
+        connectBottom = true,
+        gapAfterMinutes = 0,
+    )
+
+    private fun nowItem(nowMin: Int): TimelineRenderItem =
+        TimelineRenderItem.NowIndicatorItem(
+            nowMin = nowMin,
+            connectTop = true,
+            connectBottom = false,
+            gapAfterMinutes = 0,
+        )
+
+    /** 节点身份（不看连线标记）：切片会重封首尾，所以不能用引用相等比。 */
+    private fun nodeKey(item: TimelineRenderItem): Any = when (item) {
+        is TimelineRenderItem.EntryItem -> item.entry
+        is TimelineRenderItem.NowIndicatorItem -> item.nowMin
+    }
+
+    /** 断言切片首尾封口、中间全连：截断后的竖线不许凭空冒头。 */
+    private fun assertCleanConnectors(items: List<TimelineRenderItem>) {
+        assertTrue("切片不应为空", items.isNotEmpty())
+        assertFalse("首条不应向上连线", items.first().connectTop)
+        assertFalse("末条不应向下连线", items.last().connectBottom)
+        items.drop(1).forEach { assertTrue("中间节点应向上连线", it.connectTop) }
+        items.dropLast(1).forEach { assertTrue("中间节点应向下连线", it.connectBottom) }
+    }
+
+    /** 断言切片确实是原列表 [start]..[start+3) 这一段，且首尾重新封口。 */
+    private fun assertSliceRange(
+        items: List<TimelineRenderItem>,
+        start: Int,
+        slice: List<TimelineRenderItem>,
+    ) {
+        assertEquals(3, slice.size)
+        assertEquals(
+            items.subList(start, start + 3).map(::nodeKey),
+            slice.map(::nodeKey),
+        )
+        assertCleanConnectors(slice)
+    }
+
+    @Test
+    fun `切片不超过 3 条时原样返回`() {
+        val items = listOf(nowItem(470), entryItem(480, 525))
+        assertSame(items, TodayTimeline.compactSlice(items))
+        assertSame(emptyList<TimelineRenderItem>(), TodayTimeline.compactSlice(emptyList()))
+    }
+
+    @Test
+    fun `早上现在节点在首位时切片为现在加最近两节课`() {
+        val items = listOf(
+            nowItem(470),
+            entryItem(480, 525),
+            entryItem(540, 585),
+            entryItem(600, 645),
+            entryItem(660, 705),
+        )
+        assertSliceRange(items, 0, TodayTimeline.compactSlice(items))
+    }
+
+    @Test
+    fun `中午现在节点在中间时切片为前后各一条`() {
+        val items = listOf(
+            entryItem(480, 525), // done0
+            entryItem(540, 585), // done1
+            nowItem(600),        // index 2
+            entryItem(660, 705), // next0
+            entryItem(720, 765), // next1
+        )
+        assertSliceRange(items, 1, TodayTimeline.compactSlice(items))
+    }
+
+    @Test
+    fun `进行中的课在中间时切片以它为中心`() {
+        val items = listOf(
+            entryItem(480, 525),                 // done0
+            entryItem(540, 585),                 // done1
+            entryItem(600, 690, ongoing = true), // index 2
+            entryItem(720, 765),                 // next0
+        )
+        assertSliceRange(items, 1, TodayTimeline.compactSlice(items))
+    }
+
+    @Test
+    fun `傍晚全部结课时切片为最近两节课加现在`() {
+        val items = listOf(
+            entryItem(480, 525), // done0
+            entryItem(540, 585), // done1
+            entryItem(600, 645), // done2
+            entryItem(660, 705), // done3
+            nowItem(720),        // index 4 == lastIndex
+        )
+        assertSliceRange(items, 2, TodayTimeline.compactSlice(items))
+    }
+
+    @Test
+    fun `没有现在也没有进行中时切片取列表开头三条`() {
+        val items = listOf(
+            entryItem(480, 525),
+            entryItem(540, 585),
+            entryItem(600, 645),
+            entryItem(660, 705),
+        )
+        assertSliceRange(items, 0, TodayTimeline.compactSlice(items))
+    }
+
+    // ---- 已结束 hero 文案 ----
+
+    @Test
+    fun `有今日课且有明日首节时给出明日节数与首节提示`() {
+        val copy = finishedHeroCopy(
+            todayCourseCount = 3,
+            tomorrowFirstCourse = course(480, 525, "高数"),
+            tomorrowCourseCount = 2,
+        )
+        assertEquals("今日课程", copy.tag)
+        assertEquals("明日 2 节", copy.pill)
+        assertEquals("今日课程已结束", copy.title)
+        assertEquals("明天第一节 08:00 · 高数", copy.meta)
+    }
+
+    @Test
+    fun `今日无课但有明日首节时标题为今日无课`() {
+        val copy = finishedHeroCopy(
+            todayCourseCount = 0,
+            tomorrowFirstCourse = course(600, 645, "线代"),
+            tomorrowCourseCount = 1,
+        )
+        assertEquals("今日课程", copy.tag)
+        assertEquals("明日 1 节", copy.pill)
+        assertEquals("今日无课", copy.title)
+        assertEquals("明天第一节 10:00 · 线代", copy.meta)
+    }
+
+    @Test
+    fun `明日有首节但节数拿不到时用明日有课兑底`() {
+        val copy = finishedHeroCopy(
+            todayCourseCount = 1,
+            tomorrowFirstCourse = course(480, 525, "高数"),
+            tomorrowCourseCount = 0,
+        )
+        assertEquals("明日有课", copy.pill)
+        assertEquals("今日课程已结束", copy.title)
+        assertEquals("明天第一节 08:00 · 高数", copy.meta)
+    }
+
+    @Test
+    fun `有今日课但明天无课时提示明日无课`() {
+        val copy = finishedHeroCopy(
+            todayCourseCount = 2,
+            tomorrowFirstCourse = null,
+            tomorrowCourseCount = 0,
+        )
+        assertEquals("今日课程", copy.tag)
+        assertEquals("明日无课", copy.pill)
+        assertEquals("今日课程已结束", copy.title)
+        assertEquals("明天无课，好好休息", copy.meta)
+    }
+
+    @Test
+    fun `今日与明日都无课时提示双无课`() {
+        val copy = finishedHeroCopy(
+            todayCourseCount = 0,
+            tomorrowFirstCourse = null,
+            tomorrowCourseCount = 0,
+        )
+        assertEquals("今日课程", copy.tag)
+        assertEquals("今日无课", copy.pill)
+        assertEquals("今日无课", copy.title)
+        assertEquals("明天无课，好好休息", copy.meta)
     }
 }

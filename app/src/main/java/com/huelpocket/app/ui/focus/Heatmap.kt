@@ -1,30 +1,37 @@
 package com.huelpocket.app.ui.focus
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
@@ -51,6 +58,10 @@ private fun heatCellSize(): Dp = with(LocalDensity.current) {
  *
  * 底色常驻、强度用主题色叠加 —— 没学的那天也留一块底色，
  * 这样才看得出"这个月基本没动"和"这个月天天都有"的差别。
+ *
+ * 实现要点：整个网格是**一块 Canvas**（以前是 LazyRow × 53 列 × 7 个 Box，一次组合出
+ * 371 个可点击节点），月份标题只画有月份的那几列，横滑用普通 `horizontalScroll`。
+ * 视觉、颜色、点击语义与之前完全一致。
  */
 @Composable
 fun FocusHeatmap(
@@ -65,6 +76,7 @@ fun FocusHeatmap(
     val cell = heatCellSize()
     val gap = cell / 6
     val headerHeight = cell * 1.2f
+    val step = cell + gap
     val shape = RoundedCornerShape(cell / 5)
     // 热力格的底色/叠色只有这一处定义，图例（HeatmapLegend）也读它 ——
     // 以前两处各写一遍，改一处忘另一处就会出现「图例与格子不同色」
@@ -74,10 +86,18 @@ fun FocusHeatmap(
     val selectedRing = MaterialTheme.colorScheme.primary
 
     val grid = remember(today, weeks) { FocusHeatmap.build(today, weeks) }
-    // 打开时直接停在最近的几周，不用手动滑半天
-    val listState = rememberLazyListState(
-        initialFirstVisibleItemIndex = (grid.size - 5).coerceAtLeast(0),
-    )
+    val canvasWidth = step * grid.size - gap
+    val canvasHeight = step * 7 - gap
+
+    // 打开时直接停在最近的几周，不用手动滑半天（与旧 LazyRow 的初始位置一致）
+    val scrollState = rememberScrollState()
+    LaunchedEffect(grid.size) { scrollState.scrollTo(scrollState.maxValue) }
+
+    val density = LocalDensity.current
+    val cellPx = with(density) { cell.toPx() }
+    val gapPx = with(density) { gap.toPx() }
+    val stepPx = cellPx + gapPx
+    val cornerPx = with(density) { (cell / 5).toPx() }
 
     Row(modifier) {
         Column(
@@ -95,57 +115,91 @@ fun FocusHeatmap(
             }
         }
 
-        LazyRow(
-            state = listState,
-            horizontalArrangement = Arrangement.spacedBy(gap),
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .horizontalScroll(scrollState),
         ) {
-            itemsIndexed(grid) { _, week ->
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(Modifier.height(headerHeight), contentAlignment = Alignment.Center) {
-                        FocusHeatmap.monthLabel(week)?.let { label ->
-                            Text(
-                                text = label,
-                                style = labelStyle,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            // 月份标题：只有该周含 1 号时才有文字，其余列留空
+            Box(Modifier.width(canvasWidth).height(headerHeight)) {
+                grid.forEachIndexed { weekIndex, week ->
+                    FocusHeatmap.monthLabel(week)?.let { label ->
+                        Text(
+                            text = label,
+                            style = labelStyle,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.offset(x = step * weekIndex),
+                        )
+                    }
+                }
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .size(width = canvasWidth, height = canvasHeight)
+                    .then(
+                        if (onDayClick == null) {
+                            Modifier
+                        } else {
+                            Modifier.pointerInput(grid, cellPx, gapPx, onDayClick) {
+                                detectTapGestures { offset ->
+                                    val weekIdx = (offset.x / stepPx).toInt()
+                                    val dayIdx = (offset.y / stepPx).toInt()
+                                    if (weekIdx !in grid.indices || dayIdx !in 0..6) {
+                                        return@detectTapGestures
+                                    }
+                                    // 落在格子之间的缝隙上不算点中（旧版 Box 也不响应缝隙）
+                                    if (offset.x - weekIdx * stepPx > cellPx) return@detectTapGestures
+                                    if (offset.y - dayIdx * stepPx > cellPx) return@detectTapGestures
+                                    grid[weekIdx].days[dayIdx]?.let(onDayClick)
+                                }
+                            }
+                        },
+                    ),
+            ) {
+                grid.forEachIndexed { weekIdx, week ->
+                    week.days.forEachIndexed { dayIdx, day ->
+                        // 未来的日子直接不画（旧版是同样大的透明占位，视觉一致）
+                        if (day == null) return@forEachIndexed
+                        val topLeft = Offset(
+                            x = weekIdx * stepPx,
+                            y = dayIdx * stepPx,
+                        )
+                        val cellSize = Size(cellPx, cellPx)
+                        val radius = CornerRadius(cornerPx, cornerPx)
+                        drawRoundRect(
+                            color = baseColor,
+                            topLeft = topLeft,
+                            size = cellSize,
+                            cornerRadius = radius,
+                        )
+                        val tier = FocusStats.heatTier(secondsByDay[day] ?: 0)
+                        if (tier > 0) {
+                            drawRoundRect(
+                                color = overlayColor.copy(alpha = FocusHeatmap.intensity(tier)),
+                                topLeft = topLeft,
+                                size = cellSize,
+                                cornerRadius = radius,
                             )
                         }
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-                        week.days.forEach { day ->
-                            if (day == null) {
-                                // 未来的日子：同样大的透明占位，不然最后一列会矮一截
-                                Box(Modifier.size(cell))
-                            } else {
-                                val tier = FocusStats.heatTier(secondsByDay[day] ?: 0)
-                                val ring = when {
-                                    day == selectedDay -> selectedRing
-                                    day == today -> todayRing
-                                    else -> null
-                                }
-                                Box(
-                                    Modifier
-                                        .size(cell)
-                                        .heatCell(tier, baseColor, overlayColor, shape)
-                                        .then(
-                                            if (ring != null) {
-                                                Modifier.border(
-                                                    width = if (day == selectedDay) 1.5.dp else 1.dp,
-                                                    color = ring,
-                                                    shape = shape,
-                                                )
-                                            } else {
-                                                Modifier
-                                            },
-                                        )
-                                        .then(
-                                            if (onDayClick != null) {
-                                                Modifier.clickable { onDayClick(day) }
-                                            } else {
-                                                Modifier
-                                            },
-                                        ),
-                                )
-                            }
+                        when (day) {
+                            selectedDay -> drawRoundRect(
+                                color = selectedRing,
+                                topLeft = topLeft,
+                                size = cellSize,
+                                cornerRadius = radius,
+                                style = Stroke(width = 1.5.dp.toPx()),
+                            )
+
+                            today -> drawRoundRect(
+                                color = todayRing,
+                                topLeft = topLeft,
+                                size = cellSize,
+                                cornerRadius = radius,
+                                style = Stroke(width = 1.dp.toPx()),
+                            )
+
+                            else -> Unit
                         }
                     }
                 }
@@ -183,8 +237,8 @@ private object HeatmapColors {
 /**
  * 热力格的绘制：底色 + 按档位叠主题色。
  *
- * 格子（[FocusHeatmap]）与图例（[HeatmapLegend]）必须共用这一份 ——
- * 上一版就是两处各自 `+ 0.2f`，导致实际色阶与设计值对不上，且随时会再分叉。
+ * 只给**图例**（[HeatmapLegend]）用 —— 网格已经改成一块 Canvas 直接 drawRoundRect，
+ * 但两者的色阶必须共用同一份定义，否则改一处忘另一处就会出现「图例与格子不同色」。
  * 顺序不能变：clip 必须在 background 之前，否则圆角外的底色会溢出来。
  */
 private fun Modifier.heatCell(
@@ -271,4 +325,3 @@ fun HeatmapLegend(modifier: Modifier = Modifier) {
         )
     }
 }
-

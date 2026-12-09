@@ -1,5 +1,8 @@
 package com.huelpocket.app.domain
 
+/** 连续数字：本文件多处热路径复用，文件级只编译一次。 */
+private val DIGITS = Regex("\\d+")
+
 /** 一间教室某天的占用时间段（HHmm 整数，和节次表同一套格式） */
 data class RoomOccupation(val startTime: Int, val endTime: Int, val activityType: String = "")
 
@@ -29,8 +32,6 @@ data class RoomRow(
  * 所以显示房间号时**优先用 `nameZh`**，绝不直接显示 `code`。
  */
 object RoomNames {
-
-    private val DIGITS = Regex("\\d+")
 
     /**
      * 房间号：
@@ -113,7 +114,7 @@ object RoomOccupancyGrid {
 
     /** "北1_101" → "北000001_000101"（数字补零到 6 位，长度一致才能正确比较） */
     private fun sortKey(code: String): String =
-        code.replace(Regex("\\d+")) { m -> m.value.padStart(6, '0') }
+        code.replace(DIGITS) { m -> m.value.padStart(6, '0') }
 
     /**
      * 按楼分组、组内按教室号排序。

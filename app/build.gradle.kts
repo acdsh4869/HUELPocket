@@ -36,15 +36,16 @@ android {
         applicationId = "com.huelpocket.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 95
+        versionCode = 96
         // 版本号从 0.1.0 重新起算（fork 残留的 0.33.x 与上游脱钩）；
         // ⚠️ 升级判断只认 versionCode（Android 的规则），versionName 是给人看的；
         // 每次发版 versionCode 必须 +1。versionCode 归零后旧包（97+）无法覆盖安装，需卸载重装。
-        versionName = "0.16.1"
+        versionName = "0.17.0"
 
-        // 瘦身：本应用无 JNI 业务代码，仅保留扫码库所需 ABI；中文资源全量保留。
+        // 瘦身：本应用无 JNI 业务代码，minSdk = 31（Android 12+ 全是 64 位设备），
+        // 只打 arm64-v8a 一份 so，直接省掉约一半的第三方 native 体积；中文资源全量保留。
         ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            abiFilters += listOf("arm64-v8a")
         }
         resourceConfigurations += listOf("zh")
     }
@@ -75,6 +76,17 @@ android {
                 signingConfig = signingConfigs.getByName("huelpocket")
             }
         }
+        // 日常真机自测用的 R8 包：压缩/混淆口径与 release 完全一致，
+        // 但用 debug 签名 —— 这样 `adb install -r` 能直接覆盖已装的 debug 包，
+        // 不清数据、不用卸载重登，等于「debug 的便利 + release 的体积与性能」。
+        create("staging") {
+            initWith(getByName("release"))
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release", "debug")
+        }
     }
 
     compileOptions {
@@ -91,7 +103,21 @@ android {
         resources.excludes += setOf(
             "/META-INF/{AL2.0,LGPL2.1}",
             "/META-INF/DEPENDENCIES",
+            "/META-INF/LICENSE*",
+            "/META-INF/NOTICE*",
+            "/META-INF/*.version",
+            "DebugProbesKt.bin",
+            "kotlin-tooling-metadata.json",
+            "**/*.proto",
         )
+        // 独立 APK 分发（GitHub / 蓝奏云）：压缩 dex 与 so 显著减小安装包体积；
+        // 安装时由系统解压 so / ART 结合 baseline.prof 编译，不增加运行时内存占用。
+        jniLibs {
+            useLegacyPackaging = true
+        }
+        dex {
+            useLegacyPackaging = true
+        }
     }
 }
 

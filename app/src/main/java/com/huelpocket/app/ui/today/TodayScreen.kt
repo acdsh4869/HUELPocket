@@ -1,6 +1,8 @@
 package com.huelpocket.app.ui.today
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,17 +12,23 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
-import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -43,9 +52,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.HomeModule
 import com.huelpocket.app.data.prefs.UiPrefs
-import com.huelpocket.app.domain.FocusStats
+import com.huelpocket.app.focus.PromptOwner
+import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.rememberToday
+import com.huelpocket.app.ui.focus.FocusViewModel
 import com.huelpocket.app.ui.life.WashTimerStore
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.schedule.CourseDetailSheet
@@ -71,6 +82,8 @@ fun TodayScreen(
     vm: TodayViewModel = viewModel(),
     timelineVm: TodayTimelineViewModel = viewModel(),
     boardVm: StudyBoardViewModel = viewModel(),
+    /** 专注引擎的宿主：番茄钟 / 随机提示音两张 Bento 卡直接用它的轻量态 */
+    focusVm: FocusViewModel = viewModel(),
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val timeline by timelineVm.state.collectAsStateWithLifecycle()
@@ -90,7 +103,14 @@ fun TodayScreen(
     }
     val layoutScope = rememberCoroutineScope()
     var selectedCourse by remember { mutableStateOf<CourseDetailTarget?>(null) }
+    /** 快捷开启提示音时撞上已有会话：非 null 就弹对话框让用户选 */
+    var promptConflict by remember { mutableStateOf<StartResult.Conflict?>(null) }
     val lifecycleOwner = LocalLifecycleOwner.current
+
+    // 「离下节课还有多久」只跟课程与当前分钟有关，不必每帧重算
+    val minutesUntilNext = remember(timeline.entries, timeline.nowMin) {
+        minutesUntilNextCourse(timeline.entries, timeline.nowMin)
+    }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         vm.onResume()
@@ -136,6 +156,20 @@ fun TodayScreen(
                 LoginPromptCard(onOpenLogin)
             }
 
+            if (timeline.loaded) {
+                NextCourseHeroCard(
+                    entries = timeline.entries,
+                    nowMin = timeline.nowMin,
+                    courseCount = timeline.courseCount,
+                    tomorrowFirstCourse = timeline.tomorrowFirstCourse,
+                    tomorrowCourseCount = timeline.tomorrowCourseCount,
+                    loggedIn = state.loggedIn,
+                    onCourseClick = { entry ->
+                        selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                    },
+                )
+            }
+
             // 按用户自定义的顺序渲染；隐藏项与「拿不到入口」的模块直接跳过。
             // 专注卡只有在能打开番茄钟时才有意义（旧调用方没传 onOpenFocus 时不算可见模块）。
             val renderable = uiPrefs.visibleHomeModules
@@ -169,13 +203,17 @@ fun TodayScreen(
                 renderable.forEach { module ->
                     key(module) {
                         when (module) {
-                            // 番茄钟从 Dock 移除后，入口固定在日视图顶部
+                            // 番茄钟从 Dock 移除后，入口固定在日视图顶部；
+                            // 左「番茄钟」/ 右「随机提示音」对称双卡，点按进页、长按就地开停
                             HomeModule.FOCUS -> onOpenFocus?.let { openFocus ->
-                                FocusEntryCard(
-                                    focusSeconds = timeline.focusSeconds,
-                                    focusCount = timeline.focusCount,
+                                FocusBentoSlot(
+                                    focusVm = focusVm,
+                                    minutesUntilNextCourse = minutesUntilNext,
+                                    todayFocusSeconds = timeline.focusSeconds,
                                     onOpenFocus = openFocus,
                                     onOpenPrompt = onOpenPrompt,
+                                    onPromptConflict = { promptConflict = it },
+                                    onSessionEnded = { timelineVm.reload() },
                                 )
                             }
 
@@ -225,49 +263,209 @@ fun TodayScreen(
             onDismiss = { selectedCourse = null },
         )
     }
+
+    promptConflict?.let { conflict ->
+        val (title, message) = when (conflict.currentOwner) {
+            PromptOwner.STANDALONE ->
+                "已有提示会话在运行" to
+                    "现在有一段独立提示音正在跑。替换会先结束它，已经专注过的时间仍然计入记录。"
+            PromptOwner.POMODORO ->
+                "已有提示会话在运行" to
+                    "番茄钟正在使用提示音。替换会结束番茄钟这一段的提示计划，计时本身不受影响。"
+        }
+        AlertDialog(
+            onDismissRequest = { promptConflict = null },
+            title = { Text(title) },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        promptConflict = null
+                        focusVm.toggleQuickStandalonePrompt(replace = true)
+                    },
+                ) { Text("替换并开始") }
+            },
+            dismissButton = {
+                TextButton(onClick = { promptConflict = null }) { Text("保持原样") }
+            },
+        )
+    }
 }
 
+/** 今日课程已结束（或今日无课）时顶栏 hero 卡片的文案（纯数据，可单测）。 */
+internal data class FinishedHeroCopy(
+    val tag: String,
+    val pill: String,
+    val title: String,
+    val meta: String,
+)
+
+internal fun finishedHeroCopy(
+    todayCourseCount: Int,
+    tomorrowFirstCourse: TimelineEntry?,
+    tomorrowCourseCount: Int,
+): FinishedHeroCopy {
+    val hasTodayCourses = todayCourseCount > 0
+    val title = if (hasTodayCourses) "今日课程已结束" else "今日无课"
+    val pill = when {
+        tomorrowFirstCourse != null && tomorrowCourseCount > 0 -> "明日 $tomorrowCourseCount 节"
+        tomorrowFirstCourse != null -> "明日有课"
+        hasTodayCourses -> "明日无课"
+        else -> "今日无课"
+    }
+    val meta = if (tomorrowFirstCourse != null) {
+        "明天第一节 ${TodayTimeline.clock(tomorrowFirstCourse.startMin)} · ${tomorrowFirstCourse.title}"
+    } else {
+        "明天无课，好好休息"
+    }
+    return FinishedHeroCopy(
+        tag = "今日课程",
+        pill = pill,
+        title = title,
+        meta = meta,
+    )
+}
+
+/**
+ * 课程 hero 卡片的统一三行布局：进行中 / 下一节 / 今日已结束共用同一套留白、字号与行距。
+ *
+ * 只有进行中（[progress] 非 null）会在最下面多出一条 4dp 进度条，
+ * 其余状态高度完全一致，避免顶栏卡片在不同状态之间"跳高"。
+ */
 @Composable
-private fun FocusEntryCard(
-    focusSeconds: Int,
-    focusCount: Int,
-    onOpenFocus: () -> Unit,
-    onOpenPrompt: () -> Unit,
+private fun CourseHeroCardLayout(
+    tag: String,
+    pill: String,
+    title: String,
+    meta: String,
+    progress: Float?,
+    onClick: (() -> Unit)?,
 ) {
-    GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+        ) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(
-                    Icons.Filled.Timer,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text("专注", style = MaterialTheme.typography.titleMedium)
-            }
-            if (focusSeconds > 0) {
                 Text(
-                    text = "今日 ${FocusStats.humanDuration(focusSeconds)} · $focusCount 个番茄",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = tag,
+                    style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp),
                     fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+                Text(
+                    text = pill,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             }
-            // 两个并列入口常驻：番茄钟（计时/统计）与随机提示音（独立提醒），底层共用提示引擎。
-            // 提示音运行中的剩余时间与暂停/停止放在它自己的页面里，首页不再原地换成计时面板。
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(onClick = onOpenFocus, modifier = Modifier.weight(1f)) {
-                    Text("番茄钟")
-                }
-                OutlinedButton(onClick = onOpenPrompt, modifier = Modifier.weight(1f)) {
-                    Text("随机提示音")
-                }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontSize = 13.sp,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (progress != null) {
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { progress },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                )
             }
         }
     }
+}
+
+@Composable
+private fun NextCourseHeroCard(
+    entries: List<TimelineEntry>,
+    nowMin: Int,
+    courseCount: Int,
+    tomorrowFirstCourse: TimelineEntry?,
+    tomorrowCourseCount: Int,
+    loggedIn: Boolean,
+    onCourseClick: (TimelineEntry) -> Unit,
+) {
+    val courses = remember(entries) {
+        entries.filter { it.kind == TimelineKind.COURSE }.sortedBy { it.startMin }
+    }
+    val ongoing = courses.firstOrNull { it.covers(nowMin) }
+    val target = ongoing ?: courses.firstOrNull { it.startMin > nowMin }
+    if (target == null) {
+        // 未登录且今天/明天都没课：不在 LoginPromptCard 下面再挂一张空卡
+        if (!loggedIn && courseCount == 0 && tomorrowFirstCourse == null) return
+        val copy = finishedHeroCopy(courseCount, tomorrowFirstCourse, tomorrowCourseCount)
+        CourseHeroCardLayout(
+            tag = copy.tag,
+            pill = copy.pill,
+            title = copy.title,
+            meta = copy.meta,
+            progress = null,
+            onClick = tomorrowFirstCourse?.let { next -> { onCourseClick(next) } },
+        )
+        return
+    }
+    val isOngoing = ongoing != null
+    val remainMin = (target.endMin - nowMin).coerceAtLeast(0)
+    val waitMin = (target.startMin - nowMin).coerceAtLeast(0)
+    val metaLine = buildString {
+        append("${TodayTimeline.clock(target.startMin)}–${TodayTimeline.clock(target.endMin)}")
+        if (target.subtitle.isNotBlank()) append(" · ${target.subtitle}")
+    }
+    val progress = if (isOngoing) {
+        ((nowMin - target.startMin).toFloat() / target.minutes.coerceAtLeast(1)).coerceIn(0f, 1f)
+    } else {
+        null
+    }
+
+    CourseHeroCardLayout(
+        tag = if (isOngoing) "正在上课" else "下一节课",
+        pill = if (isOngoing) {
+            "还有 ${TodayTimeline.duration(remainMin)}下课"
+        } else {
+            "${TodayTimeline.duration(waitMin)}后上课"
+        },
+        title = target.title,
+        meta = metaLine,
+        progress = progress,
+        onClick = { onCourseClick(target) },
+    )
 }
 
 /**

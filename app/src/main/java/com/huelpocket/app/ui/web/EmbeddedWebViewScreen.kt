@@ -1,7 +1,9 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -32,10 +34,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
@@ -67,6 +70,92 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
+
+/**
+ * WebView 内一次导航请求的处理意图（纯数据，可单测）。
+ *
+ * 分类只依赖 URL 与 scheme 字符串，不触碰 WebView / Context，
+ * 因此 [resolveWebUrlAction] 可以在 JVM 单测里把各类支付 / 拉起 / 拦截协议钉死。
+ */
+internal sealed interface WebUrlAction {
+    /** 交给 WebView 正常加载（http/https/about/javascript/data/blob） */
+    data object LoadInWebView : WebUrlAction
+
+    /** 交系统 ACTION_VIEW 拉起外部 App；[appLabel] 用于失败文案，[launchToast] 为拉起前提示 */
+    data class LaunchExternal(
+        val appLabel: String?,
+        val launchToast: String? = null,
+    ) : WebUrlAction
+
+    /** Android `intent://` 协议：需要 Intent.parseUri 安全解析后拉起 */
+    data object LaunchAndroidIntent : WebUrlAction
+
+    /** 不加载也不拉起（App 内无法打开的场景），可带一句提示 */
+    data class Block(val toastMessage: String? = null) : WebUrlAction
+}
+
+/** WebView 自身能处理的协议：一律不弹外部应用 */
+private val WEBVIEW_INTERNAL_SCHEMES = setOf(
+    "http", "https", "about", "javascript", "data", "blob",
+)
+
+/** 云闪付系协议（银联在线收银台会按渠道下发不同 scheme） */
+private val UNIONPAY_SCHEMES = setOf("upwrp", "unionpay", "cloudpay", "uppaywallet")
+
+/**
+ * 把一次导航请求归类为 [WebUrlAction]。
+ *
+ * @param url 完整 URL（部分规则看路径，如 `weixin://wap/pay`）
+ * @param scheme URL 的 scheme（null / 空串视为 WebView 内部可处理）
+ * @param allowGenericExternalSchemes 是否放行「未知自定义 scheme」去拉起外部 App
+ *   （校园缴费等开放场景 true；一卡通 / 图书馆保持 false，维持原有拦截策略）
+ */
+internal fun resolveWebUrlAction(
+    url: String,
+    scheme: String?,
+    allowGenericExternalSchemes: Boolean = false,
+): WebUrlAction {
+    val normalized = scheme.orEmpty().lowercase()
+    if (normalized.isEmpty() || normalized in WEBVIEW_INTERNAL_SCHEMES) {
+        return WebUrlAction.LoadInWebView
+    }
+
+    // Android intent:// 协议：交给 parseUri 安全解析
+    if (normalized == "intent") return WebUrlAction.LaunchAndroidIntent
+
+    // 微信 H5 支付收银台（weixin://wap/pay?prepayid=...）：官方充值 / 缴费页的真实付款入口
+    if (normalized == "weixin" && url.contains("wap/pay", ignoreCase = true)) {
+        return WebUrlAction.LaunchExternal(appLabel = "微信", launchToast = "正在拉起微信支付…")
+    }
+    // 支付宝
+    if (normalized == "alipays" || normalized == "alipay") {
+        return WebUrlAction.LaunchExternal(appLabel = "支付宝", launchToast = "正在拉起支付宝…")
+    }
+    // 开放场景下微信普通深链也可拉起（校园缴费多渠道收银台）
+    if (normalized == "weixin" && allowGenericExternalSchemes) {
+        return WebUrlAction.LaunchExternal(appLabel = "微信", launchToast = "正在拉起微信…")
+    }
+    // 其余微信系（wechatMina 小程序 / open.weixin.qq.com 中转页）：App 内无微信环境打不开
+    if (normalized.startsWith("weixin") || normalized.startsWith("wechat") ||
+        url.contains("open.weixin.qq.com", ignoreCase = true)
+    ) {
+        return WebUrlAction.Block(toastMessage = "该应用需在微信中打开")
+    }
+    // 电话 / 邮件：系统必然有处理器，无 appLabel（失败文案走通用兜底）
+    if (normalized == "tel" || normalized == "mailto") {
+        return WebUrlAction.LaunchExternal(appLabel = null)
+    }
+    // 云闪付（银联）
+    if (normalized in UNIONPAY_SCHEMES) {
+        return WebUrlAction.LaunchExternal(appLabel = "云闪付")
+    }
+    // 其余非 http/https 协议：开放场景拉起，默认策略保持拦截（一卡通 / 图书馆不退化）
+    return if (allowGenericExternalSchemes) {
+        WebUrlAction.LaunchExternal(appLabel = null)
+    } else {
+        WebUrlAction.Block(toastMessage = null)
+    }
+}
 
 /**
  * 官方网页平台的内嵌容器。
@@ -96,7 +185,7 @@ fun EmbeddedWebViewScreen(
      */
     rejumpUrlMarkers: List<String> = emptyList(),
     failureTitle: String = "页面加载失败",
-    failureHint: String = "请检查校园网或登录网络后重试。",
+    failureHint: String = "请检查校园网或登录网络后重试。如需访问电费请连接校园网后重试。",
     failureExtraActionLabel: String? = null,
     onFailureExtraAction: (() -> Unit)? = null,
     /**
@@ -108,6 +197,10 @@ fun EmbeddedWebViewScreen(
     sessionBridge: WebSessionBridge? = null,
     /** 池化 key：固定池实例（会话/历史不随动态参数变化丢）；null = 用 url */
     poolKey: String? = null,
+    /** 顶栏是否显示「在系统浏览器中打开」（WebView 打不开时的逃生通道） */
+    showOpenInBrowserAction: Boolean = true,
+    /** 是否放行未知自定义 scheme 拉起外部 App（校园缴费等多渠道收银台用 true） */
+    allowExternalPaymentSchemes: Boolean = false,
 ) {
     // 全屏内嵌 WebView 期间隐藏底部悬浮 Dock，释放内容与键盘空间
     HideBottomDockWhileActive()
@@ -124,6 +217,7 @@ fun EmbeddedWebViewScreen(
     val currentTargetUrlAfterLogin by rememberUpdatedState(targetUrlAfterLogin)
     val currentLandingUrlMarkers by rememberUpdatedState(landingUrlMarkers)
     val currentRejumpUrlMarkers by rememberUpdatedState(rejumpUrlMarkers)
+    val currentAllowExternalPaymentSchemes by rememberUpdatedState(allowExternalPaymentSchemes)
 
     var canGoBack by remember(resolvedPoolKey) { mutableStateOf(false) }
     var mainFrameFailed by remember(resolvedPoolKey) { mutableStateOf(false) }
@@ -278,6 +372,9 @@ fun EmbeddedWebViewScreen(
 
     val webView = remember(resolvedPoolKey, poolGeneration) {
         EmbeddedWebViewPool.obtain(context, resolvedPoolKey, backgroundColorArgb = surfaceColorArgb).apply {
+            // SPA 路由（hash 路由 / history API）必需：显式再保证一次，不依赖池内初始配置
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
             // 复用池里已有页面时直接同步真实加载进度，避免 loadProgress=0 导致 15s 误判超时
             loadProgress = if (this.url != null) this.progress else 0
             // 同 URL 复用秒出（不闪遮罩）；换 URL 或首开先遮罩掩盖旧帧/白底
@@ -292,68 +389,84 @@ fun EmbeddedWebViewScreen(
                 }
 
                 /**
-                 * 拦截规则：http/https 交给 WebView 正常加载；其他 scheme
-                 * （weixin:// / alipays:// 等支付拉起链接）→ 阻止 WebView 加载
-                 * （否则 ERR_UNKNOWN_URL_SCHEME 错误页），交系统处理拉起对应 App；
-                 * 拉起失败（未安装）toast 提示，不出错误页。
+                 * 导航分流：http/https 交给 WebView 正常加载；其余 scheme 由
+                 * [resolveWebUrlAction] 分类为「拉起外部 App / intent 协议 / 拦截」——
+                 * 否则 WebView 会直接给 ERR_UNKNOWN_URL_SCHEME 错误页。
                  */
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
                     val reqUrl = request.url.toString()
-                    val scheme = request.url.scheme.orEmpty().lowercase()
-                    if (scheme == "http" || scheme == "https") return false
+                    val action = resolveWebUrlAction(
+                        url = reqUrl,
+                        scheme = request.url.scheme,
+                        allowGenericExternalSchemes = currentAllowExternalPaymentSchemes,
+                    )
+                    when (action) {
+                        WebUrlAction.LoadInWebView -> return false
 
-                    // 微信 H5 支付（weixin://wap/pay?prepayid=...）：恢复拉起——
-                    // 这是官方充值页的微信支付收银台（非小程序），交系统后弹
-                    // 微信/微信分身选择器属正常（多副本手机的标准行为），选定即付款。
-                    if (scheme == "weixin" && reqUrl.contains("wap/pay")) {
-                        logCardDebug("微信H5支付拉起: $reqUrl")
-                        context.safeToast("正在拉起微信支付…")
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    request.url,
-                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }.onFailure {
-                            logCardDebug("微信支付拉起失败: $reqUrl")
+                        is WebUrlAction.LaunchExternal -> {
+                            try {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, request.url)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                )
+                                action.launchToast?.let { context.safeToast(it) }
+                            } catch (e: Throwable) {
+                                logCardDebug(
+                                    "外部 scheme 拉起失败: app=${action.appLabel} " +
+                                        "url=$reqUrl err=${e.javaClass.simpleName}",
+                                )
+                                val hint = if (action.appLabel != null) {
+                                    "未安装${action.appLabel}，请安装后重试或在系统浏览器中打开"
+                                } else {
+                                    "未安装对应应用，可点击右上角在系统浏览器中打开"
+                                }
+                                context.safeToast(hint)
+                            }
+                            return true
                         }
-                        return true
-                    }
 
-                    // 其余微信系链接（wechatMina:// 小程序、openThirdApp、open.weixin.qq.com）：
-                    // App 内无微信环境确实打不开——toast 提示 + CardDebug 记录，不弹选择器
-                    if (scheme.startsWith("weixin") || scheme.startsWith("wechat") ||
-                        reqUrl.contains("open.weixin.qq.com")
-                    ) {
-                        logCardDebug("微信系链接拦截: scheme=$scheme url=$reqUrl")
-                        context.safeToast("该应用需在微信中打开")
-                        return true
-                    }
-
-                    // 白名单拉起：支付宝支付 / 电话 / 邮件（明确有对应处理器的场景）
-                    if (scheme == "alipays" || scheme == "alipay" ||
-                        scheme == "tel" || scheme == "mailto"
-                    ) {
-                        runCatching {
-                            context.startActivity(
-                                android.content.Intent(
-                                    android.content.Intent.ACTION_VIEW,
-                                    request.url,
-                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                            )
-                        }.onFailure {
-                            logCardDebug("外部 scheme 拉起失败: $reqUrl")
+                        WebUrlAction.LaunchAndroidIntent -> {
+                            // intent:// 必须 parseUri 解析：强制加 BROWSABLE、清掉
+                            // component / selector（防被页面指定组件/选择器定向拉起）
+                            try {
+                                val parsed = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME)
+                                parsed.addCategory(Intent.CATEGORY_BROWSABLE)
+                                parsed.component = null
+                                parsed.selector = null
+                                parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                context.startActivity(parsed)
+                            } catch (e: Throwable) {
+                                logCardDebug(
+                                    "intent 解析/拉起失败: url=$reqUrl err=${e.javaClass.simpleName}",
+                                )
+                                // 官方约定：拉起失败时页面会给 http/https 回退地址
+                                val fallback = runCatching {
+                                    Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME)
+                                        .getStringExtra("browser_fallback_url")
+                                }.getOrNull()
+                                if (fallback != null &&
+                                    (fallback.startsWith("http://", true) ||
+                                        fallback.startsWith("https://", true))
+                                ) {
+                                    view.loadUrl(fallback)
+                                } else {
+                                    context.safeToast(
+                                        "未安装对应应用，可点击右上角在系统浏览器中打开",
+                                    )
+                                }
+                            }
+                            return true
                         }
-                        return true
-                    }
 
-                    // 其余未知 scheme：只记日志，不弹选择器不加载
-                    logCardDebug("未知 scheme 拦截: scheme=$scheme url=$reqUrl")
-                    return true
+                        is WebUrlAction.Block -> {
+                            logCardDebug("scheme 拦截: url=$reqUrl toast=${action.toastMessage}")
+                            action.toastMessage?.let { context.safeToast(it) }
+                            return true
+                        }
+                    }
                 }
 
                 override fun onPageFinished(view: WebView, newUrl: String?) {
@@ -698,6 +811,41 @@ fun EmbeddedWebViewScreen(
                             )
                         }
                     }
+                    // 逃生通道：WebView 内打不开（登录控件异常 / 支付渠道限制）时
+                    // 拿当前真实页面地址交系统浏览器打开
+                    if (showOpenInBrowserAction) {
+                        GlassIconButton(
+                            onClick = {
+                                val current = webView.url
+                                val target = if (
+                                    current != null &&
+                                    (current.startsWith("http://", true) ||
+                                        current.startsWith("https://", true))
+                                ) {
+                                    current
+                                } else {
+                                    url
+                                }
+                                try {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(target))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                                    )
+                                } catch (e: Throwable) {
+                                    logCardDebug(
+                                        "系统浏览器打开失败: target=$target " +
+                                            "err=${e.javaClass.simpleName}",
+                                    )
+                                    context.safeToast("未找到可用的系统浏览器")
+                                }
+                            },
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = "在系统浏览器中打开",
+                            )
+                        }
+                    }
                 }
             }
 
@@ -743,7 +891,7 @@ fun EmbeddedWebViewScreen(
                                 ) {
                                     Text(failureTitle, style = MaterialTheme.typography.titleMedium)
                                     Text(
-                                        failureHint + "如需访问电费请连接校园网后重试。",
+                                        failureHint,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -847,7 +995,7 @@ private fun EmbeddedLoadingOverlay(
             contentAlignment = Alignment.Center,
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                CircularProgressIndicator()
+                PaperFoldLoadingIndicator(size = 64.dp)
                 if (bridgeInFlight) {
                     Spacer(Modifier.height(10.dp))
                     Text(

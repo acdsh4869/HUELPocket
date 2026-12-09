@@ -17,7 +17,6 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URI
 import java.util.concurrent.TimeUnit
@@ -64,6 +63,15 @@ data class AppRelease(
  */
 object AppUpdate {
 
+    // 预编译正则：compareVersions / summarizeNotes 会被反复调用（每次刷新红点、每次弹窗），
+    // 正则字面量写在循环体里等于每次 new 一个 Pattern，白白增加 CPU 与分配。
+    private val VERSION_CORE = Regex("^\\d+(?:\\.\\d+)*")
+    private val DIGITS_ONLY = Regex("\\d+")
+    private val DOWNLOAD_TITLE = Regex("^(下载|Download)", RegexOption.IGNORE_CASE)
+    private val QUALITY_TITLE = Regex("质量|测试|构建|Lint|Quality|Test")
+    private val SECRET_WORDS = Regex("密码|提取码|password|pwd", RegexOption.IGNORE_CASE)
+    private val BARE_URL = Regex("https?://")
+
     /**
      * 一次 release 到另一个 release 的比较：1 = a 更新，0 = 相同，-1 = a 更旧。
      *
@@ -77,7 +85,7 @@ object AppUpdate {
         fun parts(v: String?): Pair<List<Int>, String?> {
             if (v == null) return emptyList<Int>() to null
             val s = v.trim().removePrefix("v").removePrefix("V")
-            val digits = Regex("^\\d+(?:\\.\\d+)*").find(s)?.value
+            val digits = VERSION_CORE.find(s)?.value
             val core = digits ?: ""
             val suffix = if (core.length < s.length) s.drop(core.length).trim() else null
             val nums = core.split('.').map { part -> part.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
@@ -97,7 +105,7 @@ object AppUpdate {
             if (leftSuffix == null) return 1
             if (rightSuffix == null) return -1
             fun tail(s: String): Int =
-                Regex("\\d+").find(s)?.value?.toIntOrNull() ?: 0
+                DIGITS_ONLY.find(s)?.value?.toIntOrNull() ?: 0
             return tail(leftSuffix).compareTo(tail(rightSuffix)).coerceIn(-1, 1)
         }
         return 0
@@ -136,26 +144,21 @@ object AppUpdate {
                 // 下载段之后全不要：里面是附件名、镜像地址和访问密码。
                 // 只认「下载/Download」作标题开头，不能把「安装」也算进来 ——
                 // 像「本次需要卸载重装一次」这种升级提示本就该给用户看。
-                if (Regex("^(下载|Download)", RegexOption.IGNORE_CASE)
-                        .containsMatchIn(title)
-                ) {
+                if (DOWNLOAD_TITLE.containsMatchIn(title)) {
                     break
                 }
                 // 质量/测试段整段跳过
-                skipSection = Regex("质量|测试|构建|Lint|Quality|Test")
-                    .containsMatchIn(title)
+                skipSection = QUALITY_TITLE.containsMatchIn(title)
                 if (!skipSection) out += title
                 continue
             }
             if (skipSection) continue
             // 密码、提取码：绝不进弹窗
-            if (Regex("密码|提取码|password|pwd", RegexOption.IGNORE_CASE)
-                    .containsMatchIn(t)
-            ) {
+            if (SECRET_WORDS.containsMatchIn(t)) {
                 continue
             }
             // 链接：弹窗已有下载按钮，裸地址只占地方
-            if (Regex("https?://").containsMatchIn(t)) continue
+            if (BARE_URL.containsMatchIn(t)) continue
             val isBullet = t.startsWith("-") || t.startsWith("*")
             val body = t.removePrefix("-").removePrefix("*").replace("**", "").trim()
             if (body.isEmpty()) continue
@@ -189,8 +192,12 @@ object AppReleaseClient {
     private const val RELEASES_URL =
         "https://api.github.com/repos/acdsh4869/HUELPocket/releases/latest"
 
-    /** 检测只求「问一下」：起连/整次都用短超时，开屏静默场景与手动场景都不该卡很久 */
-    private val http = OkHttpClient.Builder()
+    /**
+     * 检测只求「问一下」：起连/整次都用短超时，开屏静默场景与手动场景都不该卡很久。
+     * 底座复用 [com.huelpocket.app.core.net.HttpClients.base]：共享一个 Dispatcher 线程池与
+     * ConnectionPool，不再为「查一次更新」单养一个 client。
+     */
+    private val http = com.huelpocket.app.core.net.HttpClients.base.newBuilder()
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
         .callTimeout(10, TimeUnit.SECONDS)

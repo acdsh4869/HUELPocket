@@ -16,8 +16,13 @@
 -if @kotlinx.serialization.Serializable class **
 -keep class <1>$$serializer { *; }
 
-# Tink（EncryptedSharedPreferences 背后）用反射注册 KeyManager，保守整包保留。
--keep class com.google.crypto.tink.** { *; }
+# Tink（EncryptedSharedPreferences 仅使用 AEAD/DAEAD + AndroidKeysetManager）：
+# 仅保留 shaded protobuf 反射字段（与 tink-android 官方 META-INF/proguard/protobuf.pro 一致）
+# 以及 AndroidKeystoreKmsClient，放行 R8 裁掉未使用的 jwt/signature/hybrid/mac/prf/streamingaead。
+-keepclassmembers class * extends com.google.crypto.tink.shaded.protobuf.GeneratedMessageLite {
+    <fields>;
+}
+-keep class com.google.crypto.tink.integration.android.AndroidKeystoreKmsClient { *; }
 -dontwarn com.google.crypto.tink.**
 
 # Release 包剥离冗余的 v/d/i 调试日志，防止敏感信息外泄与额外开销

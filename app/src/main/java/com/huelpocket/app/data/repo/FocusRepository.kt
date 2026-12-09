@@ -3,11 +3,17 @@ package com.huelpocket.app.data.repo
 import com.huelpocket.app.data.db.AppDatabase
 import com.huelpocket.app.data.db.FocusSessionEntity
 import com.huelpocket.app.data.db.FocusTagEntity
+import com.huelpocket.app.domain.FocusBackup
+import com.huelpocket.app.domain.FocusBackupImportResult
+import com.huelpocket.app.domain.FocusBackupPayload
+import com.huelpocket.app.domain.FocusBackupSession
+import com.huelpocket.app.domain.FocusBackupTag
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.focus.PromptEngine
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 
 /** 数据库实体 → 统计/界面用的领域模型 */
@@ -227,6 +233,117 @@ class FocusRepository(private val db: AppDatabase) {
 
     suspend fun completedFocusCount(from: Long, to: Long): Int =
         sessionDao.completedFocusCount(from, to)
+
+    // ── 本地备份 / 恢复 ──────────────────────────────────────────────────
+
+    /**
+     * 把标签 + 已收尾的记录导成一份 JSON。
+     *
+     * 只导 `endedAt > 0` 的行：进行中的记录没有实际时长，导出去再导回来只会多一条脏数据。
+     * 标签**全量**导出（含归档），否则恢复后历史记录会指向不存在的标签。
+     */
+    suspend fun exportBackupJson(exportedAt: Long = System.currentTimeMillis()): String {
+        val tags = tagDao.observeAll().first()
+        val sessions = sessionDao.all()
+        val payload = FocusBackupPayload(
+            exportedAt = exportedAt,
+            tags = tags.map {
+                FocusBackupTag(
+                    name = it.name,
+                    colorArgb = it.colorArgb,
+                    archived = it.archived,
+                    sortOrder = it.sortOrder,
+                    createdAt = it.createdAt,
+                )
+            },
+            sessions = sessions.filter { it.endedAt > 0L }.map {
+                FocusBackupSession(
+                    tagName = it.tagName,
+                    phase = it.phase,
+                    startedAt = it.startedAt,
+                    endedAt = it.endedAt,
+                    plannedSeconds = it.plannedSeconds,
+                    actualSeconds = it.actualSeconds,
+                    completed = it.completed,
+                    sequenceInDay = it.sequenceInDay,
+                    note = it.note,
+                    contextRef = it.contextRef,
+                )
+            },
+        )
+        return FocusBackup.encode(payload)
+    }
+
+    /**
+     * 从备份 JSON 恢复记录。
+     *
+     * **只增不删**：已存在的标签不覆盖（用户的改名/换色优先），已存在的记录靠
+     * [FocusBackup.dedupeKey] 跳过。所以重复导入同一个文件是安全的，
+     * 也不会因为一次误操作把现有数据清掉。
+     */
+    suspend fun importBackupJson(rawJson: String): FocusBackupImportResult {
+        val payload = FocusBackup.decode(rawJson)
+
+        var importedTags = 0
+        payload.tags.forEach { tag ->
+            val clean = tag.name.trim()
+            if (clean.isEmpty()) return@forEach
+            if (tagDao.byName(clean) != null) return@forEach
+            tagDao.insert(
+                FocusTagEntity(
+                    name = clean,
+                    colorArgb = tag.colorArgb,
+                    archived = tag.archived,
+                    sortOrder = tag.sortOrder,
+                    createdAt = tag.createdAt,
+                ),
+            )
+            importedTags++
+        }
+
+        val tagIdByName: Map<String, Long> =
+            tagDao.observeAll().first().associate { it.name to it.id }
+
+        val existingKeys = HashSet<String>()
+        sessionDao.all().forEach {
+            existingKeys.add(FocusBackup.dedupeKey(it.startedAt, it.actualSeconds, it.phase))
+        }
+
+        var importedSessions = 0
+        var skippedDuplicates = 0
+        payload.sessions.forEach { s ->
+            if (!FocusBackup.isValidSession(s)) return@forEach
+            val key = FocusBackup.dedupeKey(s.startedAt, s.actualSeconds, s.phase)
+            if (!existingKeys.add(key)) {
+                skippedDuplicates++
+                return@forEach
+            }
+            val cleanTag = s.tagName.trim()
+            sessionDao.insert(
+                FocusSessionEntity(
+                    id = 0,
+                    tagId = tagIdByName[cleanTag],
+                    tagName = cleanTag,
+                    phase = Phase.fromDb(s.phase).dbValue,
+                    startedAt = s.startedAt,
+                    endedAt = s.endedAt,
+                    plannedSeconds = s.plannedSeconds,
+                    actualSeconds = s.actualSeconds,
+                    completed = s.completed,
+                    sequenceInDay = s.sequenceInDay,
+                    note = s.note,
+                    contextRef = s.contextRef,
+                ),
+            )
+            importedSessions++
+        }
+
+        return FocusBackupImportResult(
+            importedSessions = importedSessions,
+            skippedDuplicates = skippedDuplicates,
+            importedTags = importedTags,
+        )
+    }
 
     companion object {
         val DEFAULT_TAGS = listOf("听课", "自习", "背单词", "写代码")

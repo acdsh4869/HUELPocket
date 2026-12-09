@@ -1,10 +1,5 @@
 package com.huelpocket.app.ui.focus
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -68,7 +64,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.text.SpanStyle
@@ -78,7 +73,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
@@ -105,26 +99,14 @@ fun FocusScreen(
 ) {
     val ui by vm.state.collectAsStateWithLifecycle()
     val promptGuard by vm.promptGuard.collectAsStateWithLifecycle()
-    val context = LocalContext.current
 
     var showSettings by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var showNewTag by remember { mutableStateOf(false) }
     var showManageTags by remember { mutableStateOf(false) }
-
-    // Android 13+ 的通知权限。不给也能计时（时间用墙钟算），只是看不到常驻通知。
-    val permissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission(),
-    ) { }
-    LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
+    // 「开始专注」是唯一需要闹钟/通知权限的入口：缺权限就地弹场景化弹窗，
+    // 暂停/继续/跳过/结束完全不受影响（它们不需要新闹钟）
+    val alarmGate = rememberAlarmPermissionGate()
 
     Scaffold(
         topBar = {
@@ -155,7 +137,11 @@ fun FocusScreen(
 
             TimerDial(ui)
 
-            Controls(ui, vm)
+            Controls(
+                ui = ui,
+                vm = vm,
+                onStart = { alarmGate.runWithPermission { vm.start() } },
+            )
 
             TagSection(
                 ui = ui,
@@ -302,7 +288,11 @@ private fun TimerDial(ui: FocusUiState) {
 // ── 控制按钮 ──────────────────────────────────────────────────────────────
 
 @Composable
-private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
+private fun Controls(
+    ui: FocusUiState,
+    vm: FocusViewModel,
+    onStart: () -> Unit,
+) {
     val idle = ui.timer.idle
     val label = when {
         idle && ui.timer.phase == Phase.FOCUS -> "开始专注"
@@ -315,7 +305,7 @@ private fun Controls(ui: FocusUiState, vm: FocusViewModel) {
         Button(
             onClick = {
                 when {
-                    idle -> vm.start()
+                    idle -> onStart()
                     ui.timer.paused -> vm.resume()
                     else -> vm.pause()
                 }

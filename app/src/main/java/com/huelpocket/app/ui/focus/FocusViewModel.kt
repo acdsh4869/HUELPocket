@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -72,17 +73,19 @@ class FocusViewModel : ViewModel() {
     /** 本学期的课名，排在候选列表最前面（其余学期的放在后面） */
     private val semesterCourseNames = MutableStateFlow<List<String>>(emptyList())
 
-    /** 统计要往前看多久：热力图最久 53 周，多留一点余量 */
-    private val recordsSince = FocusStats.dayStart(
-        FocusStats.dayKey(System.currentTimeMillis()).minusDays(400),
-    )
-
-    private val records = repo.observeRecords(recordsSince)
+    /**
+     * 统计读**全量历史**（从 0 开始）。
+     *
+     * 以前只查最近 400 天，超过一年的记录会从累计时长里凭空消失。
+     * 热力图本身只画 13/53 周（[StudyBoard] 按日期键切片），
+     * 所以查全量并不会让界面变慢多少，但累计数字再也不会丢。
+     */
+    private val records = repo.observeRecords(0L)
 
     /**
      * 提示音设置页的轻量流：只含本次时长 + 随机提示配置 + 注意事项已读。
      *
-     * 那一页用不到番茄钟快照、标签列表、400 天统计，没理由让它挂在下面那个 5 路 [state] 上 ——
+     * 那一页用不到番茄钟快照、标签列表、全量历史统计，没理由让它挂在下面那个 5 路 [state] 上 ——
      * 否则番茄钟每 500ms 跳一次，一个静止的设置页也跟着重组、重算。
      */
     val promptForm: StateFlow<PromptForm> = prefsStore.promptFormFlow
@@ -93,7 +96,7 @@ class FocusViewModel : ViewModel() {
      *
      * ## 为什么拆成两段
      *
-     * 统计（[FocusStats.summarize] / [FocusStats.inRange]）每次要遍历 400 天的记录，
+     * 统计（[FocusStats.summarize] / [FocusStats.inRange]）每次要遍历全部历史记录，
      * 而它们的输入只有 `allRecords` 与“现在几点”。以前它们和 `engine.state` 写在同一个
      * [combine] 里，于是番茄钟 500ms 一次的 tick 会顺带重算全部历史统计。
      *
@@ -114,7 +117,7 @@ class FocusViewModel : ViewModel() {
         }
         // 记录集没变就不重算；DB 的 observe 偶尔会因无关写操作重新发射同一个列表
         .distinctUntilChanged()
-        // 遍历 400 天记录是纯 CPU 活，不该占主线程。放在 Default，下游合成仍在 Main。
+        // 遍历全部历史记录是纯 CPU 活，不该占主线程。放在 Default，下游合成仍在 Main。
         .flowOn(Dispatchers.Default)
 
     val state: StateFlow<FocusUiState> = combine(
@@ -154,12 +157,21 @@ class FocusViewModel : ViewModel() {
         }
     }
 
+    /**
+     * 引擎的轻量实时态。
+     *
+     * 首页那张 Bento 卡只要「跑没跑、剩多久」，没理由为了它订阅上面那个 5 路 [state]
+     * （含全量历史统计）。直接读引擎，订阅代价降到一次 tick。
+     */
+    val timer: StateFlow<TimerUi> = engine.state
+
     // ── 计时操作 ────────────────────────────────────────────────────────
 
     fun start() {
         val name = tagName.value.trim()
-        // 空闲时按钮上写的就是"开始休息"还是"开始专注"，直接跟着 timer.phase 走
-        val phase = state.value.timer.phase
+        // 空闲时按钮上写的就是"开始休息"还是"开始专注"，直接跟着 timer.phase 走。
+        // 读引擎而不是 [state]：首页长按快捷开始并不订阅 state，用 state 会读到默认的 FOCUS。
+        val phase = engine.state.value.phase
         viewModelScope.launch {
             val tag = if (name.isEmpty()) null else repo.ensureTag(name)
             engine.start(
@@ -176,6 +188,54 @@ class FocusViewModel : ViewModel() {
     fun stop() = engine.stop()
     fun extend(minutes: Int) = engine.extend(minutes)
     fun startNext() = engine.startNext()
+
+    /**
+     * 首页长按「番茄钟」卡片：空闲就开始一轮专注，否则停掉当前这段。
+     *
+     * 只做转发 —— 开始/停止的全部逻辑（标签、通知、前台服务、全局状态同步）仍在
+     * [start] / [stop] 里，这里不复制任何一份。
+     */
+    fun toggleQuickPomodoro() {
+        if (engine.state.value.idle) start() else stop()
+    }
+
+    /**
+     * 首页长按「随机提示音」卡片：已在跑就停，没跑就按设置页的参数直接开一段。
+     *
+     * 参数口径与设置页保持一致（min ≤ max、时长至少比 min 长 1 分钟、微休息夹在合法区间），
+     * 这样首页快捷开启不会得到一份「设置页上看不到也改不回来」的配置。
+     */
+    fun toggleQuickStandalonePrompt(
+        replace: Boolean = false,
+        onConflict: (StartResult.Conflict) -> Unit = {},
+    ) {
+        if (promptEngine.standaloneUi.value.active) {
+            stopStandalonePrompt()
+            return
+        }
+        viewModelScope.launch {
+            val form = prefsStore.promptFormFlow.first()
+            val min = form.config.minMinutes.coerceAtLeast(1)
+            val max = form.config.maxMinutes.coerceAtLeast(min)
+            val dur = form.sessionMinutes.coerceAtLeast(min + 1)
+            val rest = form.config.restSeconds
+                .coerceIn(RandomPromptConfig.MIN_REST_SECONDS, RandomPromptConfig.MAX_REST_SECONDS)
+            val cfg = form.config.copy(
+                enabled = true,
+                minMinutes = min,
+                maxMinutes = max,
+                restSeconds = rest,
+                soundId = FocusPromptSound.of(form.config.soundId).stableId,
+                soundIdSecond = FocusPromptSound.of(form.config.soundIdSecond).stableId,
+            )
+            startStandalone(
+                durationMinutes = dur,
+                config = cfg,
+                replace = replace,
+                onConflict = onConflict,
+            )
+        }
+    }
 
     // ── 标签 ────────────────────────────────────────────────────────────
 

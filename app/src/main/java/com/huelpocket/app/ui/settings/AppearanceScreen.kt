@@ -1,39 +1,26 @@
 package com.huelpocket.app.ui.settings
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,28 +29,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,7 +55,10 @@ import com.huelpocket.app.data.prefs.ColorPalette
 import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.InkDropIntensitySlider
+import com.huelpocket.app.ui.components.LiquidInkSwitch
 import com.huelpocket.app.ui.components.rememberIsResumed
+import com.huelpocket.app.ui.theme.clampWallpaperIntensity
 import com.huelpocket.app.ui.theme.rememberAppColorScheme
 import com.huelpocket.app.ui.widget.Widgets
 import com.huelpocket.glassui.GlassSegmentedControl
@@ -82,26 +66,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
-private fun ColorPalette.label(): String = when (this) {
-    ColorPalette.NEUTRAL -> "中性灰"
-    ColorPalette.DYNAMIC -> "跟随壁纸"
-    ColorPalette.NORD_BLUE -> "北欧霜蓝"
-    ColorPalette.LINEAR_INDIGO -> "暗夜靛紫"
-    ColorPalette.CLAUDE_CLAY -> "陶土橙"
-    ColorPalette.BURGUNDY_RED -> "勃艮第酒红"
-    ColorPalette.LAMBORGHINI_GOLD -> "流光黑金"
-    ColorPalette.MOCHA_BROWN -> "拿铁棕"
-    ColorPalette.PURPLE -> "紫罗兰"
-    ColorPalette.GREEN -> "松柏绿"
-    ColorPalette.TEAL -> "海盐青"
-    ColorPalette.ROSE_PINE -> "烟灰粉"
-}
+private val DARK_MODE_ORDER = listOf(DarkMode.LIGHT, DarkMode.DARK, DarkMode.SYSTEM)
 
 private fun DarkMode.segmentLabel(): String = when (this) {
-    DarkMode.SYSTEM -> "跟随系统"
     DarkMode.LIGHT -> "浅色"
     DarkMode.DARK -> "深色"
+    DarkMode.SYSTEM -> "跟随系统"
 }
 
 class AppearanceViewModel : ViewModel() {
@@ -122,10 +94,47 @@ class AppearanceViewModel : ViewModel() {
         }
     }
 
+    fun setDynamicWallpaper(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setDynamicWallpaper(enabled)
+            refreshWidgets()
+        }
+    }
+
     fun setDarkMode(mode: DarkMode) {
         viewModelScope.launch {
             store.setDarkMode(mode)
             refreshWidgets()
+        }
+    }
+
+    fun setSerifHeadlines(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setSerifHeadlines(enabled)
+        }
+    }
+
+    /**
+     * 柔雾氛围壁纸层开关。
+     *
+     * 不刷新桌面组件：壁纸层只活在 App 内，桌面组件有自己的底色。
+     */
+    fun setAmbientWallpaper(enabled: Boolean) {
+        viewModelScope.launch {
+            store.setAmbientWallpaper(enabled)
+        }
+    }
+
+    /**
+     * 氛围壁纸浓淡。
+     *
+     * 拖动时会被频繁调用 —— DataStore 能接住高频 edit，而 `AppNav` 直接读 `store.flow`，
+     * 所以这里一写，**整页背景（包括外观页自己）实时跟着变**，不需要另做一套预览。
+     * 落盘频率由调用方（[AppearanceScreen]）按 2% 粒度 + 松手再提交控制。
+     */
+    fun setAmbientWallpaperIntensity(intensity: Float) {
+        viewModelScope.launch {
+            store.setAmbientWallpaperIntensity(intensity)
         }
     }
 
@@ -137,9 +146,11 @@ class AppearanceViewModel : ViewModel() {
 }
 
 /**
- * 「外观与主题」页：顶部紧凑深浅色切换 + 默认折叠的调色盘选择面板。
- *
- * 点选后立刻全局生效，并同步刷新桌面小组件。
+ * 「外观与主题」页：
+ * 1. 横向三段式胶囊（浅色 / 深色 / 跟随系统）
+ * 2. 独立「跟随系统壁纸」开关
+ * 3. 12 色珠交互转盘（直接映射 12 套精调液态玻璃主题）
+ * 4. 「衬线大标题」+「柔雾氛围壁纸层」两个开关，后者展开时带一条浓淡墨滴滑杆
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -149,11 +160,23 @@ fun AppearanceScreen(
 ) {
     val prefs by vm.state.collectAsStateWithLifecycle()
     val haptic = LocalHapticFeedback.current
-
-    // 退场淡出期间本页仍在组合树里，必须仅在 RESUMED 状态响应点击，防止返回时穿透误改主题。
     val isResumed = rememberIsResumed()
 
-    // 与 Theme.kt 保持同一套生效明暗判断，修复「跟随系统 + 深色模式」下预览错显浅色的问题。
+    // 浓淡滑杆的本地草稿：拖动时先用本地值渲染（零延迟），只在变化 ≥ 2% 时才写一次 DataStore。
+    // 这样整页背景依然会实时跟着变（AppNav 直接读 store.flow），又不会把磁盘写满。
+    var sliderValue by remember { mutableFloatStateOf(clampWallpaperIntensity(prefs.ambientWallpaperIntensity)) }
+    var sliderDragging by remember { mutableStateOf(false) }
+    var sliderCommitted by remember { mutableFloatStateOf(clampWallpaperIntensity(prefs.ambientWallpaperIntensity)) }
+    // 只有「没在拖」且「库里的值不是我们刚提交的那个」时才把滑杆拉回库里的值：
+    // 否则松手瞬间会用上一帧的旧值把滑杆抽回去，看起来像卡了一下。
+    LaunchedEffect(prefs.ambientWallpaperIntensity, sliderDragging) {
+        val synced = clampWallpaperIntensity(prefs.ambientWallpaperIntensity)
+        if (!sliderDragging && abs(synced - sliderCommitted) > 0.0001f) {
+            sliderValue = synced
+            sliderCommitted = synced
+        }
+    }
+
     val systemDark = isSystemInDarkTheme()
     val effectiveDark = when (prefs.darkMode) {
         DarkMode.SYSTEM -> systemDark
@@ -161,19 +184,57 @@ fun AppearanceScreen(
         DarkMode.DARK -> true
     }
 
-    val darkModeOptions = remember { DarkMode.entries.map { it.segmentLabel() } }
-    val darkModeIndex = DarkMode.entries.indexOf(prefs.darkMode).coerceAtLeast(0)
+    val darkModeOptions = remember { DARK_MODE_ORDER.map { it.segmentLabel() } }
+    val darkModeIndex = DARK_MODE_ORDER.indexOf(prefs.darkMode).coerceAtLeast(0)
+    val isDynamic = prefs.colorPalette == ColorPalette.DYNAMIC
 
-    // 默认折叠，且用 rememberSaveable 保持展开态，切深浅色或连点对比配色时不会意外合上。
-    var paletteExpanded by rememberSaveable { mutableStateOf(false) }
+    // 顶栏右侧胶囊：当前生效调色盘的主色相 + 主题名（与转盘中心盘同一份文案）
+    val activePalette = if (isDynamic) ColorPalette.DYNAMIC else prefs.colorPalette
+    val activeScheme = rememberAppColorScheme(palette = activePalette, dark = effectiveDark)
+    val badgeText = remember(activeScheme.primary, activePalette) {
+        formatPaletteBadge(activeScheme.primary, activePalette)
+    }
 
     Scaffold(
+        // 背景透明：让底下的柔雾氛围壁纸层真正透上来（否则外观页会自己盖一层 surface）
+        containerColor = Color.Transparent,
         topBar = {
             TopAppBar(
                 title = { Text("外观与主题") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = Color.Transparent,
+                    scrolledContainerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                ),
+                actions = {
+                    Row(
+                        modifier = Modifier
+                            .padding(end = 16.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                        )
+                        Text(
+                            text = badgeText,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 },
             )
@@ -186,159 +247,188 @@ fun AppearanceScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // ── 1. 深浅色模式（顶部紧凑分段控制） ──
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "深浅色",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                GlassSegmentedControl(
-                    options = darkModeOptions,
-                    selectedIndex = darkModeIndex,
-                    onSelectedChange = { index ->
-                        if (!isResumed) return@GlassSegmentedControl
-                        val mode = DarkMode.entries.getOrNull(index) ?: return@GlassSegmentedControl
-                        if (mode != prefs.darkMode) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            vm.setDarkMode(mode)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            // ── 1. 12 色珠悬浮转盘 + 跟随系统壁纸开关（无虚线无多余说明）──
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = if (isDynamic) "已跟随系统壁纸取色" else "旋转或点按色珠",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    PaletteOrbitWheel(
+                        selectedPalette = if (isDynamic) prefs.lastStaticPalette else prefs.colorPalette,
+                        effectiveDark = effectiveDark,
+                        dynamicWallpaperActive = isDynamic,
+                        enabled = isResumed && !isDynamic,
+                        onSelectPalette = { palette ->
+                            if (!isResumed) return@PaletteOrbitWheel
+                            if (prefs.colorPalette != palette) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.setColorPalette(palette)
+                            }
+                        },
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "跟随系统壁纸",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(1f),
+                        )
+                        LiquidInkSwitch(
+                            checked = isDynamic,
+                            enabled = isResumed,
+                            onCheckedChange = { checked ->
+                                if (!isResumed) return@LiquidInkSwitch
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.setDynamicWallpaper(checked)
+                            },
+                        )
+                    }
+                }
             }
 
-            // ── 2. 调色盘（默认折叠，展开为 4×2 三色拼圆网格） ──
-            CollapsiblePaletteCard(
-                selectedPalette = prefs.colorPalette,
-                effectiveDark = effectiveDark,
-                expanded = paletteExpanded,
-                enabled = isResumed,
-                onToggleExpand = {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    paletteExpanded = !paletteExpanded
-                },
-                onSelectPalette = { palette ->
-                    if (prefs.colorPalette != palette) {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        vm.setColorPalette(palette)
-                    }
-                },
-            )
-        }
-    }
-}
-
-/**
- * 默认折叠的调色盘设置卡片：
- * - 折叠态标题行：左「调色盘」，右「当前 3 色拼圆 + 名称 + 旋转箭头」，整行可点；
- * - 展开态：平滑展开 4×2 调色盘网格，连点切换配色时不自动收起，方便横向对比效果。
- */
-@Composable
-private fun CollapsiblePaletteCard(
-    selectedPalette: ColorPalette,
-    effectiveDark: Boolean,
-    expanded: Boolean,
-    enabled: Boolean,
-    onToggleExpand: () -> Unit,
-    onSelectPalette: (ColorPalette) -> Unit,
-) {
-    val selectedScheme = rememberAppColorScheme(palette = selectedPalette, dark = effectiveDark)
-    val arrowRotation = animateFloatAsState(
-        targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(220),
-        label = "paletteExpandArrow",
-    )
-    val outlineHairline = MaterialTheme.colorScheme.outlineVariant
-
-    GlassCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // 折叠态 / 标题行
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = enabled, role = Role.Button, onClick = onToggleExpand)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "调色盘",
-                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-                    modifier = Modifier.weight(1f),
-                )
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // ── 2. 深浅色外观（放到转盘下方：浅色 / 深色 / 跟随系统）──
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    PaletteTriCircle(
-                        scheme = selectedScheme,
-                        outlineColor = outlineHairline,
-                        size = 24.dp,
-                    )
                     Text(
-                        text = selectedPalette.label(),
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = "深浅色外观",
+                        style = MaterialTheme.typography.titleSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = if (expanded) "收起调色盘" else "展开调色盘",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier
-                            .size(20.dp)
-                            .graphicsLayer { rotationZ = arrowRotation.value },
+                    GlassSegmentedControl(
+                        options = darkModeOptions,
+                        selectedIndex = darkModeIndex,
+                        onSelectedChange = { index ->
+                            if (!isResumed) return@GlassSegmentedControl
+                            val mode = DARK_MODE_ORDER.getOrNull(index) ?: return@GlassSegmentedControl
+                            if (mode != prefs.darkMode) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.setDarkMode(mode)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }
 
-            // 展开态：平滑展开 4×2 调色盘网格
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandVertically(animationSpec = tween(220)) + fadeIn(animationSpec = tween(180)),
-                exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(animationSpec = tween(140)),
-            ) {
+            // ── 3. 衬线大标题 + 柔雾氛围壁纸层（带浓淡墨滴滑杆）──
+            GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(
-                        color = outlineHairline.copy(alpha = 0.45f),
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                    )
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        ColorPalette.entries.chunked(4).forEach { rowPalettes ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                rowPalettes.forEach { palette ->
-                                    PaletteDotItem(
-                                        palette = palette,
-                                        effectiveDark = effectiveDark,
-                                        selected = selectedPalette == palette,
-                                        enabled = enabled,
-                                        onClick = { onSelectPalette(palette) },
-                                        modifier = Modifier.weight(1f),
-                                    )
-                                }
-                                repeat(4 - rowPalettes.size) {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                            }
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "衬线大标题",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "页面主标题使用衬线体",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
+                        LiquidInkSwitch(
+                            checked = prefs.serifHeadlines,
+                            enabled = isResumed,
+                            onCheckedChange = { checked ->
+                                if (!isResumed) return@LiquidInkSwitch
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.setSerifHeadlines(checked)
+                            },
+                        )
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "柔雾氛围壁纸层",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "背景柔光随主题色联动，卡片通透立体",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        LiquidInkSwitch(
+                            checked = prefs.ambientWallpaper,
+                            enabled = isResumed,
+                            onCheckedChange = { checked ->
+                                if (!isResumed) return@LiquidInkSwitch
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                vm.setAmbientWallpaper(checked)
+                            },
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = prefs.ambientWallpaper,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        InkDropIntensitySlider(
+                            value = sliderValue,
+                            enabled = isResumed,
+                            onValueChange = { v ->
+                                if (!isResumed) return@InkDropIntensitySlider
+                                val next = clampWallpaperIntensity(v)
+                                sliderDragging = true
+                                // 本地先上屏（零延迟），只在 2% 粒度以上才写库，避免拖一下写几十次
+                                sliderValue = next
+                                if (abs(next - sliderCommitted) >= 0.02f) {
+                                    sliderCommitted = next
+                                    vm.setAmbientWallpaperIntensity(next)
+                                }
+                            },
+                            onValueChangeFinished = {
+                                sliderDragging = false
+                                sliderCommitted = sliderValue
+                                vm.setAmbientWallpaperIntensity(sliderValue)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        )
                     }
                 }
             }
@@ -346,168 +436,3 @@ private fun CollapsiblePaletteCard(
     }
 }
 
-/**
- * 3 色拼圆：上半主色 / 左下辅色 / 右下表面底色 + 细描边。
- */
-@Composable
-private fun PaletteTriCircle(
-    scheme: ColorScheme,
-    outlineColor: Color,
-    size: Dp,
-    modifier: Modifier = Modifier,
-) {
-    Canvas(modifier = modifier.size(size)) {
-        val diameter = this.size.minDimension
-        val arcSize = Size(diameter, diameter)
-        val topLeft = Offset((this.size.width - diameter) / 2f, (this.size.height - diameter) / 2f)
-
-        drawArc(
-            color = scheme.primary,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = true,
-            topLeft = topLeft,
-            size = arcSize,
-        )
-        drawArc(
-            color = scheme.secondary,
-            startAngle = 90f,
-            sweepAngle = 90f,
-            useCenter = true,
-            topLeft = topLeft,
-            size = arcSize,
-        )
-        drawArc(
-            color = scheme.surface,
-            startAngle = 0f,
-            sweepAngle = 90f,
-            useCenter = true,
-            topLeft = topLeft,
-            size = arcSize,
-        )
-        drawCircle(
-            color = outlineColor.copy(alpha = 0.85f),
-            radius = diameter / 2f - 0.5.dp.toPx(),
-            style = Stroke(width = 1.dp.toPx()),
-        )
-    }
-}
-
-/**
- * 单个调色盘色点：3 色拼圆 + 选中外环与轻缩放 + 简短中文名。
- */
-@Composable
-private fun PaletteDotItem(
-    palette: ColorPalette,
-    effectiveDark: Boolean,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val scheme = rememberAppColorScheme(palette = palette, dark = effectiveDark)
-    val ringColor by animateColorAsState(
-        targetValue = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
-        animationSpec = tween(180),
-        label = "paletteRing",
-    )
-    val dotScale = animateFloatAsState(
-        targetValue = if (selected) 1.07f else 1.0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = Spring.StiffnessMedium),
-        label = "paletteDotScale",
-    )
-    val outlineHairline = MaterialTheme.colorScheme.outlineVariant
-    val surfaceHalo = MaterialTheme.colorScheme.surface
-    val interactionSource = remember { MutableInteractionSource() }
-
-    Column(
-        modifier = modifier
-            .semantics { this.selected = selected }
-            .clickable(
-                interactionSource = interactionSource,
-                indication = null,
-                enabled = enabled,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(vertical = 2.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .graphicsLayer {
-                    val s = dotScale.value
-                    scaleX = s
-                    scaleY = s
-                },
-            contentAlignment = Alignment.Center,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .border(width = 2.dp, color = ringColor, shape = CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                PaletteTriCircle(
-                    scheme = scheme,
-                    outlineColor = outlineHairline,
-                    size = 36.dp,
-                )
-            }
-
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(17.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.primary)
-                        .border(1.5.dp, surfaceHalo, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Check,
-                        contentDescription = "已选中",
-                        tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(10.dp),
-                    )
-                }
-            }
-
-            if (palette == ColorPalette.DYNAMIC) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .border(1.dp, outlineHairline, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "动态取色",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(10.dp),
-                    )
-                }
-            }
-        }
-
-        Text(
-            text = palette.label(),
-            style = MaterialTheme.typography.labelSmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            ),
-            color = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
-}

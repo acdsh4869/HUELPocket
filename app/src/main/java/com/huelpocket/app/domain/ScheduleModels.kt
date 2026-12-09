@@ -30,13 +30,16 @@ data class Semester(
         get() = prettifySemesterName(nameZh, schoolYear)
 }
 
+/** 教务学期名 `2026-2027-1` 的拆解（预先编译，displayName 每次读取都会走到）。 */
+private val SEMESTER_NAME_REGEX = Regex("^(\\d{4}-\\d{4})-(\\d+)$")
+
 /**
  * 教务下发的 `nameZh` 形如 "2026-2027-1"，直接连上学年会变成
  * "2026-2027 2026-2027-1"（学年重复且学期号不好读）。
  * 这里把它整理成 "2026-2027 第一学期"；不匹配就退回原始拼接。
  */
 private fun prettifySemesterName(nameZh: String, schoolYear: String): String {
-    val m = Regex("^(\\d{4}-\\d{4})-(\\d+)$").find(nameZh.trim())
+    val m = SEMESTER_NAME_REGEX.find(nameZh.trim())
     if (m != null) {
         val term = when (m.groupValues[2]) {
             "1" -> "第一学期"

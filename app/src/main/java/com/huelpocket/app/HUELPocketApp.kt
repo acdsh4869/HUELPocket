@@ -32,4 +32,22 @@ class HUELPocketApp : Application() {
             runCatching { LaundryReminderScheduler.restoreOrPrune(this@HUELPocketApp) }
         }
     }
+
+    /**
+     * 内存回收：退到后台（TRIM_MEMORY_UI_HIDDEN）及更高等级时，
+     * 把 WebView 池里**空闲**的实例全部回收（正在展示的实例不动，见 [EmbeddedWebViewPool.trimIdle]）。
+     * 回收前会 flush Cookie，登录态不丢。
+     */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) {
+            runCatching { com.huelpocket.app.ui.web.EmbeddedWebViewPool.trimIdle() }
+        }
+    }
+
+    /** 系统内存吃紧：同样只回收空闲 WebView */
+    override fun onLowMemory() {
+        super.onLowMemory()
+        runCatching { com.huelpocket.app.ui.web.EmbeddedWebViewPool.trimIdle() }
+    }
 }

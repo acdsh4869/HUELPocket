@@ -33,6 +33,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +41,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -65,6 +67,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+// `@Immutable`：所有字段都是 val 且为不可变/稳定类型（Int/String?/LocalDate?/枚举/List<Period>）。
+// 不加时 Compose 编译器会把 List 字段当不稳定，`WeekSettingsUi` 被标为 unstable，
+// 导致 DisplaySettingsScreen 一收到新状态就整屏重组。
+@Immutable
 data class WeekSettingsUi(
     val semesterId: Int? = null,
     val weekStart: LocalDate? = null,
@@ -539,6 +545,7 @@ private fun PeriodAccordionRow(
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 1.dp)
             .animateContentSize()
+            .clip(MaterialTheme.shapes.small)
             .clickable(onClick = onClick),
     ) {
         Row(

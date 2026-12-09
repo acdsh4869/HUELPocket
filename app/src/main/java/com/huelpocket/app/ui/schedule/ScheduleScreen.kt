@@ -4,6 +4,7 @@ import android.content.Intent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -42,10 +43,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
@@ -55,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
+import com.huelpocket.app.ui.components.rememberToday
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.FileProvider
 import com.huelpocket.app.core.AppGraph
@@ -365,7 +370,7 @@ fun ScheduleScreen(
                         .padding(bottom = LocalDockClearance.current),
                     contentAlignment = Alignment.Center,
                 ) {
-                    CircularProgressIndicator()
+                    PaperFoldLoadingIndicator(size = 64.dp)
                 }
             } else if (!state.loggedIn && sessions.isEmpty()) {
                 // 未登录
@@ -788,6 +793,43 @@ internal fun buildAxis(
 }
 
 /**
+ * 课程块的**已算好位置**（纯数据，不含 @Composable）。
+ *
+ * 之前每次重组都要 `for (day in 1..7) sessions.filter{...}.groupBy{...}.sortedBy{...}`，
+ * 91 个空白格 + 课程块叠在一起会让滚动时反复分配几十个 List/Map。
+ * 现在只依赖 `(sessions, axis)` 用 `remember` 算一次。
+ */
+private data class GridCoursePlacement(
+    val day: Int,
+    val row: Int,
+    val span: Int,
+    val ordered: List<Session>,
+)
+
+/**
+ * 把网格内的点击坐标换算成「星期 + 行号」。纯函数，方便单测。
+ *
+ * @param tapX 相对课程层左上角的 x（px）
+ * @param tapY 相对课程层左上角的 y（px）
+ * @return `(day 1..7, rowIndex 0 until rowCount)`；越界返回 null
+ */
+internal fun resolveEmptySlotTap(
+    tapX: Float,
+    tapY: Float,
+    dayColWidthPx: Float,
+    rowHeightPx: Float,
+    rowCount: Int,
+): Pair<Int, Int>? {
+    if (tapX < 0f || tapY < 0f) return null
+    if (dayColWidthPx <= 0f || rowHeightPx <= 0f || rowCount <= 0) return null
+    val day = (tapX / dayColWidthPx).toInt() + 1
+    val row = (tapY / rowHeightPx).toInt()
+    if (day !in 1..7) return null
+    if (row !in 0 until rowCount) return null
+    return day to row
+}
+
+/**
  * 课表网格（超级课程表式布局）：
  *
  * - 行高唯一来源 [ROW_HEIGHT]：左侧时间格与课程层放在**同一个**垂直滚动 Row 里，
@@ -819,7 +861,9 @@ private fun ScheduleGrid(
     val axis = remember(periods, sessions) { buildAxis(periods, sessions) }
     val rowCount = axis.size.coerceAtLeast(1)
     val gridHeight = ROW_HEIGHT * rowCount
-    val today = LocalDate.now()
+    // 跨零点自动推进的「今天」：原来 `LocalDate.now()` 在每次重组时重新取，
+    // 但组合只在状态变化时发生，熬过零点不会自己刷新，今天高亮会停在昨天。
+    val today by rememberToday()
     val todayIndex = today.dayOfWeek.value - 1
     val lineColor = MaterialTheme.colorScheme.outlineVariant
 
@@ -833,6 +877,32 @@ private fun ScheduleGrid(
             else -> axis.indexOfFirst { it.indexNo > unit }.coerceAtLeast(0)
         }
     }
+
+    // 课程块位置只在 (sessions, axis) 变化时算一次：滚动 / 拖动 / 主题切换都不再重跑
+    // 7 次 filter + groupBy + sortedBy。
+    val placements = remember(sessions, axis) {
+        buildList<GridCoursePlacement> {
+            for (day in 1..7) {
+                sessions.filter { it.weekday == day }
+                    .groupBy { rowForUnit(it.startUnit) }
+                    .forEach { (row, group) ->
+                        val endRow = rowForUnit(group.maxOf { it.endUnit })
+                        add(
+                            GridCoursePlacement(
+                                day = day,
+                                row = row,
+                                span = (endRow - row + 1).coerceAtLeast(1),
+                                ordered = group.sortedBy { it.startUnit },
+                            ),
+                        )
+                    }
+            }
+        }
+    }
+
+    // 手势处理器只在 key 变化时重建，所以回调/轴必须取最新一份
+    val currentOnEmptySlotClick by rememberUpdatedState(onEmptySlotClick)
+    val currentAxis by rememberUpdatedState(axis)
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
         // 时间列固定 40dp；剩下 7 等分给周一~周日，下限 46dp（再窄就横滑，不挤压变形）
@@ -972,8 +1042,29 @@ private fun ScheduleGrid(
                             .width(gridWidth)
                             .height(gridHeight),
                     ) {
-                        // 行分隔线：与时间列同一条水平线（同一 ROW_HEIGHT 推导）
-                        Canvas(Modifier.fillMaxSize()) {
+                        // 行分隔线 + 空白格点击热区：与原来 91 个 `Box(...clickable)` 完全等价，
+                        // 但只用一个 Canvas + 一个 pointerInput —— 去掉 91 个可点击节点（每格都要
+                        // 一个 semantics + indication + 手势识别器），滚动时不再有 91 份重组开销。
+                        // 层级仍在 CourseBlock **下层**：点到课程块时由 CourseBlock 消费，
+                        // 点到空处才落到这个 Canvas。
+                        Canvas(
+                            Modifier
+                                .fillMaxSize()
+                                .pointerInput(dayColWidth, rowCount) {
+                                    detectTapGestures { offset ->
+                                        val onClick = currentOnEmptySlotClick ?: return@detectTapGestures
+                                        val hit = resolveEmptySlotTap(
+                                            tapX = offset.x,
+                                            tapY = offset.y,
+                                            dayColWidthPx = dayColWidth.toPx(),
+                                            rowHeightPx = ROW_HEIGHT.toPx(),
+                                            rowCount = currentAxis.size,
+                                        ) ?: return@detectTapGestures
+                                        val period = currentAxis.getOrNull(hit.second) ?: return@detectTapGestures
+                                        onClick(hit.first, period.indexNo)
+                                    }
+                                },
+                        ) {
                             val stroke = 0.5.dp.toPx()
                             for (i in 0..rowCount) {
                                 val y = ROW_HEIGHT.toPx() * i
@@ -985,52 +1076,28 @@ private fun ScheduleGrid(
                             }
                         }
 
-                        // 空白格点击热区（放在课程块**下层**）：点哪格就在哪格加课，
-                        // 自动预填该格的星期与起始节次 + 当前周（临时单次）。
-                        if (onEmptySlotClick != null) {
-                            for (day in 1..7) {
-                                axis.forEachIndexed { row, period ->
-                                    Box(
-                                        Modifier
-                                            .offset(
-                                                x = dayColWidth * (day - 1),
-                                                y = ROW_HEIGHT * row,
-                                            )
-                                            .size(width = dayColWidth, height = ROW_HEIGHT)
-                                            .clickable { onEmptySlotClick(day, period.indexNo) },
-                                    )
-                                }
-                            }
-                        }
-
                         // 课程块：只认节次，从起始节次行的行边界起占 (Y-X+1) 行
-                        for (day in 1..7) {
-                            sessions.filter { it.weekday == day }
-                                .groupBy { rowForUnit(it.startUnit) }
-                                .forEach { (row, group) ->
-                                    val endRow = rowForUnit(group.maxOf { it.endUnit })
-                                    val span = (endRow - row + 1).coerceAtLeast(1)
-                                    val ordered = group.sortedBy { it.startUnit }
-                                    val hasNote = ordered.any {
-                                        !notes[CourseNoteStore.keyOf(it)].isNullOrBlank()
-                                    }
-                                    CourseBlock(
-                                        sessions = ordered,
-                                        span = span,
-                                        hasNote = hasNote,
-                                        onClick = { onCourseClick(ordered) },
-                                        modifier = Modifier
-                                            .offset(
-                                                x = dayColWidth * (day - 1),
-                                                y = ROW_HEIGHT * row,
-                                            )
-                                            .size(
-                                                width = dayColWidth,
-                                                height = ROW_HEIGHT * span,
-                                            )
-                                            .padding(1.dp),
+                        placements.forEach { placement ->
+                            val ordered = placement.ordered
+                            val hasNote = ordered.any {
+                                !notes[CourseNoteStore.keyOf(it)].isNullOrBlank()
+                            }
+                            CourseBlock(
+                                sessions = ordered,
+                                span = placement.span,
+                                hasNote = hasNote,
+                                onClick = { onCourseClick(ordered) },
+                                modifier = Modifier
+                                    .offset(
+                                        x = dayColWidth * (placement.day - 1),
+                                        y = ROW_HEIGHT * placement.row,
                                     )
-                                }
+                                    .size(
+                                        width = dayColWidth,
+                                        height = ROW_HEIGHT * placement.span,
+                                    )
+                                    .padding(1.dp),
+                            )
                         }
                     }
                 }

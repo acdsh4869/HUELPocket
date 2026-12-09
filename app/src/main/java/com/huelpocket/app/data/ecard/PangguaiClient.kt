@@ -12,6 +12,12 @@ import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeFormatterBuilder
+import java.time.temporal.ChronoField
+import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 /**
@@ -29,7 +35,9 @@ import java.util.concurrent.TimeUnit
  * 绝不调用启动设备 / 下单 / 支付接口——那些只在胖乖 App / 微信小程序内完成。
  */
 class PangguaiClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    // 从共享底座派生：仍保持 10s/15s 超时口径不变，但复用同一个 Dispatcher 线程池与
+    // ConnectionPool（以前每次构造都单养一个无上限线程池，设备列表/详情并发时会多出好几条空闲线程）。
+    private val client: OkHttpClient = com.huelpocket.app.core.net.HttpClients.base.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build(),
@@ -237,18 +245,15 @@ class PangguaiClient(
                 else -> v                           // 13 位：毫秒
             }
         }
-        val patterns = listOf(
-            "yyyy-MM-dd HH:mm:ss",
-            "yyyy-MM-dd HH:mm",
-            "yyyy-MM-dd'T'HH:mm:ss",
-            "yyyy/MM/dd HH:mm:ss",
-            "yyyy/MM/dd HH:mm",
-        )
-        patterns.forEach { p ->
+        TIME_FORMATTERS.forEach { formatter ->
+            // 与旧 SimpleDateFormat.parse 同口径：从开头解析，尾部多余字符（如 .123 毫秒、
+            // +08:00 时区）被容忍；解析后截到秒（旧实现根本不看毫秒）。
             val t = runCatching {
-                java.text.SimpleDateFormat(p, java.util.Locale.CHINA)
-                    .apply { isLenient = false }
-                    .parse(s.takeIf { it.length >= p.replace("'", "").length } ?: s)?.time
+                LocalDateTime.from(formatter.parse(s))
+                    .withNano(0)
+                    .atZone(ZoneId.systemDefault())
+                    .toInstant()
+                    .toEpochMilli()
             }.getOrNull()
             if (t != null && t > 0L) return t
         }
@@ -483,5 +488,33 @@ class PangguaiClient(
             "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) " +
                 "Chrome/120.0.0.0 Mobile Safari/537.36 MicroMessenger/8.0.50 " +
                 "MiniProgramEnv/android"
+
+        /**
+         * 服务端时间格式 → 预编译 [DateTimeFormatter]（线程安全，可全局复用）。
+         *
+         * 以前每次解析都 new 一个 SimpleDateFormat（非线程安全且分配昂贵），
+         * 现在一次性建好常量。字段宽度用单字母（1~2 位），
+         * 零填充与非零填充两种写法都能解析，覆盖旧实现能吃的全部输入。
+         */
+        private val TIME_FORMATTERS: List<DateTimeFormatter> = listOf(
+            "uuuu-M-d H:m:s",
+            "uuuu-M-d H:m",
+            "uuuu-M-d'T'H:m:s",
+            "uuuu/M/d H:m:s",
+            "uuuu/M/d H:m",
+        ).map { p ->
+            // STRICT ≈ 旧实现的 isLenient = false；uuuu 才能在 STRICT 下解析公历年。
+            // 可选的小数秒 / 时区偏移等价于旧实现「容忍尾部多余字符」的行为。
+            DateTimeFormatterBuilder()
+                .appendPattern(p)
+                .optionalStart()
+                .appendFraction(ChronoField.NANO_OF_SECOND, 0, 9, true)
+                .optionalEnd()
+                .optionalStart()
+                .appendOffsetId()
+                .optionalEnd()
+                .toFormatter(Locale.CHINA)
+                .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+        }
     }
 }

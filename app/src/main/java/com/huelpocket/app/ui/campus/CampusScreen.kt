@@ -3,32 +3,34 @@ package com.huelpocket.app.ui.campus
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CreditCard
-import androidx.compose.material.icons.filled.EventSeat
+import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
@@ -36,17 +38,13 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import com.huelpocket.app.ui.components.GlassCard
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -60,34 +58,33 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.data.prefs.isDefaultHomeLayout
-import com.huelpocket.app.data.update.AppRelease
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
+import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.settings.wheelLabel
 import com.huelpocket.app.ui.today.HomeLayoutSheet
+import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * 「校园」= 分组入口页（空教室已按需求从「课表」移到这里）。
+ * 「设置」页：分组入口页（标题 + 版本胶囊 / 账号 / 外观与课表双列 / 系统与通用）。
  *
  * 只放用户功能入口；开发期的接口自检收在「登录状态」页里，且只在 debug 包显示。
  */
-/** 敏感字段打码：保留首尾各 2~4 位，中间以 **** 替代 */
-private fun maskMiddle(raw: String): String {
-    if (raw.length <= 6) return raw
-    val head = raw.substring(0, 3)
-    val tail = raw.substring(raw.length - 2)
-    return "$head****$tail"
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CampusScreen(
     onOpenLogin: () -> Unit,
@@ -133,18 +130,100 @@ fun CampusScreen(
     val uiPrefs by AppGraph.uiPrefsStore.flow
         .collectAsStateWithLifecycle(initialValue = UiPrefs())
 
-    Scaffold(
-        topBar = { TopAppBar(title = { Text("设置") }) },
-    ) { padding ->
-        Column(
+    // ── 学习记录本地备份：导出/恢复都走 SAF，数据仅在本机流转（无网络、无登录）──
+    var showBackupDialog by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = runCatching {
+                    val json = withContext(Dispatchers.IO) { AppGraph.focusRepository.exportBackupJson() }
+                    withContext(Dispatchers.IO) {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(json.toByteArray(Charsets.UTF_8))
+                        } ?: error("无法写入文件")
+                    }
+                }.isSuccess
+                Toast.makeText(
+                    context,
+                    if (ok) "学习记录已备份" else "备份失败，换个位置再试",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val message = runCatching {
+                    val text = withContext(Dispatchers.IO) {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            input.readBytes().toString(Charsets.UTF_8)
+                        } ?: error("无法读取文件")
+                    }
+                    val result = withContext(Dispatchers.IO) {
+                        AppGraph.focusRepository.importBackupJson(text)
+                    }
+                    "已恢复 ${result.importedSessions} 条记录（跳过重复 ${result.skippedDuplicates} 条）"
+                }.getOrElse { error ->
+                    "恢复失败：${error.message ?: "备份文件格式不对"}"
+                }
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            // 悬浮 dock 是覆盖层：垫出尾部余量，末尾条目能完整滚出胶囊
+            .padding(bottom = LocalDockClearance.current),
+    ) {
+        // ── 大标题（与「学习」「生活」一致，随衬线标题开关切换）+ 轻量版本胶囊 ──
+        Row(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                // 悬浮 dock 是覆盖层：垫出尾部余量，末尾条目能完整滚出胶囊
-                .padding(bottom = LocalDockClearance.current),
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(top = 12.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            GroupTitle("账号")
+            Text(
+                text = "设置",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
+                    .clickable { showUpdateDialog = true }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "v$currentVersion",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (showDot) {
+                    Box(
+                        Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error),
+                    )
+                }
+            }
+        }
+
+        SectionGroupTitle("账号", Modifier.padding(horizontal = 16.dp), topPadding = 12.dp)
             // 个人信息卡：登录后自动加载（只读 GET xsxxwh_cxCkDgxsxx.html）
             profile?.let { info ->
                 if (info.xh.isNotBlank() || info.xm.isNotBlank()) {
@@ -203,63 +282,73 @@ fun CampusScreen(
                         { showAccountDialog = true },
                     )
                 }
-                Entry(Icons.Filled.Info, "关于", "版本、致谢与非官方声明", onOpenAbout)
             }
 
-            // HUEL 版本：隐藏郑大专属功能（教室占用、图书馆、电费、校园卡）
-            // 代码保留，入口关闭
-            /*
-            GroupTitle("学习空间")
-            EntryCard {
-                Entry(Icons.Filled.MeetingRoom, "教室占用", "按楼看每间教室哪一节有课", onOpenRooms)
-                Entry(Icons.Filled.EventSeat, "图书馆座位预约", "学校原版网页（需联网）", onOpenLibrary)
-            }
-
-            GroupTitle("生活服务")
-            EntryCard {
-                Entry(Icons.Filled.CreditCard, "校园卡", "余额、日周月年消费、流水明细", onOpenCard)
-            }
-            */
-
-            GroupTitle("课表与外观")
-            EntryCard {
-                Entry(
-                    Icons.Filled.Schedule,
-                    "课表设置",
-                    "教学周、上课提醒与节次时间",
-                    onOpenDisplaySettings,
-                )
-                Entry(Icons.Filled.Palette, "外观与主题", "调色盘与深浅色", onOpenAppearance)
-                Entry(
-                    Icons.Filled.Tune,
-                    "首页布局",
-                    if (isDefaultHomeLayout(uiPrefs.homeModuleOrder, uiPrefs.hiddenHomeModules)) {
-                        "默认 ${uiPrefs.homeModuleOrder.size} 个模块"
-                    } else {
-                        "已显示 ${uiPrefs.visibleHomeModules.size}/${uiPrefs.homeModuleOrder.size} 个模块"
-                    },
-                    { showHomeLayoutSheet = true },
-                )
-            }
-
-            GroupTitle("系统")
-            EntryCard {
-                // 有新 release 时副标题直接给出结论 + 图标红点；否则留一句"手动检查"的引导。
-                Entry(
-                    Icons.Filled.SystemUpdate,
-                    "检测更新",
-                    if (showDot) {
-                        "发现新版本 v${remoteRelease?.version} · 点击查看"
-                    } else {
-                        "当前 v$currentVersion"
-                    },
-                    { showUpdateDialog = true },
-                    badge = showDot,
-                )
-            }
-
-            Spacer(Modifier.height(24.dp))
+        // ── 外观与课表：左右各占一半的对称 Bento 双卡 ──
+        SectionGroupTitle("外观与课表", Modifier.padding(horizontal = 16.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .height(IntrinsicSize.Min),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SettingsBentoCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Filled.Palette,
+                title = "外观与主题",
+                subtitle = "${uiPrefs.colorPalette.wheelLabel()} · ${darkModeLabel(uiPrefs.darkMode)}",
+                onClick = onOpenAppearance,
+            )
+            SettingsBentoCard(
+                modifier = Modifier.weight(1f),
+                icon = Icons.Filled.Schedule,
+                title = "课表设置",
+                subtitle = "教学周与节次",
+                onClick = onOpenDisplaySettings,
+            )
         }
+
+        // ── 系统与通用：三个入口共用一张卡，避免孤立单行卡片 ──
+        SectionGroupTitle("系统与通用", Modifier.padding(horizontal = 16.dp))
+        EntryCard {
+            Entry(
+                Icons.Filled.Tune,
+                "首页布局",
+                if (isDefaultHomeLayout(uiPrefs.homeModuleOrder, uiPrefs.hiddenHomeModules)) {
+                    "默认 ${uiPrefs.homeModuleOrder.size} 个模块"
+                } else {
+                    "已显示 ${uiPrefs.visibleHomeModules.size}/${uiPrefs.homeModuleOrder.size} 个模块"
+                },
+                { showHomeLayoutSheet = true },
+            )
+            EntryDivider()
+            // 有新 release 时副标题直接给出结论 + 图标红点；否则留一句“手动检查”的引导。
+            // 不再写「当前 vX.Y.Z」—— 右上角版本胶囊已经在说同一件事。
+            Entry(
+                Icons.Filled.SystemUpdate,
+                "检测更新",
+                if (showDot) {
+                    "发现新版本 v${remoteRelease?.version} · 点击查看"
+                } else {
+                    "检查最新版本"
+                },
+                { showUpdateDialog = true },
+                badge = showDot,
+            )
+            EntryDivider()
+            // 专注记录只在本机：给用户一个“换机/重装也不丢”的出口
+            Entry(
+                Icons.Filled.ImportExport,
+                "学习记录备份",
+                "导出或恢复本地专注记录（更新与换机不丢）",
+                { showBackupDialog = true },
+            )
+            EntryDivider()
+            Entry(Icons.Filled.Info, "关于", "版本、致谢与非官方声明", onOpenAbout)
+        }
+
+        Spacer(Modifier.height(24.dp))
     }
 
     if (showAccountDialog) {
@@ -327,28 +416,124 @@ fun CampusScreen(
             },
         )
     }
+
+    if (showBackupDialog) {
+        AlertDialog(
+            onDismissRequest = { showBackupDialog = false },
+            title = { Text("学习记录备份") },
+            text = {
+                Text(
+                    "学习记录仅保存在本机，常规覆盖更新不会删除。" +
+                        "可随时导出 JSON 备份，换机或重装后无损合并恢复（不会覆盖已有记录）。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            showBackupDialog = false
+                            exportLauncher.launch("huelpocket-focus-backup-${LocalDate.now()}.json")
+                        },
+                    ) { Text("导出备份") }
+                    TextButton(
+                        onClick = {
+                            showBackupDialog = false
+                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                        },
+                    ) { Text("恢复备份") }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showBackupDialog = false }) { Text("关闭") }
+            },
+        )
+    }
 }
 
+/** 深浅色偏好 → 中文标签（与外观页用词一致） */
+private fun darkModeLabel(mode: DarkMode): String = when (mode) {
+    DarkMode.LIGHT -> "浅色"
+    DarkMode.DARK -> "深色"
+    DarkMode.SYSTEM -> "跟随系统"
+}
+
+/**
+ * 设置页 Bento 双列卡：顶部 40dp 圆形图标徽章（与首页番茄钟、学习/生活 Bento 统一）+ 底部标题/副标题。
+ */
 @Composable
-private fun GroupTitle(text: String) {
-    // 与卡片的屏幕边距（16dp）对齐；今天/课表页的页边距也是 16dp，全局一个节奏
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, top = 18.dp, bottom = 6.dp),
-    )
+private fun SettingsBentoCard(
+    modifier: Modifier,
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    GlassCard(
+        modifier = modifier
+            .fillMaxHeight()
+            .heightIn(min = 128.dp),
+        onClick = onClick,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 @Composable
 private fun EntryCard(content: @Composable () -> Unit) {
     GlassCard(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        // 纵向只留 4dp，横向由每行自己给 16dp
-        contentPadding = PaddingValues(vertical = 4.dp),
+        // 取消外层纵向 4dp 垫白，让首尾行水波纹紧贴 24dp 卡片圆角边缘，不留截断缝
+        contentPadding = PaddingValues(0.dp),
     ) {
         Column(content = { content() })
     }
+}
+
+/** 卡片内行间细分割线：左缩进对齐标题文字（16 内边距 + 24 图标 + 16 间距），与生活页行节奏一致。 */
+@Composable
+private fun EntryDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 56.dp, end = 16.dp),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+    )
 }
 
 @Composable
@@ -370,7 +555,7 @@ private fun Entry(
             .fillMaxWidth()
             .heightIn(min = 48.dp)
             .then(if (enabled) Modifier.clickable(onClick = onClick!!) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {

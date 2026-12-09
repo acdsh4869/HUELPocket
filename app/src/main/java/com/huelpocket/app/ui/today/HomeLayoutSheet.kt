@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -44,6 +43,7 @@ import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.data.prefs.isDefaultHomeLayout
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.LiquidInkSwitch
 import kotlinx.coroutines.launch
 
 /** 模块在弹窗里的展示信息（图标 / 标题 / 一句话说明）。 */
@@ -217,7 +217,7 @@ private fun HomeModuleRow(
                     modifier = Modifier.size(20.dp),
                 )
             }
-            Switch(checked = !hidden, onCheckedChange = onToggle)
+            LiquidInkSwitch(checked = !hidden, onCheckedChange = onToggle)
         }
     }
 }

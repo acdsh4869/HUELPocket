@@ -75,9 +75,37 @@ class FocusMediaService : MediaSessionService() {
         }
         var createdPlayer: ExoPlayer? = null
         try {
-            val exo = ExoPlayer.Builder(this)
+            // 只播音频：显式给一个「只有音频渲染器」的 RenderersFactory。
+            // 默认工厂会连视频解码器一起建（本服务从不播视频），白占一份解码器与
+            // MediaCodec 实例；这里把视频链路彻底去掉。
+            val audioOnlyRenderers = androidx.media3.exoplayer.RenderersFactory {
+                    eventHandler, _, audioListener, _, _ ->
+                arrayOf(
+                    androidx.media3.exoplayer.audio.MediaCodecAudioRenderer(
+                        this,
+                        androidx.media3.exoplayer.mediacodec.MediaCodecSelector.DEFAULT,
+                        eventHandler,
+                        audioListener,
+                    ),
+                )
+            }
+            // 紧凑音频缓冲：默认 LoadControl 是为视频设计的（50s 上限 / ~13MB 缓冲池），
+            // 本服务只要「静音片段 + 提示音」无缝交替，2.5s~10s 已足够，
+            // 内存占用直接降一个数量级，且不影响提示点发声。
+            val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
+                .setBufferDurationsMs(
+                    /* minBufferMs = */ 2_500,
+                    /* maxBufferMs = */ 10_000,
+                    /* bufferForPlaybackMs = */ 500,
+                    /* bufferForPlaybackAfterRebufferMs = */ 1_000,
+                )
+                .setTargetBufferBytes(256 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
+            val exo = ExoPlayer.Builder(this, audioOnlyRenderers)
                 .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(wakeMode)
+                .setLoadControl(loadControl)
                 .setMediaSourceFactory(defaultMediaSourceFactory())
                 .build()
             createdPlayer = exo
@@ -405,7 +433,10 @@ class FocusMediaService : MediaSessionService() {
         isAlive = false
         foregroundPromoted = false
         cancelNotifTick()
+        // 把所有待执行的通知刷新任务一并清掉（否则服务销毁后 Runnable 还会醒来刷通知）
+        mainHandler.removeCallbacksAndMessages(null)
         PromptRuntime.mediaActive = false
+        timeline = null
         mediaSession?.run {
             release()
             mediaSession = null

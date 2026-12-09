@@ -18,8 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -47,10 +47,7 @@ import com.huelpocket.app.data.ecard.SynjonesClient
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
-import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -363,7 +360,7 @@ fun LifeCardSection(
                     .fillMaxWidth()
                     .padding(vertical = 24.dp),
                 contentAlignment = Alignment.Center,
-            ) { CircularProgressIndicator() }
+            ) { PaperFoldLoadingIndicator(size = 44.dp) }
 
             state.balanceYuan == null -> Column(
                 Modifier
@@ -385,31 +382,8 @@ fun LifeCardSection(
             }
 
             else -> {
-                // 表头：项目 | 更新于 HH:mm + 刷新图标
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        "项目",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = GlassTheme.colors.textTertiary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    val updated = state.updatedAt?.let {
-                        "更新于 " + DateTimeFormatter.ofPattern("HH:mm")
-                            .withZone(ZoneId.systemDefault())
-                            .format(Instant.ofEpochMilli(it))
-                    } ?: ""
-                    Text(
-                        updated,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = GlassTheme.colors.textTertiary,
-                    )
-                }
-                TableDivider()
+                // 不再画独立「更新于 HH:mm」表头行：时间戳上移到生活页分组标题行右侧，
+                // 与余额去重（余额只在这里出现一次），表体从「一卡通余额」直接开始。
                 TableRow("一卡通余额", "¥ %.2f".format(state.balanceYuan))
                 TableDivider()
                 // 卡状态纯展示行：只显示标签 + 语义色圆点 + 胶囊，右侧不再挂「清除登录」图标

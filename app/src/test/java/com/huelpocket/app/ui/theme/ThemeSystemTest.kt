@@ -2,11 +2,15 @@ package com.huelpocket.app.ui.theme
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.font.FontFamily
 import com.huelpocket.app.data.prefs.ColorPalette
 import com.huelpocket.app.data.prefs.ThemeStyle
 import com.huelpocket.app.data.prefs.migrateLegacyThemePreset
 import com.huelpocket.app.data.prefs.resolveThemeSelection
 import com.huelpocket.app.ui.nav.DockSurfaceStyle
+import com.huelpocket.app.ui.settings.colorHueDegrees
+import com.huelpocket.app.ui.settings.formatPaletteBadge
+import com.huelpocket.app.ui.settings.formatPaletteHue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
@@ -71,8 +75,10 @@ class ThemeSystemTest {
     }
 
     @Test
-    fun `all 12 palettes produce complete light and dark ColorSchemes with WCAG AA contrast`() {
-        assertEquals("调色盘数量应为 12 套（4x3 网格）", 12, ColorPalette.entries.size)
+    fun `all 13 palettes produce complete light and dark ColorSchemes and wheel exposes 12 curated palettes`() {
+        assertEquals("调色盘枚举总数应为 13 套（12 精选色珠 + 独立 DYNAMIC）", 13, ColorPalette.entries.size)
+        assertEquals("转盘精选色珠应为 12 颗且互不重复", 12, ColorPalette.CURATED_WHEEL_ORDER.toSet().size)
+        assertTrue("跟随壁纸（DYNAMIC）不应占用 12 颗转盘色珠", ColorPalette.DYNAMIC !in ColorPalette.CURATED_WHEEL_ORDER)
 
         for (palette in ColorPalette.entries) {
             for (dark in listOf(false, true)) {
@@ -128,6 +134,7 @@ class ThemeSystemTest {
             ColorPalette.LAMBORGHINI_GOLD,
             ColorPalette.MOCHA_BROWN,
             ColorPalette.ROSE_PINE,
+            ColorPalette.SAGE_GREEN,
         )
         for (palette in checkedPalettes) {
             for (dark in listOf(false, true)) {
@@ -165,6 +172,61 @@ class ThemeSystemTest {
         val neutralLight = paletteColorScheme(ColorPalette.NEUTRAL, dark = false)
         assertNotEquals("北欧霜蓝主色应区别于中性灰", neutralLight.primary, nordLight.primary)
         assertNotEquals("勃艮第酒红与烟灰粉主色应明显区分", burgundyLight.primary, roseLight.primary)
+
+        val sageLight = paletteColorScheme(ColorPalette.SAGE_GREEN, dark = false)
+        val sageDark = paletteColorScheme(ColorPalette.SAGE_GREEN, dark = true)
+        assertEquals("青苔鼠尾草浅色底应为 #F6F8F3", Color(0xFFF6F8F3), sageLight.surface)
+        assertEquals("青苔鼠尾草浅色主色应为 #566B3B", Color(0xFF566B3B), sageLight.primary)
+        assertEquals("青苔鼠尾草深色底应为 #141812", Color(0xFF141812), sageDark.surface)
+        assertEquals("青苔鼠尾草深色主色应为 #A9C58B", Color(0xFFA9C58B), sageDark.primary)
+    }
+
+    @Test
+    fun `中性灰无色相且色相文案为破折号`() {
+        for (dark in listOf(false, true)) {
+            val scheme = paletteColorScheme(ColorPalette.NEUTRAL, dark)
+            assertEquals("NEUTRAL/$dark 主色应无色相", null, colorHueDegrees(scheme.primary))
+            assertEquals("—", formatPaletteHue(scheme.primary))
+            assertEquals("— 中性灰", formatPaletteBadge(scheme.primary, ColorPalette.NEUTRAL))
+        }
+    }
+
+    @Test
+    fun `所有彩色调色盘主色都有 0 到 359 度的可测色相`() {
+        val chromatic = ColorPalette.CURATED_WHEEL_ORDER.filter { it != ColorPalette.NEUTRAL }
+        assertEquals("应有 11 套彩色调色盘", 11, chromatic.size)
+        for (palette in chromatic) {
+            for (dark in listOf(false, true)) {
+                val scheme = paletteColorScheme(palette, dark)
+                val hue = colorHueDegrees(scheme.primary)
+                assertTrue("$palette/$dark 色相不应为 null", hue != null)
+                assertTrue("$palette/$dark 色相应在 0..359，实测 $hue", hue!! in 0..359)
+                assertEquals("$palette/$dark 色相文案应带度数符号", "$hue°", formatPaletteHue(scheme.primary))
+            }
+        }
+    }
+
+    @Test
+    fun `色相与调色盘徽标文案与当前主题一致`() {
+        val roseLight = paletteColorScheme(ColorPalette.ROSE_PINE, dark = false)
+        assertEquals("343° 烟灰粉", formatPaletteBadge(roseLight.primary, ColorPalette.ROSE_PINE))
+
+        val sageLight = paletteColorScheme(ColorPalette.SAGE_GREEN, dark = false)
+        assertEquals("86° 青苔鼠尾草", formatPaletteBadge(sageLight.primary, ColorPalette.SAGE_GREEN))
+
+        val goldDark = paletteColorScheme(ColorPalette.LAMBORGHINI_GOLD, dark = true)
+        assertEquals("46° 流光黑金", formatPaletteBadge(goldDark.primary, ColorPalette.LAMBORGHINI_GOLD))
+    }
+
+    @Test
+    fun `serifHeadlines toggles only headlineLarge and titleLarge fontFamily`() {
+        val defaultTypo = appTypography(serifHeadlines = false)
+        val serifTypo = appTypography(serifHeadlines = true)
+        assertEquals(HarmonySans, defaultTypo.titleLarge.fontFamily)
+        assertEquals(HarmonySans, defaultTypo.headlineLarge.fontFamily)
+        assertEquals(FontFamily.Serif, serifTypo.titleLarge.fontFamily)
+        assertEquals(FontFamily.Serif, serifTypo.headlineLarge.fontFamily)
+        assertEquals(HarmonySans, serifTypo.bodyMedium.fontFamily)
     }
 
     @Test

@@ -26,7 +26,21 @@ import android.webkit.WebViewClient
  */
 internal object EmbeddedWebViewPool {
 
-    private val webViews = linkedMapOf<String, WebView>()
+    /** 池内最多保留的 WebView 数（超过就淘汰最久未用的空闲实例） */
+    internal const val MAX_POOLED_WEBVIEWS = 2
+
+    /**
+     * LRU 池：`accessOrder = true`，`obtain` 命中会把 key 移到队尾，
+     * 淘汰时从队头（最久未访问）开始。
+     */
+    private val webViews = LinkedHashMap<String, WebView>(4, 0.75f, true)
+
+    /**
+     * 当前正被页面展示的池 key。
+     *
+     * 这些实例**绝不能**被淘汰：摘掉一个正在显示的 WebView 等于直接白屏/丢 DOM。
+     */
+    private val attachedKeys = mutableSetOf<String>()
 
     /**
      * 每个池 key 上次注入过的 JSESSIONID。
@@ -42,6 +56,27 @@ internal object EmbeddedWebViewPool {
 
     /** 取某个池 key 上次注入的会话（null = 从没注入过） */
     fun lastInjectedSessionId(key: String): String? = injectedSessions[key]
+
+    /**
+     * 纯函数：从 LRU 顺序的 key 列表中挑出应当淘汰的空闲 key。
+     *
+     * 规则：
+     *  · `attached` 里的 key（正在展示）**永不**返回；
+     *  · 按 [lruKeys] 顺序（最旧在前）返回空闲 key，直到只剩 [maxRetainedIdle] 个空闲；
+     *  · `maxRetainedIdle = 0` 时返回全部空闲 key（后台/低内存时的 `trimIdle()`）。
+     *
+     * 例：lruKeys=[a,b,c]、attached={c}、maxRetainedIdle=0 → [a,b]。
+     */
+    internal fun selectIdleEvictionKeys(
+        lruKeys: List<String>,
+        attached: Set<String>,
+        maxRetainedIdle: Int,
+    ): List<String> {
+        val idle = lruKeys.filter { it !in attached }
+        val keep = maxRetainedIdle.coerceAtLeast(0)
+        if (idle.size <= keep) return emptyList()
+        return idle.take(idle.size - keep)
+    }
 
     /** 记下某个池 key 最近一次注入/采纳的会话，供下一次注入比对 */
     fun rememberInjectedSessionId(key: String, sessionId: String?) {
@@ -93,8 +128,12 @@ internal object EmbeddedWebViewPool {
             return
         }
         val view = pooled ?: return
+        attachedKeys.remove(key)
         (view.parent as? ViewGroup)?.removeView(view)
         (view.context as? MutableContextWrapper)?.baseContext = safeAppContext
+        // 暂停：后台 Tab 的 JS 定时器（setInterval 轮询）与 GPU 合成层随之停下，
+        // DOM / 历史 / Cookie 全部保留，切回来 onResume 立即恢复。
+        runCatching { view.onPause() }
         runCatching {
             view.webViewClient = safeDetachedClient(key)
             view.webChromeClient = WebChromeClient()
@@ -107,6 +146,7 @@ internal object EmbeddedWebViewPool {
      * 只在「实例已经不可用」时调用（渲染进程被回收）；正常切 Tab 走 [obtain] 复用，不销毁。
      */
     fun evict(key: String) {
+        attachedKeys.remove(key)
         val view = webViews.remove(key) ?: return
         (view.parent as? ViewGroup)?.removeView(view)
         // 渲染进程已死时 destroy 内部仍可能抛（实例状态不一致），失败也不该把调用方带崩
@@ -116,6 +156,36 @@ internal object EmbeddedWebViewPool {
     }
 
     /**
+     * 只回收**空闲**（不在任何页面展示）的 WebView，给系统内存让路。
+     *
+     * 安全边界：
+     *  · 正在展示的实例永不回收（见 [attachedKeys]）；
+     *  · 回收前先 `CookieManager.flush()`，把登录 Cookie 落盘（否则下次启动会掉登录）；
+     *  · 不在主线程时先抛回主线程（WebView 只能在创建它的 looper 上销毁）。
+     */
+    fun trimIdle() {
+        val looper = android.os.Looper.myLooper()
+        if (looper != android.os.Looper.getMainLooper()) {
+            mainHandler.post { trimIdle() }
+            return
+        }
+        val idle = selectIdleEvictionKeys(
+            lruKeys = webViews.keys.toList(),
+            attached = attachedKeys,
+            maxRetainedIdle = 0,
+        )
+        if (idle.isEmpty()) return
+        // 先把 Cookie 写盘：销毁 WebView 之后就没机会再刷了
+        runCatching { CookieManager.getInstance().flush() }
+        idle.forEach { key ->
+            runCatching { evict(key) }
+        }
+    }
+
+    /** 仅 [trimIdle] 用：延迟创建，避免在 JVM 单测里触碰 android.os 存根 */
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /**
      * 取（或新建）一个池实例。
      *
      * [backgroundColorArgb] 非空时，无论新建还是复用命中都会立刻 [WebView.setBackgroundColor]：
@@ -123,12 +193,16 @@ internal object EmbeddedWebViewPool {
      * 与宿主 `MaterialTheme.colorScheme.surface` 对齐后，白屏/半透明帧不再突兀。
      */
     fun obtain(activityContext: Context, key: String, backgroundColorArgb: Int? = null): WebView {
+        // 命中 / 新建都算「正在展示」：只有 detach 才解除
+        attachedKeys.add(key)
         webViews[key]?.let { existing ->
             (existing.parent as? ViewGroup)?.removeView(existing)
             (existing.context as? MutableContextWrapper)?.baseContext = activityContext
             if (backgroundColorArgb != null) {
                 existing.setBackgroundColor(backgroundColorArgb)
             }
+            // 与 detach 里的 onPause 成对：恢复 JS 定时器与合成层
+            runCatching { existing.onResume() }
             return existing
         }
 
@@ -168,6 +242,16 @@ internal object EmbeddedWebViewPool {
                 WebView.setWebContentsDebuggingEnabled(true)
             }
             webViews[key] = this
+            // 新建后立即把池压到上限：只淘汰「空闲」的旧实例，当前这个刚 attach，动不到
+            if (webViews.size > MAX_POOLED_WEBVIEWS) {
+                val lru = webViews.keys.toList()
+                val idleCount = lru.count { it !in attachedKeys }
+                val overflow = webViews.size - MAX_POOLED_WEBVIEWS
+                val keepIdle = (idleCount - overflow).coerceAtLeast(0)
+                selectIdleEvictionKeys(lru, attachedKeys, keepIdle).forEach { k ->
+                    runCatching { evict(k) }
+                }
+            }
         }
     }
 }

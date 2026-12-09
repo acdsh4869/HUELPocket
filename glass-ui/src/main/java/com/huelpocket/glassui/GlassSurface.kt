@@ -77,14 +77,14 @@ internal fun GlassContainer(
     Box(
         modifier = modifier
             .then(shadowModifier)
-            .glassRim(shape, colors.rimLight, colors.rimShadow),
+            .glassRim(shape, colors.rimLight, colors.rimShadow)
+            .clip(shape),
         contentAlignment = contentAlignment,
         propagateMinConstraints = propagateMinConstraints,
     ) {
         Box(
             Modifier
                 .matchParentSize()
-                .clip(shape)
                 .drawBehind {
                     drawRect(material.staticTint)
                     if (tint.isSpecified) drawRect(tint)

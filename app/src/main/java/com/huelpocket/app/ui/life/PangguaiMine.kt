@@ -1,8 +1,15 @@
 package com.huelpocket.app.ui.life
 
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.SharedPreferences
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,28 +18,48 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.LocalLaundryService
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.TransformedText
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,9 +71,8 @@ import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.reminder.LaundryReminderScheduler
 import com.huelpocket.app.reminder.LaundryTimerLogic
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
-import com.huelpocket.glassui.GlassButton
-import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import kotlinx.coroutines.Dispatchers
@@ -56,6 +82,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
 
 /**
  * 胖乖账号令牌（本机加密存储，仅 token + 手机号，不存密码、不打日志）。
@@ -107,6 +134,10 @@ data class PangguaiMineUiState(
     val loading: Boolean = false,
     val sendingCode: Boolean = false,
     val codeSent: Boolean = false,
+    /** 发送成功递增计数，驱动倒计时在重发后可靠重新开始 */
+    val codeSendTick: Int = 0,
+    /** 登录验证失败递增计数，驱动验证码四格抖动与自动清空 */
+    val loginErrorTick: Int = 0,
     val machines: List<MyMachineRow> = emptyList(),
     /** 数据抓取时刻（本地倒计时基准） */
     val fetchedAt: Long = 0L,
@@ -184,7 +215,7 @@ class PangguaiMineViewModel : ViewModel() {
 
     fun sendCode(context: Context, phone: String) {
         if (_state.value.sendingCode) return
-        if (!phone.matches(Regex("^1\\d{10}$"))) {
+        if (!PHONE_REGEX.matches(phone)) {
             _state.value = _state.value.copy(message = "请输入 11 位手机号")
             return
         }
@@ -194,6 +225,7 @@ class PangguaiMineViewModel : ViewModel() {
             _state.value = _state.value.copy(
                 sendingCode = false,
                 codeSent = err == null,
+                codeSendTick = if (err == null) _state.value.codeSendTick + 1 else _state.value.codeSendTick,
                 message = err ?: "验证码已发送",
             )
         }
@@ -201,7 +233,7 @@ class PangguaiMineViewModel : ViewModel() {
 
     fun login(context: Context, phone: String, code: String) {
         if (_state.value.loading) return
-        if (!phone.matches(Regex("^1\\d{10}$"))) {
+        if (!PHONE_REGEX.matches(phone)) {
             _state.value = _state.value.copy(message = "请输入 11 位手机号")
             return
         }
@@ -224,7 +256,11 @@ class PangguaiMineViewModel : ViewModel() {
                     refresh(appContext)
                 }
                 is PangguaiClient.LoginResult.Failed ->
-                    _state.value = _state.value.copy(loading = false, message = r.message)
+                    _state.value = _state.value.copy(
+                        loading = false,
+                        loginErrorTick = _state.value.loginErrorTick + 1,
+                        message = r.message,
+                    )
             }
         }
     }
@@ -567,32 +603,44 @@ class PangguaiMineViewModel : ViewModel() {
     }
 }
 
-/** 剩余时长 mm:ss（≤0 显示 00:00） */
+/** 手机号：11 位、1 开头（登录/发码热路径，预先编译）。 */
+private val PHONE_REGEX = Regex("^1\\d{10}$")
+
+/** 独立的 4 位验证码（前后不能紧贴其它数字）。 */
+private val OTP_REGEX = Regex("(?<!\\d)(\\d{4})(?!\\d)")
+
 /**
- * 发送验证码按钮：**倒计时 state 只活在这个叶子里**。
- *
- * 之前 `countdown` 挂在登录页顶层，每秒减 1 会让整个登录页（两个输入框、提示文案、按钮）
- * 全部重组；现在每秒只重组这个按钮内部的 Text。
+ * 从剪贴板 / 短信原文中提取独立 4 位数字验证码；无匹配返回 null。
  */
-@Composable
-private fun SmsCodeButton(
-    codeSent: Boolean,
-    sending: Boolean,
-    onClick: () -> Unit,
-) {
-    var countdown by remember { mutableStateOf(0) }
-    LaunchedEffect(codeSent) {
-        if (codeSent) {
-            countdown = 60
-            while (countdown > 0) {
-                delay(1_000L)
-                countdown -= 1
-            }
+internal fun extractPangguaiOtp(raw: String): String? =
+    OTP_REGEX.find(raw.trim())?.groupValues?.getOrNull(1)
+
+private val PhoneSpacingTransformation = VisualTransformation { original ->
+    val digits = original.text.take(11)
+    val formatted = buildString {
+        digits.forEachIndexed { index, ch ->
+            if (index == 3 || index == 7) append(' ')
+            append(ch)
         }
     }
-    GlassButton(onClick = onClick, enabled = countdown == 0 && !sending) {
-        Text(if (countdown > 0) "${countdown}s" else "发送验证码")
+    val offsetMapping = object : OffsetMapping {
+        override fun originalToTransformed(offset: Int): Int {
+            val o = offset.coerceIn(0, digits.length)
+            return o + (if (o > 3) 1 else 0) + (if (o > 7) 1 else 0)
+        }
+
+        override fun transformedToOriginal(offset: Int): Int {
+            val raw = when {
+                offset <= 3 -> offset
+                offset == 4 -> 3
+                offset <= 8 -> offset - 1
+                offset == 9 -> 7
+                else -> offset - 2
+            }
+            return raw.coerceIn(0, digits.length)
+        }
     }
+    TransformedText(AnnotatedString(formatted), offsetMapping)
 }
 
 internal fun formatRemainShort(seconds: Int): String {
@@ -601,11 +649,7 @@ internal fun formatRemainShort(seconds: Int): String {
 }
 
 /**
- * 胖乖登录页（手机号 + 短信验证码）。
- *
- * 接口证据：官方 H5 `common/sms/sendCode`（发码）与 `user/reg`（登录）——
- * 见 [PangguaiClient.sendSmsCode] / [PangguaiClient.loginBySms] 注释。
- * 只保存 token（加密），不保存密码、不写日志。
+ * 胖乖登录页（手机号 + 4 位分格验证码自动提交）。
  */
 @Composable
 fun PangguaiLoginScreen(
@@ -617,12 +661,53 @@ fun PangguaiLoginScreen(
     HideBottomDockWhileActive()
 
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val state by vm.state.collectAsStateWithLifecycle()
     var phone by remember { mutableStateOf(state.phone) }
     var code by remember { mutableStateOf("") }
+    var lastSubmittedOtp by remember { mutableStateOf<String?>(null) }
+    var countdown by remember { mutableIntStateOf(0) }
+    val otpFocusRequester = remember { FocusRequester() }
+    val shakeOffset = remember { Animatable(0f) }
 
     LaunchedEffect(state.status) {
         if (state.status == WashLoginStatus.LoggedIn) onLoggedIn()
+    }
+
+    LaunchedEffect(state.codeSendTick) {
+        if (state.codeSendTick > 0) {
+            countdown = 60
+            otpFocusRequester.requestFocus()
+            while (countdown > 0) {
+                delay(1_000L)
+                countdown -= 1
+            }
+        }
+    }
+
+    // 输满或粘贴 4 位验证码后立即自动验证
+    LaunchedEffect(code, phone) {
+        if (code.length < 4) {
+            lastSubmittedOtp = null
+            return@LaunchedEffect
+        }
+        if (phone.length == 11 && !state.loading && lastSubmittedOtp != code) {
+            lastSubmittedOtp = code
+            vm.login(context, phone, code)
+        }
+    }
+
+    // 验证失败：4 格水平衰减抖动并自动清空重输
+    LaunchedEffect(state.loginErrorTick) {
+        if (state.loginErrorTick > 0) {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            code = ""
+            lastSubmittedOtp = null
+            for (target in listOf(18f, -15f, 10f, -6f, 0f)) {
+                shakeOffset.animateTo(target, tween(42))
+            }
+            otpFocusRequester.requestFocus()
+        }
     }
 
     Column(
@@ -630,91 +715,299 @@ fun PangguaiLoginScreen(
             .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
-            .imePadding(),
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        GlassCard(Modifier.fillMaxWidth()) {
-            Row(
-                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            GlassIconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
             ) {
-                GlassIconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                }
-                Column(Modifier.padding(horizontal = 8.dp).weight(1f)) {
-                    Text("登录胖乖生活", style = MaterialTheme.typography.titleMedium)
+                Icon(
+                    imageVector = Icons.Filled.LocalLaundryService,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+            Text(
+                text = "登录胖乖生活",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+
+        // ── 卡片 1：手机号 + 内嵌发送验证码 ──
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "手机号码",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
                     Text(
-                        "登录后可看「我的洗衣机」剩余时间（只读，不代下单/支付）",
+                        text = "+86",
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    BasicTextField(
+                        value = phone,
+                        onValueChange = { phone = it.filter { c -> c.isDigit() }.take(11) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Phone,
+                            imeAction = ImeAction.Next,
+                        ),
+                        textStyle = MaterialTheme.typography.titleMedium.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        visualTransformation = PhoneSpacingTransformation,
+                        modifier = Modifier.weight(1f),
+                        decorationBox = { inner ->
+                            if (phone.isEmpty()) {
+                                Text(
+                                    text = "请输入 11 位手机号",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = GlassTheme.colors.textTertiary,
+                                )
+                            }
+                            inner()
+                        },
+                    )
+                    val canSend = phone.length == 11 && countdown == 0 && !state.sendingCode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(
+                                if (canSend) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                },
+                            )
+                            .clickable(enabled = canSend, role = Role.Button) {
+                                vm.sendCode(context, phone)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = when {
+                                state.sendingCode -> "发送中"
+                                countdown > 0 -> "${countdown}s"
+                                else -> "发送"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canSend) {
+                                MaterialTheme.colorScheme.onPrimary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        // ── 卡片 2：4 位分格验证码 + 粘贴识别 + 自动验证 ──
+        GlassCard(Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "短信验证码",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (state.loading) {
+                        PaperFoldLoadingIndicator(size = 24.dp)
+                    } else {
+                        Text(
+                            text = "填满 4 位自动验证",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+
+                // 4 格视觉槽位 + 透明覆盖输入层（支持键盘与短信/剪贴板一次填入）
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
+                        .clickable(
+                            interactionSource = null,
+                            indication = null,
+                        ) { otpFocusRequester.requestFocus() },
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        repeat(4) { index ->
+                            val char = code.getOrNull(index)
+                            val focusedSlot = index == code.length.coerceAtMost(3)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(58.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(
+                                        width = if (focusedSlot) 2.dp else 1.dp,
+                                        color = if (focusedSlot) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outlineVariant
+                                        },
+                                        shape = RoundedCornerShape(14.dp),
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (char != null) {
+                                    Text(
+                                        text = char.toString(),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    BasicTextField(
+                        value = code,
+                        onValueChange = { raw ->
+                            val extracted = if (raw.length > 4) {
+                                extractPangguaiOtp(raw) ?: raw.filter { it.isDigit() }.take(4)
+                            } else {
+                                raw.filter { it.isDigit() }.take(4)
+                            }
+                            code = extracted
+                        },
+                        enabled = !state.loading,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .matchParentSize()
+                            .alpha(0.01f)
+                            .focusRequester(otpFocusRequester),
+                    )
+                }
+
+                state.message?.let {
+                    Text(
+                        text = it,
                         style = MaterialTheme.typography.bodySmall,
                         color = GlassTheme.colors.textSecondary,
                     )
                 }
-            }
-        }
 
-        Column(
-            Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Spacer(Modifier.height(4.dp))
-            GlassCard(Modifier.fillMaxWidth()) {
-                Column(
-                    Modifier.padding(16.dp).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    OutlinedTextField(
-                        value = phone,
-                        onValueChange = { phone = it.filter { c -> c.isDigit() }.take(11) },
-                        label = { Text("手机号") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                        modifier = Modifier.fillMaxWidth(),
+                    val canResend = phone.length == 11 && countdown == 0 && !state.sendingCode
+                    Text(
+                        text = if (countdown > 0) "${countdown}s 后可重新发送" else "重新发送",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (canResend) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            GlassTheme.colors.textTertiary
+                        },
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(enabled = canResend, role = Role.Button) {
+                                vm.sendCode(context, phone)
+                            }
+                            .padding(vertical = 4.dp),
                     )
+
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer)
+                            .clickable(enabled = !state.loading, role = Role.Button) {
+                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clipText = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString().orEmpty()
+                                val otp = extractPangguaiOtp(clipText)
+                                if (otp != null) {
+                                    lastSubmittedOtp = null
+                                    code = otp
+                                } else {
+                                    context.safeToast("剪贴板中未找到 4 位验证码")
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        OutlinedTextField(
-                            value = code,
-                            onValueChange = { code = it.filter { c -> c.isDigit() }.take(6) },
-                            label = { Text("验证码") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
+                        Icon(
+                            imageVector = Icons.Filled.ContentPaste,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.size(14.dp),
                         )
-                        SmsCodeButton(
-                            codeSent = state.codeSent,
-                            sending = state.sendingCode,
-                            onClick = { vm.sendCode(context, phone) },
-                        )
-                    }
-                    state.message?.let {
                         Text(
-                            it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = GlassTheme.colors.textSecondary,
+                            text = "粘贴验证码",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                         )
-                    }
-                    GlassButton(
-                        onClick = { vm.login(context, phone, code) },
-                        style = GlassButtonStyle.Prominent,
-                        enabled = !state.loading,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        if (state.loading) CircularProgressIndicator(modifier = Modifier.height(16.dp))
-                        else Text("登录")
                     }
                 }
             }
-
-            Text(
-                "仅保存本地登录令牌，不代下单",
-                style = MaterialTheme.typography.bodySmall,
-                color = GlassTheme.colors.textTertiary,
-            )
-            Spacer(Modifier.height(24.dp))
         }
+
+        Spacer(Modifier.height(24.dp))
     }
 }

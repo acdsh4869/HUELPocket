@@ -1,5 +1,6 @@
 package com.huelpocket.app.ui.nav
 
+import android.view.HapticFeedbackConstants
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,10 +15,13 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -29,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,10 +61,14 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.huelpocket.glassui.GlassTheme
 import com.huelpocket.glassui.LiquidBackdropState
 import com.huelpocket.glassui.LiquidGlassStyle
@@ -156,7 +165,14 @@ internal fun LiquidGlassDock(
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
     val latestOnSelectTab by rememberUpdatedState(onSelectTab)
     val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
+
+    fun triggerDockTick() {
+        if (!view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
 
     val indicatorSlot = remember { Animatable(selectedIndex.toFloat()) }
     var isPressed by remember { mutableStateOf(false) }
@@ -198,7 +214,7 @@ internal fun LiquidGlassDock(
         .navigationBarsPadding()
         .padding(horizontal = 20.dp, vertical = 8.dp)
         .fillMaxWidth()
-        .height(56.dp)
+        .height(64.dp)
         .graphicsLayer {
             // 保持克制的按下微缩放手感，拖拽时轻微回弹舒展
             val s = 1f - 0.014f * pressProgress.value + 0.008f * dragProgress.value
@@ -258,7 +274,7 @@ internal fun LiquidGlassDock(
                             val fraction = DockDragLogic.fractionAt(currentX, size.width.toFloat(), count)
                             scope.launch { indicatorSlot.snapTo(fraction) }
                             if (initialHover != startSlot) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                triggerDockTick()
                             }
                         },
                         onDragEnd = {
@@ -277,6 +293,9 @@ internal fun LiquidGlassDock(
                             tracker.resetTracking()
                             totalDrag = 0f
                             if (commitSlot != null) {
+                                if (commitSlot != lastHovered) {
+                                    triggerDockTick()
+                                }
                                 latestOnSelectTab(destinations[commitSlot].route)
                             } else {
                                 scope.launch {
@@ -318,7 +337,7 @@ internal fun LiquidGlassDock(
                         if (hovered != lastHovered) {
                             lastHovered = hovered
                             hoveredSlot = hovered
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            triggerDockTick()
                         }
                     }
                 },
@@ -328,8 +347,8 @@ internal fun LiquidGlassDock(
             val trackWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
             val trackHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
             val slotWidthPx = trackWidthPx / slotCount
-            val insetPx = with(density) { 4.dp.toPx() }
-            val pillHeight = 44.dp
+            val insetPx = with(density) { 5.dp.toPx() }
+            val pillHeight = 54.dp
             val pillHeightPx = with(density) { pillHeight.toPx() }
             val pillWidthPx = (slotWidthPx - insetPx * 2f).coerceAtLeast(with(density) { 48.dp.toPx() })
             val pillWidthDp = with(density) { pillWidthPx.toDp() }
@@ -364,7 +383,12 @@ internal fun LiquidGlassDock(
                         destination = destination,
                         selected = isVisuallySelected,
                         showUpdateDot = destination == Destination.MINE && hasUpdate,
-                        onClick = { onSelectTab(destination.route) },
+                        onClick = {
+                            if (index != selectedIndex) {
+                                triggerDockTick()
+                            }
+                            onSelectTab(destination.route)
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
@@ -552,7 +576,7 @@ private fun DockTabItem(
         label = "dockIconTint",
     )
     val iconScale = animateFloatAsState(
-        targetValue = if (selected) 1.06f else 1.0f,
+        targetValue = if (selected) 1.04f else 1.0f,
         animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
         label = "dockIconScale",
     )
@@ -569,32 +593,45 @@ private fun DockTabItem(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier.size(40.dp),
-            contentAlignment = Alignment.Center,
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
         ) {
-            Icon(
-                imageVector = destination.icon,
-                contentDescription = destination.label,
-                tint = tint,
-                modifier = Modifier
-                    .size(23.dp)
-                    .graphicsLayer {
-                        val s = iconScale.value
-                        scaleX = s
-                        scaleY = s
-                    },
-            )
-            if (showUpdateDot) {
-                Box(
-                    Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 1.dp, y = (-1).dp)
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(colors.danger),
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = destination.icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier
+                        .size(22.dp)
+                        .graphicsLayer {
+                            val s = iconScale.value
+                            scaleX = s
+                            scaleY = s
+                        },
                 )
+                if (showUpdateDot) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 3.dp, y = (-2).dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(colors.danger),
+                    )
+                }
             }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = destination.label,
+                color = tint,
+                fontSize = 11.sp,
+                lineHeight = 13.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

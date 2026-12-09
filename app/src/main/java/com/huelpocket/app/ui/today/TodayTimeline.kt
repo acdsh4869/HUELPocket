@@ -86,6 +86,57 @@ object TodayTimeline {
     const val MAX_GAP_DP = 44f
 
     /**
+     * 取一段**固定长度**的静态切片（首页卡片不再内滑，只露 [maxCount] 条）。
+     *
+     * 选取规则：
+     * - 列表本身不超过 [maxCount] 条：原样返回（避免无谓的复制）；
+     * - 锚点优先「现在」指示节点，其次「进行中」条目，都没有就从第一条开始；
+     * - 锚点尽量居**中**（前留 1 条已结束、后留 1 条接下来）；
+     *   锚点在首位或末位时切片靠边站，不会出现"只有两条"的短切片。
+     *
+     * 切片是连续的（subList），首尾重新封口：首条 `connectTop = false`、
+     * 末条 `connectBottom = false`，中间保持连接 —— 否则截断后的竖线会凭空冒头。
+     */
+    fun compactSlice(
+        items: List<TimelineRenderItem>,
+        maxCount: Int = 3,
+    ): List<TimelineRenderItem> {
+        if (maxCount <= 0) return emptyList()
+        if (items.size <= maxCount) return items
+        val anchor = items.indexOfFirst { it is TimelineRenderItem.NowIndicatorItem }
+            .takeIf { it >= 0 }
+            ?: items.indexOfFirst { it is TimelineRenderItem.EntryItem && it.ongoing }
+                .takeIf { it >= 0 }
+            ?: 0
+        val start = when {
+            anchor == 0 -> 0
+            anchor == items.lastIndex -> (items.size - maxCount).coerceAtLeast(0)
+            else -> (anchor - 1).coerceIn(0, items.size - maxCount)
+        }
+        return items.subList(start, start + maxCount).mapIndexed { index, item ->
+            item.withConnectors(
+                connectTop = if (index == 0) false else true,
+                connectBottom = if (index == maxCount - 1) false else true,
+            )
+        }
+    }
+
+    /** 只改首尾连线标记，其余字段（含 gapAfterMinutes）原样保留。 */
+    private fun TimelineRenderItem.withConnectors(
+        connectTop: Boolean,
+        connectBottom: Boolean,
+    ): TimelineRenderItem = when (this) {
+        is TimelineRenderItem.EntryItem -> copy(
+            connectTop = connectTop,
+            connectBottom = connectBottom,
+        )
+        is TimelineRenderItem.NowIndicatorItem -> copy(
+            connectTop = connectTop,
+            connectBottom = connectBottom,
+        )
+    }
+
+    /**
      * 把课程与专注记录合成一根时间轴。
      *
      * - **空档只画在课与课之间**。早八前、末节课后不画空档：

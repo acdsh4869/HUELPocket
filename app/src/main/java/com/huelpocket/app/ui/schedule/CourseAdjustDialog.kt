@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -45,6 +44,7 @@ import com.huelpocket.app.data.prefs.ScheduleOverrideScope
 import com.huelpocket.app.data.prefs.ScheduleOverrideStore
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.WeekMode
+import com.huelpocket.app.ui.components.LiquidInkSwitch
 
 /**
  * 单次 / 长期调课（含停课）编辑弹窗。
@@ -205,7 +205,7 @@ fun CourseAdjustDialog(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    Switch(checked = canceled, onCheckedChange = { canceled = it })
+                    LiquidInkSwitch(checked = canceled, onCheckedChange = { canceled = it })
                 }
 
                 // 停课时隐藏时间/教室输入：直接确认就是停课
@@ -288,7 +288,7 @@ fun CourseAdjustDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Switch(checked = remapWeeks, onCheckedChange = { remapWeeks = it })
+                            LiquidInkSwitch(checked = remapWeeks, onCheckedChange = { remapWeeks = it })
                         }
                         if (remapWeeks) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

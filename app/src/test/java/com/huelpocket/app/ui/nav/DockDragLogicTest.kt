@@ -82,4 +82,18 @@ class DockDragLogicTest {
         )
         assertNull("已在最左格向左甩不应触发切页", edgeFling)
     }
+
+    @Test
+    fun `bottom dock destinations match ordered four titles`() {
+        assertEquals(
+            "底部导航栏四个标题与顺序必须为 课表/学习/生活/设置",
+            listOf("课表", "学习", "生活", "设置"),
+            Destination.entries.map { it.label },
+        )
+        assertEquals(
+            "底部导航栏四个路由顺序必须依次对应 课表/学习/生活/设置",
+            listOf(AppRoutes.SCHEDULE, AppRoutes.STUDY, AppRoutes.LIFE, AppRoutes.MINE),
+            Destination.entries.map { it.route },
+        )
+    }
 }

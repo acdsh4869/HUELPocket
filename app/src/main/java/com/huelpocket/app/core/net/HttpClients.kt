@@ -81,16 +81,30 @@ object HttpClients {
         }
     }
 
-    private fun builder(minIntervalMs: Long) = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .writeTimeout(20, TimeUnit.SECONDS)
-        .retryOnConnectionFailure(true)
+    private fun builder(minIntervalMs: Long) = base.newBuilder()
         // HUEL 教务系统需要禁用系统代理（等价于 Python 的 trust_env=False）
         .proxy(java.net.Proxy.NO_PROXY)
         .addInterceptor(HeaderInterceptor())
         .addInterceptor(RateLimitInterceptor(minIntervalMs))
         .apply { if (BuildConfig.DEBUG) addInterceptor(SafeLogInterceptor()) }
+
+    /**
+     * 共享底座 client：只有超时、重试与**连接池 / 线程池**。
+     *
+     * 每个上游系统仍从 `base.newBuilder()` 派生自己的实例（独立 CookieJar / 拦截器），
+     * 但 `Dispatcher` 与 `ConnectionPool` 是**同一份**：
+     * 4 个 client 不再各自养一个无上限线程池和 5 个空闲连接，
+     * 后台切前台时的线程数 / socket 数明显下降。
+     */
+    internal val base: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(5, 3, TimeUnit.MINUTES))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(25, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
 
     /**
      * 正方教务：需要禁用系统代理。

@@ -53,6 +53,7 @@ import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.RandomPrompts
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
 import com.huelpocket.app.ui.components.rememberIsResumed
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -115,6 +116,9 @@ fun PromptStandaloneScreen(
     // 与主题页同一个问题：退场淡出期间本页仍在组合树里、还绘制在上层，
     // 那 700ms 内点一下会命中早已看不见的按钮。
     val isResumed = rememberIsResumed()
+    // 「开始」前先过闹钟权限闸门：没通知/精准闹钟权限就地弹场景化弹窗，
+    // 不跳页、不打断输入
+    val alarmGate = rememberAlarmPermissionGate()
 
     // ── 输入框状态 ──────────────────────────────────────────────────
     //
@@ -448,11 +452,15 @@ fun PromptStandaloneScreen(
                                         if (!isResumed) return@Button
                                         invalid = false
                                         val (dur, config) = parsed
-                                        vm.saveRandomPrompts(config)
-                                        // 先选科目再真的开始：科目是每段会话的选择，不是全局设置
-                                        pendingConfig = config
-                                        pendingReplace = false
-                                        pickerFor = dur
+                                        // 真正开跑前过闹钟权限闸门：缺权限就地弹窗，
+                                        // 选科目抽屉与冲突弹窗一律延后到权限处理完之后
+                                        alarmGate.runWithPermission {
+                                            vm.saveRandomPrompts(config)
+                                            // 先选科目再真的开始：科目是每段会话的选择，不是全局设置
+                                            pendingConfig = config
+                                            pendingReplace = false
+                                            pickerFor = dur
+                                        }
                                     },
                                     modifier = Modifier.weight(1f),
                                 ) { Text("开始") }
