@@ -160,6 +160,24 @@ class ScenePermissionDialogTest {
         )
     }
 
+    // ── shouldShowSceneStatusDot：右上角状态圆点只在相机场景出现 ──────
+
+    @Test
+    fun statusDot_shownForCameraScene() {
+        assertTrue(
+            "相机弹窗应显示右上角状态圆点",
+            shouldShowSceneStatusDot(PermissionScene.CAMERA),
+        )
+    }
+
+    @Test
+    fun statusDot_hiddenForAlarmScene() {
+        assertFalse(
+            "闹钟弹窗不应显示右上角状态圆点",
+            shouldShowSceneStatusDot(PermissionScene.ALARM),
+        )
+    }
+
     // ── resolveAlarmGateAction ─────────────────────────────────────────
 
     @Test

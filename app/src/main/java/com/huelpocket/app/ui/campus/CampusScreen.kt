@@ -1,10 +1,20 @@
 package com.huelpocket.app.ui.campus
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,11 +41,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +68,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +92,39 @@ import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/**
+ * 意见反馈的收件邮箱。
+ *
+ * 写成常量而不是散在 UI 里的字符串：单测可以直接校对，避免手误改错一个字而没人发现。
+ */
+internal const val FEEDBACK_EMAIL = "vin985@qq.com"
+
+/** 反馈邮件的主题：带版本号，收到的邮件一眼能看出用户在用哪一版。 */
+internal fun feedbackEmailSubject(version: String): String =
+    if (version.isBlank()) "[HUELPocket 反馈]" else "[HUELPocket 反馈] v$version"
+
+/**
+ * 拉起系统邮件客户端写反馈；没有邮件应用就退化成「复制邮箱 + Toast」。
+ *
+ * 先 `ACTION_SENDTO` + `mailto:`（只匹配真正的邮件应用，不会把微信/QQ 拉进候选），
+ * 任何失败都兵不动弹，绝不闪退。
+ */
+internal fun openFeedbackEmail(context: Context, version: String) {
+    val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$FEEDBACK_EMAIL")).apply {
+        putExtra(Intent.EXTRA_SUBJECT, feedbackEmailSubject(version))
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    }
+    val launched = runCatching { context.startActivity(intent) }.isSuccess
+    if (launched) return
+
+    // 兵不动弹：没有邮件应用 / 拉起失败 → 邮箱落剪贴板，用户自己粘到任意客户端
+    runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("反馈邮箱", FEEDBACK_EMAIL))
+    }
+    Toast.makeText(context, "已复制反馈邮箱：$FEEDBACK_EMAIL", Toast.LENGTH_SHORT).show()
+}
 
 /**
  * 「设置」页：分组入口页（标题 + 版本胶囊 / 账号 / 外观与课表双列 / 系统与通用）。
@@ -343,6 +389,14 @@ fun CampusScreen(
                 "学习记录备份",
                 "导出或恢复本地专注记录（更新与换机不丢）",
                 { showBackupDialog = true },
+            )
+            EntryDivider()
+            // 意见反馈：邮件客户端拉不起来就退化成复制邮箱，保证总有出路
+            Entry(
+                Icons.Outlined.MailOutline,
+                "意见反馈",
+                "联系开发者 · $FEEDBACK_EMAIL",
+                { openFeedbackEmail(context, currentVersion) },
             )
             EntryDivider()
             Entry(Icons.Filled.Info, "关于", "版本、致谢与非官方声明", onOpenAbout)
@@ -626,6 +680,9 @@ private fun UpdateCheckDialog(
     val context = LocalContext.current
     val release by UpdateCenter.release.collectAsState(initial = null)
     val phase by UpdateCenter.phase.collectAsState(initial = UpdateCenter.Phase.Idle)
+    // 更新说明默认折叠：大段日志默认展开会把弹窗撑成阅读器，反而遮住了「下载」按钮。
+    // 按 release 版本重置，切换查到的版本时自动回到折叠态。
+    var notesExpanded by remember(release?.version) { mutableStateOf(false) }
 
     // 弹窗判断不受「不再提醒」影响：进来了就把当前最新版说完，红点是否还亮由入口条自己管。
     val hasNew = AppUpdate.shouldShowDot(current, release?.version, muted = null)
@@ -667,12 +724,6 @@ private fun UpdateCheckDialog(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = AppUpdate.summarizeNotes(r.notes)
-                                .ifBlank { "（这次 release 没写更新说明）" },
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Text(
                             text = if (mirror != null) {
                                 "蓝奏云为国内下载镜像；如无法打开，可改用 GitHub。"
                             } else {
@@ -680,6 +731,12 @@ private fun UpdateCheckDialog(
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        CollapsibleReleaseNotes(
+                            notes = AppUpdate.summarizeNotes(r.notes),
+                            expanded = notesExpanded,
+                            onToggle = { notesExpanded = !notesExpanded },
                         )
                         Spacer(Modifier.height(14.dp))
                         // 两个入口在内容区上下排列、铺满宽度，不与底部「不再提醒 / 关闭」挤一行
@@ -717,6 +774,16 @@ private fun UpdateCheckDialog(
                             "当前已是最新版本 v$current",
                             style = MaterialTheme.typography.bodyMedium,
                         )
+                        // 已是最新版也允许回看本版更新说明（默认折叠）
+                        val latestNotes = AppUpdate.summarizeNotes(release!!.notes)
+                        if (latestNotes.isNotBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            CollapsibleReleaseNotes(
+                                notes = latestNotes,
+                                expanded = notesExpanded,
+                                onToggle = { notesExpanded = !notesExpanded },
+                            )
+                        }
                         Spacer(Modifier.height(24.dp))
                     }
 
@@ -765,4 +832,69 @@ private fun UpdateCheckDialog(
             }
         },
     )
+}
+
+/**
+ * 可折叠的更新说明块（默认折叠）。
+ *
+ * 顶部一行「查看更新说明 / 收起更新说明」触发区 + 旋转箭头，展开后才是正文。
+ * 有新版和「已是最新」两个分支共用同一套组件，字号/颜色/间距完全一致。
+ */
+@Composable
+private fun CollapsibleReleaseNotes(
+    notes: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val arrowRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 220),
+        label = "releaseNotesArrow",
+    )
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onToggle)
+                .padding(vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = if (expanded) "收起更新说明" else "查看更新说明",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .size(20.dp)
+                    .rotate(arrowRotation),
+            )
+        }
+        AnimatedVisibility(
+            visible = expanded,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .padding(12.dp),
+            ) {
+                Text(
+                    text = notes.ifBlank { "（这次发布未填写更新说明）" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
 }

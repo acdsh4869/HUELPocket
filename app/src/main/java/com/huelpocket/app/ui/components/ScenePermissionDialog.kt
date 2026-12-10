@@ -12,8 +12,13 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -57,6 +62,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
@@ -77,9 +83,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.reminder.ReminderNotifications
+import com.huelpocket.app.ui.today.resolveNowAccentColor
 import com.huelpocket.glassui.GlassLevel
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * 权限弹窗的两种「拟物场景」——外形轮廓与图标跟着场景走，文案规则也跟着场景走。
@@ -157,6 +166,15 @@ internal fun resolveScenePermissionCopy(
         )
     }
 }
+
+/**
+ * 弹窗右上角状态圆点是否显示。
+ *
+ * 只有相机场景（扫码入馆 / 扫码洗衣）用这枚圆点暗示「取景器正在待命」；
+ * 闹钟场景右上角保持干净，视觉重点交给表盘与指针本身。
+ */
+internal fun shouldShowSceneStatusDot(scene: PermissionScene): Boolean =
+    scene == PermissionScene.CAMERA
 
 /**
  * 「永久拒绝」判定：问过、系统不再给理由框、当前又没授权 → 只能去设置。
@@ -276,14 +294,26 @@ fun ScenePermissionDialog(
                 shadow = true,
             ) {
                 Box(Modifier.fillMaxWidth()) {
-                    Canvas(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 16.dp, end = 16.dp)
-                            .size(13.dp),
-                    ) {
-                        drawCircle(color = primary.copy(alpha = 0.25f), radius = 6.5.dp.toPx())
-                        drawCircle(color = primary, radius = 3.dp.toPx())
+                    // 状态圆点只在相机场景出现；颜色复用首页时间轴「现在」节点的对撞强调色，
+                    // 随深浅主题与 12 套配色自动适配（不写死色值）。
+                    if (shouldShowSceneStatusDot(scene)) {
+                        val tertiary = MaterialTheme.colorScheme.tertiary
+                        val surface = MaterialTheme.colorScheme.surface
+                        val indicatorColor = remember(primary, tertiary, surface) {
+                            resolveNowAccentColor(primary = primary, tertiary = tertiary, surface = surface)
+                        }
+                        Canvas(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 16.dp, end = 16.dp)
+                                .size(13.dp),
+                        ) {
+                            drawCircle(
+                                color = indicatorColor.copy(alpha = 0.25f),
+                                radius = 6.5.dp.toPx(),
+                            )
+                            drawCircle(color = indicatorColor, radius = 3.dp.toPx())
+                        }
                     }
 
                     Column(
@@ -302,7 +332,10 @@ fun ScenePermissionDialog(
                             SceneGlyph(
                                 scene = scene,
                                 color = primary,
-                                modifier = Modifier.size(24.dp),
+                                // 闹钟表盘细节更多（刻度 / 双针 / 轴心），给稍大的画布才不糊
+                                modifier = Modifier.size(
+                                    if (scene == PermissionScene.ALARM) 26.dp else 24.dp,
+                                ),
                             )
                         }
 
@@ -476,6 +509,23 @@ private fun BoxScope.Silhouette(
 /** 24.dp 线性场景图标（1.9.dp 圆头描边），路径与 HTML 规范里的 SVG 1:1 对应。 */
 @Composable
 private fun SceneGlyph(scene: PermissionScene, color: Color, modifier: Modifier = Modifier) {
+    // 只有闹钟场景跑极轻柔的指针微动；相机场景不启动任何无限动画（省电、省重组）。
+    val swayDeg = if (scene == PermissionScene.ALARM) {
+        val transition = rememberInfiniteTransition(label = "alarmHandSway")
+        val sway by transition.animateFloat(
+            initialValue = -5f,
+            targetValue = 5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "alarmHandSwayDegrees",
+        )
+        sway
+    } else {
+        0f
+    }
+
     Canvas(modifier) {
         val s = size.minDimension / 24f
         val stroke = Stroke(
@@ -506,42 +556,106 @@ private fun SceneGlyph(scene: PermissionScene, color: Color, modifier: Modifier 
                     drawCircle(color, radius = 4f, center = Offset(12f, 13f), style = stroke)
                 }
 
-                PermissionScene.ALARM -> {
-                    drawCircle(color, radius = 7.5f, center = Offset(12f, 13f), style = stroke)
-                    // M12 9.5V13l2.2 1.4 —— 指针
-                    drawLine(
-                        color,
-                        start = Offset(12f, 9.5f),
-                        end = Offset(12f, 13f),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color,
-                        start = Offset(12f, 13f),
-                        end = Offset(14.2f, 14.4f),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round,
-                    )
-                    // M5 3.5 2.5 6 / m21.5 6-2.5-2.5 —— 双铃锤
-                    drawLine(
-                        color,
-                        start = Offset(5f, 3.5f),
-                        end = Offset(2.5f, 6f),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round,
-                    )
-                    drawLine(
-                        color,
-                        start = Offset(21.5f, 6f),
-                        end = Offset(19f, 3.5f),
-                        strokeWidth = stroke.width,
-                        cap = StrokeCap.Round,
-                    )
-                }
+                PermissionScene.ALARM -> AlarmGlyph(color = color, stroke = stroke, swayDeg = swayDeg)
             }
         }
     }
+}
+
+/**
+ * 闹钟表盘：圆圈 + 12/3/6/9 微刻度 + 双铃锤 + 双小脚 + 时/分针 + 轴心。
+ *
+ * 全部颜色都来自传入的 [color]（含 alpha），不写死任何色值。
+ * 坐标系固定为 24f×24f，外层 Canvas 负责缩放。
+ */
+private fun DrawScope.AlarmGlyph(color: Color, stroke: Stroke, swayDeg: Float) {
+    val center = Offset(12f, 13f)
+    val tickColor = color.copy(alpha = 0.52f)
+
+    // 表盘圆圈：细净圆润描边
+    drawCircle(color, radius = 7.6f, center = center, style = stroke)
+
+    // 12 / 3 / 6 / 9 四个方向精致微刻度（位于表盘圆环内缘，避免被外圈描边遮挡）
+    val tickOuter = 6.35f
+    val tickInner = 5.25f
+    listOf(0f, 90f, 180f, 270f).forEach { degrees ->
+        val rad = Math.toRadians(degrees.toDouble())
+        val cosRad = cos(rad).toFloat()
+        val sinRad = sin(rad).toFloat()
+        val outer = Offset(center.x + cosRad * tickOuter, center.y + sinRad * tickOuter)
+        val inner = Offset(
+            center.x + cosRad * tickInner,
+            center.y + sinRad * tickInner,
+        )
+        drawLine(
+            color = tickColor,
+            start = inner,
+            end = outer,
+            strokeWidth = stroke.width * 0.48f,
+            cap = StrokeCap.Round,
+        )
+    }
+
+    // 双铃锤：左上 / 右上精致短斜线
+    drawLine(
+        color = color,
+        start = Offset(5.4f, 3.4f),
+        end = Offset(2.6f, 6.0f),
+        strokeWidth = stroke.width,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = color,
+        start = Offset(18.6f, 3.4f),
+        end = Offset(21.4f, 6.0f),
+        strokeWidth = stroke.width,
+        cap = StrokeCap.Round,
+    )
+
+    // 底部极细双小脚短线
+    drawLine(
+        color = color,
+        start = Offset(7.4f, 19.4f),
+        end = Offset(5.6f, 21.6f),
+        strokeWidth = stroke.width * 0.75f,
+        cap = StrokeCap.Round,
+    )
+    drawLine(
+        color = color,
+        start = Offset(16.6f, 19.4f),
+        end = Offset(18.4f, 21.6f),
+        strokeWidth = stroke.width * 0.75f,
+        cap = StrokeCap.Round,
+    )
+
+    // 时针：较短略粗，指向约 10 点方向（-145°）
+    val hourRad = Math.toRadians(-145.0)
+    drawLine(
+        color = color,
+        start = center,
+        end = Offset(
+            center.x + cos(hourRad).toFloat() * 3.5f,
+            center.y + sin(hourRad).toFloat() * 3.5f,
+        ),
+        strokeWidth = stroke.width * 1.1f,
+        cap = StrokeCap.Round,
+    )
+
+    // 分针：较长偏细，指向约 2 点方向（-35° + 微动）
+    val minuteRad = Math.toRadians((-35f + swayDeg).toDouble())
+    drawLine(
+        color = color,
+        start = center,
+        end = Offset(
+            center.x + cos(minuteRad).toFloat() * 5.1f,
+            center.y + sin(minuteRad).toFloat() * 5.1f,
+        ),
+        strokeWidth = stroke.width * 0.8f,
+        cap = StrokeCap.Round,
+    )
+
+    // 中心轴心实心小圆点，衔接两针
+    drawCircle(color = color, radius = 1.15f, center = center)
 }
 
 /** 等宽胶囊按钮：按压 0.96 回弹，与首页 Bento 卡的手感一致。 */

@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.components.rememberCameraPermissionGate
 import com.huelpocket.app.ui.library.LibraryScreen
 import com.huelpocket.app.ui.nav.LocalDockClearance
@@ -88,7 +89,8 @@ fun StudyScreen() {
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp)
             .padding(bottom = LocalDockClearance.current),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        // 分组标题 SectionGroupTitle 自己带上下间距，外层不再叠加 spacedBy，
+        // 否则「学习」标题与卡片之间会出现双倍留白。
     ) {
         Text(
             text = "学习",
@@ -96,6 +98,8 @@ fun StudyScreen() {
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
         )
+
+        SectionGroupTitle("教务系统", topPadding = 12.dp)
 
         // 教务系统卡片：顶部横向大梁（图标 + 标题 + 进入胶囊 + 功能标签条）
         GlassCard(
@@ -149,6 +153,7 @@ fun StudyScreen() {
         }
 
         // 图书馆左右双列卡片（延续液态玻璃底色，不用高饱和纯蓝块）
+        SectionGroupTitle("图书馆")
         Row(
             modifier = Modifier
                 .fillMaxWidth()

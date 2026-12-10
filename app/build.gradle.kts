@@ -36,11 +36,11 @@ android {
         applicationId = "com.huelpocket.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 96
+        versionCode = 97
         // 版本号从 0.1.0 重新起算（fork 残留的 0.33.x 与上游脱钩）；
         // ⚠️ 升级判断只认 versionCode（Android 的规则），versionName 是给人看的；
         // 每次发版 versionCode 必须 +1。versionCode 归零后旧包（97+）无法覆盖安装，需卸载重装。
-        versionName = "0.17.0"
+        versionName = "0.17.1"
 
         // 瘦身：本应用无 JNI 业务代码，minSdk = 31（Android 12+ 全是 64 位设备），
         // 只打 arm64-v8a 一份 so，直接省掉约一半的第三方 native 体积；中文资源全量保留。
@@ -76,15 +76,22 @@ android {
                 signingConfig = signingConfigs.getByName("huelpocket")
             }
         }
-        // 日常真机自测用的 R8 包：压缩/混淆口径与 release 完全一致，
-        // 但用 debug 签名 —— 这样 `adb install -r` 能直接覆盖已装的 debug 包，
-        // 不清数据、不用卸载重登，等于「debug 的便利 + release 的体积与性能」。
+        // 日常真机自测用的 R8 包：压缩/混淆口径与 release 完全一致。
+        //
+        // 签名策略：本机存在 keystore.properties 时**复用正式 huelpocket 签名** ——
+        // 否则自测包与 GitHub 正式包签名不一致，`adb install -r` 会因签名冲突被系统拒绝，
+        // 只能卸载重装（清数据、重新登录）。无私钥环境（CI / 他人机器）再回退 debug 签名，
+        // 保证这条构建链路在任何机器上都能跑通。
         create("staging") {
             initWith(getByName("release"))
             isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("huelpocket")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             matchingFallbacks += listOf("release", "debug")
         }
     }
