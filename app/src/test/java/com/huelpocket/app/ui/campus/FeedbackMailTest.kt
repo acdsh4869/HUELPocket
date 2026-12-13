@@ -38,4 +38,18 @@ class FeedbackMailTest {
             feedbackEmailSubject("   "),
         )
     }
+
+    @Test
+    fun copiedMessage_includesDeveloperInbox() {
+        assertEquals(
+            "复制成功提示应展示完整反馈邮箱",
+            "已复制反馈邮箱：vin985@qq.com",
+            feedbackEmailCopiedMessage(copied = true),
+        )
+        assertEquals(
+            "复制失败兜底提示也应保留邮箱便于手动输入",
+            "复制失败，请手动记录：vin985@qq.com",
+            feedbackEmailCopiedMessage(copied = false),
+        )
+    }
 }

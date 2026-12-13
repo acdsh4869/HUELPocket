@@ -1,6 +1,7 @@
 package com.huelpocket.app.ui.web
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -234,5 +235,46 @@ class EmbeddedWebViewUrlActionTest {
             WebUrlAction.LaunchExternal(appLabel = null),
             action,
         )
+    }
+
+    // ── 主文档 HTTP 5xx 识别与友好错误文案 ──────────────────────────────
+
+    @Test
+    fun `HTTP 5xx 识别为服务端故障且不误伤 2xx 与 4xx`() {
+        assertTrue("HTTP 500 应识别为服务端故障", isServerErrorHttpStatus(500))
+        assertTrue("HTTP 502 Bad Gateway 应识别为服务端故障", isServerErrorHttpStatus(502))
+        assertTrue("HTTP 503 应识别为服务端故障", isServerErrorHttpStatus(503))
+        assertTrue("HTTP 504 应识别为服务端故障", isServerErrorHttpStatus(504))
+        assertTrue("HTTP 599 上界应识别为服务端故障", isServerErrorHttpStatus(599))
+        assertFalse("HTTP 200 不得识别为服务端故障", isServerErrorHttpStatus(200))
+        assertFalse("HTTP 404 不得识别为服务端故障", isServerErrorHttpStatus(404))
+        assertFalse("HTTP 499 不得识别为服务端故障", isServerErrorHttpStatus(499))
+        assertFalse("HTTP 600 越界不得识别为服务端故障", isServerErrorHttpStatus(600))
+    }
+
+    @Test
+    fun `命中 HTTP 502 时返回学校服务器暂时不可用文案，无 HTTP 错误时保留默认文案`() {
+        val (title502, hint502) = resolveWebFailureCopy(
+            httpErrorStatus = 502,
+            defaultTitle = "页面加载失败",
+            defaultHint = "默认提示",
+        )
+        assertEquals(
+            "502 标题应标明学校服务器暂时不可用及状态码",
+            "学校服务器暂时不可用（HTTP 502）",
+            title502,
+        )
+        assertTrue(
+            "502 说明应明确提示并非本应用异常",
+            hint502.contains("并非本应用异常"),
+        )
+
+        val (defaultTitle, defaultHint) = resolveWebFailureCopy(
+            httpErrorStatus = null,
+            defaultTitle = "页面加载失败",
+            defaultHint = "请检查网络",
+        )
+        assertEquals("无 HTTP 错误码时应保持默认标题", "页面加载失败", defaultTitle)
+        assertEquals("无 HTTP 错误码时应保持默认说明", "请检查网络", defaultHint)
     }
 }

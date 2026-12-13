@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Restore
@@ -36,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.huelpocket.app.core.ScheduleText
 import com.huelpocket.app.data.prefs.ScheduleOverride
@@ -45,6 +43,8 @@ import com.huelpocket.app.data.prefs.ScheduleOverrideStore
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.WeekMode
 import com.huelpocket.app.ui.components.LiquidInkSwitch
+import com.huelpocket.app.ui.components.RangeWheelPickerSheet
+import com.huelpocket.app.ui.components.WheelValueTile
 
 /**
  * 单次 / 长期调课（含停课）编辑弹窗。
@@ -96,11 +96,12 @@ fun CourseAdjustDialog(
         mutableStateOf(!existingNewWeeks.isNullOrEmpty())
     }
     var weekFrom by remember(session.id, existingLongOverride?.id) {
-        mutableStateOf((existingNewWeeks?.firstOrNull() ?: firstWeek).toString())
+        mutableIntStateOf((existingNewWeeks?.firstOrNull() ?: firstWeek).coerceIn(firstWeek, lastWeek))
     }
     var weekTo by remember(session.id, existingLongOverride?.id) {
-        mutableStateOf((existingNewWeeks?.lastOrNull() ?: lastWeek).toString())
+        mutableIntStateOf((existingNewWeeks?.lastOrNull() ?: lastWeek).coerceIn(firstWeek, lastWeek))
     }
+    var showWeekPicker by remember { mutableStateOf(false) }
     var weekMode by remember(session.id, existingLongOverride?.id) {
         mutableStateOf(
             // 只有「多周」才可能是单/双周序列：单周重映射时比对 ODD/EVEN 会永远不相等，
@@ -118,11 +119,9 @@ fun CourseAdjustDialog(
         )
     }
 
-    val from = weekFrom.toIntOrNull()
-    val to = weekTo.toIntOrNull()
-    val rangeOk = from != null && to != null && from <= to
+    val rangeOk = weekFrom <= weekTo
     val remapped = if (rangeOk) {
-        weekMode.filter(weeks.filter { it >= from!! && it <= to!! })
+        weekMode.filter(weeks.filter { it >= weekFrom && it <= weekTo })
     } else {
         emptyList()
     }
@@ -300,13 +299,13 @@ fun CourseAdjustDialog(
                                     )
                                 }
                             }
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                WeekNumberField("从", weekFrom, Modifier.weight(1f)) { weekFrom = it }
-                                WeekNumberField("到", weekTo, Modifier.weight(1f)) { weekTo = it }
-                            }
+                            WheelValueTile(
+                                label = "周次范围",
+                                valueText = if (weekFrom == weekTo) "第 $weekFrom 周" else "第 $weekFrom – $weekTo 周",
+                                supportingText = "滚动选择",
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { showWeekPicker = true },
+                            )
                             Text(
                                 text = if (!rangeOk) {
                                     "周次范围不对"
@@ -382,6 +381,26 @@ fun CourseAdjustDialog(
             TextButton(onClick = onDismiss) { Text("取消") }
         },
     )
+
+    if (showWeekPicker) {
+        RangeWheelPickerSheet(
+            title = "周次范围",
+            leftLabel = "起始周",
+            rightLabel = "结束周",
+            initialMin = weekFrom,
+            initialMax = weekTo,
+            minBound = firstWeek,
+            maxBound = lastWeek,
+            unit = "周",
+            subtitle = { lo, hi -> if (lo == hi) "仅第 $lo 周" else "第 $lo 周至第 $hi 周" },
+            onDismiss = { showWeekPicker = false },
+            onConfirm = { lo, hi ->
+                weekFrom = lo
+                weekTo = hi
+                showWeekPicker = false
+            },
+        )
+    }
 }
 
 /**
@@ -506,22 +525,5 @@ private fun FieldLabel(text: String) {
         text = text,
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
-    )
-}
-
-@Composable
-private fun WeekNumberField(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onChange: (String) -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { raw -> onChange(raw.filter(Char::isDigit).take(2)) },
-        label = { Text("$label 第几周") },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = modifier,
     )
 }

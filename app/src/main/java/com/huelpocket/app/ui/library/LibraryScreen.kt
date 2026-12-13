@@ -52,6 +52,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.QrScannerScreen
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
+import com.huelpocket.app.ui.web.WebCookiePersistence
+import com.huelpocket.app.ui.web.resolveLibraryStartUrl
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
@@ -118,19 +120,41 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
         view == LibraryTabView.Appointment.name -> {
             var seatRestartKey by remember { mutableStateOf(0) }
             var authExpired by remember { mutableStateOf(false) }
+            // 优先复用持久化的超星会话直达预约页；若服务端已踢过期（跳微信 OAuth），
+            // 自动静默回落一次 CAS 登录链（持久化 CAS TGC 或顶部一键填入可秒恢复）。
+            var entryUrl by remember {
+                mutableStateOf(
+                    resolveLibraryStartUrl(
+                        hasChaoxingSession = WebCookiePersistence.hasChaoxingSession(),
+                        seatEntryUrl = SEAT_ENTRY_URL,
+                        casLoginUrl = LIBRARY_CAS_URL,
+                    ),
+                )
+            }
+            var casFallbackUsed by remember { mutableStateOf(entryUrl == LIBRARY_CAS_URL) }
 
             Box(Modifier.fillMaxSize()) {
                 EmbeddedWebViewScreen(
                     title = "预约座位",
-                    url = LIBRARY_CAS_URL,
-                    targetUrlAfterLogin = SEAT_ENTRY_URL,
+                    url = entryUrl,
+                    poolKey = "library_seat",
+                    targetUrlAfterLogin = if (entryUrl == LIBRARY_CAS_URL) SEAT_ENTRY_URL else null,
                     landingUrlMarkers = LIBRARY_LANDING_MARKERS,
                     rejumpUrlMarkers = listOf("i.mooc.chaoxing.com/space", "passport"),
                     externalRestartKey = seatRestartKey,
                     onPageFinished = { _, url ->
                         when {
-                            // 微信 OAuth = 超星会话没建立成功 → 提示重走 CAS
-                            isWechatOAuth(url) -> { authExpired = true }
+                            // 微信 OAuth = 超星会话失效：若此前走的是直达快捷路，先自动回落 CAS 认证链
+                            isWechatOAuth(url) -> {
+                                if (!casFallbackUsed) {
+                                    casFallbackUsed = true
+                                    entryUrl = LIBRARY_CAS_URL
+                                    authExpired = false
+                                    seatRestartKey++
+                                } else {
+                                    authExpired = true
+                                }
+                            }
                             // 个人中心/登录页：target 机制会自动再跳一次预约入口
                             url != null && PERSONAL_CENTER_MARKERS.any { url.contains(it, true) } -> {
                                 authExpired = false
@@ -164,6 +188,8 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
                             GlassButton(
                                 onClick = {
                                     authExpired = false
+                                    entryUrl = LIBRARY_CAS_URL
+                                    casFallbackUsed = true
                                     seatRestartKey++
                                 },
                                 style = GlassButtonStyle.Prominent,

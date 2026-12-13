@@ -2,6 +2,7 @@ package com.huelpocket.app.core
 
 import android.content.Context
 import com.huelpocket.app.data.auth.AuthRepository
+import com.huelpocket.app.data.auth.CampusCredentialVault
 import com.huelpocket.app.data.auth.RefreshCredentialVault
 import com.huelpocket.app.data.auth.ZhengFangClient
 import com.huelpocket.app.data.auth.TokenStore
@@ -162,6 +163,9 @@ object AppGraph {
 
     /** 302 会话失效时的静默续登凭证；只保存在本机加密文件中 */
     val refreshCredentialVault: RefreshCredentialVault by lazy { RefreshCredentialVault(appContext) }
+
+    /** 统一身份认证（图书馆 CAS / 校园缴费）本机加密凭证；供 WebView 一键填入 */
+    val campusCredentialVault: CampusCredentialVault by lazy { CampusCredentialVault(appContext) }
 
     val cardCredentialVault: com.huelpocket.app.data.ecard.CardCredentialVault by lazy {
         com.huelpocket.app.data.ecard.CardCredentialVault(appContext)

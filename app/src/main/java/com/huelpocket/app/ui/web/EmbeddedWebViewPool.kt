@@ -156,6 +156,19 @@ internal object EmbeddedWebViewPool {
     }
 
     /**
+     * 仅当池内当前实例仍是 [expectedView] 时才淘汰，防止旧页面 dispose 误伤新一代实例。
+     * 用于断网 / HTTP 5xx / 超时 / 白屏等失败态退出：不把坏页面留在复用池里。
+     */
+    fun evictIfMatches(key: String, expectedView: WebView) {
+        val pooled = webViews[key]
+        if (pooled === expectedView) {
+            evict(key)
+        } else {
+            (expectedView.parent as? ViewGroup)?.removeView(expectedView)
+        }
+    }
+
+    /**
      * 只回收**空闲**（不在任何页面展示）的 WebView，给系统内存让路。
      *
      * 安全边界：

@@ -53,24 +53,97 @@ import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.RandomPrompts
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.RangeWheelPickerSheet
+import com.huelpocket.app.ui.components.SingleWheelPickerSheet
+import com.huelpocket.app.ui.components.WheelValueTile
+import com.huelpocket.app.ui.components.clampRangePair
 import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
 import com.huelpocket.app.ui.components.rememberIsResumed
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huelpocket.app.focus.PromptPairPreset
-import kotlinx.coroutines.delay
 
 /**
- * 输入防抖落盘窗口。
+ * 随机提示音里「可被用户改」的三个数值字段。
  *
- * 400ms 是「连续删改数字」的典型间隔：打字过程中不写盘，停手就存。
- * 太短会让每个中间态都触发一次 DataStore 写入 + 整个设置页重组；
- * 太长（>1s）则用户改完立刻杀进程会丢值。
+ * 改哪一格就按哪一格的耦合规则收敛（见 [normalizePromptParams]），
+ * 这也是滚轮面板与设置卡片之间的唯一通信协议。
  */
-private const val INPUT_SAVE_DEBOUNCE_MS = 400L
+internal enum class PromptParamField { DURATION, REST, INTERVAL }
+
+/** 随机提示音的四项数值参数（本次时长 / 最短间隔 / 最长间隔 / 微休息）。 */
+internal data class PromptParams(
+    val duration: Int,
+    val minMinutes: Int,
+    val maxMinutes: Int,
+    val restSeconds: Int,
+)
+
+/**
+ * 把一份提示音参数整理成「一定能开跑」的样子。
+ *
+ * 三条硬不变量：`2 <= duration <= MAX_MINUTES`、`1 <= min <= max <= MAX_MINUTES`、
+ * `min <= MAX_MINUTES - 1` 且 `min < duration`（否则时长里一个间隔都放不下，
+ * 老版本遗留的 `duration = 1` 脏数据就是靠这条兜住的）。
+ *
+ * [changed] 决定越界时牺牲哪一端：改时长就下调最短间隔，改间隔就抬高时长。
+ */
+internal fun normalizePromptParams(
+    duration: Int,
+    minMinutes: Int,
+    maxMinutes: Int,
+    restSeconds: Int,
+    changed: PromptParamField,
+): PromptParams {
+    val maxMinutesLimit = RandomPromptConfig.MAX_MINUTES
+    var safeDuration = duration.coerceIn(2, maxMinutesLimit)
+    val safeRest = restSeconds.coerceIn(
+        RandomPromptConfig.MIN_REST_SECONDS,
+        RandomPromptConfig.MAX_REST_SECONDS,
+    )
+
+    // 先把双列区间本身收紧：下限最多 MAX-1，永远给时长留出 1 分钟
+    val (rawLo, rawHi) = clampRangePair(
+        minVal = minMinutes,
+        maxVal = maxMinutes,
+        changedMin = changed != PromptParamField.DURATION,
+        boundsMin = 1,
+        boundsMax = maxMinutesLimit,
+    )
+    var lo = rawLo.coerceIn(1, maxMinutesLimit - 1)
+    var hi = rawHi.coerceIn(lo, maxMinutesLimit)
+
+    when (changed) {
+        PromptParamField.DURATION -> {
+            if (lo >= safeDuration) {
+                lo = (safeDuration - 1).coerceAtLeast(1)
+            }
+            hi = hi.coerceIn(lo, maxMinutesLimit)
+        }
+        PromptParamField.INTERVAL -> {
+            if (safeDuration <= lo) {
+                safeDuration = (lo + 1).coerceAtMost(maxMinutesLimit)
+            }
+        }
+        PromptParamField.REST -> Unit
+    }
+
+    // 收尾自洽：无论上面走了哪条分支，都不允许留下「时长放不下一个间隔」的组合
+    if (safeDuration <= lo) safeDuration = (lo + 1).coerceAtMost(maxMinutesLimit)
+    if (hi < lo) hi = lo
+    if (hi > maxMinutesLimit) hi = maxMinutesLimit
+
+    return PromptParams(
+        duration = safeDuration,
+        minMinutes = lo,
+        maxMinutes = hi,
+        restSeconds = safeRest,
+    )
+}
 
 /**
  * 卡片内边距。三张卡统一用这个值，左右边缘才对得齐。
@@ -120,31 +193,47 @@ fun PromptStandaloneScreen(
     // 不跳页、不打断输入
     val alarmGate = rememberAlarmPermissionGate()
 
-    // ── 输入框状态 ──────────────────────────────────────────────────
+    // ── 滚轮参数状态 ────────────────────────────────────────────────
     //
-    // 每个输入框三件套：草稿 / 是否已被用户改过 / 已落盘的值。
-    //
-    // 「已被改过」这个标记是修复冷启动吞值的关键：DataStore 是异步的，首帧拿到的是
-    // [PromptForm] 的默认值（90/3/8/10），真实值稍后才到。若像以前那样用无 key 的
-    // `remember { mutableStateOf(rp.xxx) }`，首帧的默认值会被锁死，真实值到了也不刷新 ——
-    // force-stop 再进就丢掉用户上次存的值。
-    //
-    // 但反过来“一有外部值就覆盖”也不行：用户正在打字时被 flow 冲掉草稿更糟。
-    // 所以：**用户没动过这个框** → 跟随外部真值；**动过** → 外部不再覆盖。
-    var duration by rememberSaveable { mutableStateOf("") }
-    var rpMin by rememberSaveable { mutableStateOf("") }
-    var rpMax by rememberSaveable { mutableStateOf("") }
-    var rest by rememberSaveable { mutableStateOf("") }
-    var durationDirty by rememberSaveable { mutableStateOf(false) }
-    var rpMinDirty by rememberSaveable { mutableStateOf(false) }
-    var rpMaxDirty by rememberSaveable { mutableStateOf(false) }
-    var restDirty by rememberSaveable { mutableStateOf(false) }
+    // 「paramsDirty」保留冷启动防吞值逻辑：DataStore 是异步的，首帧拿到的是
+    // [PromptForm] 默认值（90/3/8/10），真实值稍后才到。用户没改过时跟随外部真值；
+    // 一旦用户通过滚轮确认过新值，立即落盘且不再被旧回流覆盖。
+    var duration by rememberSaveable { mutableIntStateOf(form.sessionMinutes) }
+    var rpMin by rememberSaveable { mutableIntStateOf(form.config.minMinutes) }
+    var rpMax by rememberSaveable { mutableIntStateOf(form.config.maxMinutes) }
+    var rest by rememberSaveable { mutableIntStateOf(form.config.restSeconds) }
+    var paramsDirty by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(form.sessionMinutes, form.config.minMinutes, form.config.maxMinutes, form.config.restSeconds) {
-        if (!durationDirty) duration = form.sessionMinutes.toString()
-        if (!rpMinDirty) rpMin = form.config.minMinutes.toString()
-        if (!rpMaxDirty) rpMax = form.config.maxMinutes.toString()
-        if (!restDirty) rest = form.config.restSeconds.toString()
+        if (!paramsDirty) {
+            duration = form.sessionMinutes
+            rpMin = form.config.minMinutes
+            rpMax = form.config.maxMinutes
+            rest = form.config.restSeconds
+        }
+    }
+
+    /** 滚轮确认后统一收敛合法区间并立刻写盘（不碰 enabled 与音色）。 */
+    fun commitParams(
+        edited: PromptParamField,
+        nextDuration: Int = duration,
+        nextMin: Int = rpMin,
+        nextMax: Int = rpMax,
+        nextRest: Int = rest,
+    ) {
+        val clean = normalizePromptParams(
+            duration = nextDuration,
+            minMinutes = nextMin,
+            maxMinutes = nextMax,
+            restSeconds = nextRest,
+            changed = edited,
+        )
+        duration = clean.duration
+        rpMin = clean.minMinutes
+        rpMax = clean.maxMinutes
+        rest = clean.restSeconds
+        paramsDirty = true
+        vm.savePromptInputs(clean.duration, clean.minMinutes, clean.maxMinutes, clean.restSeconds)
     }
 
     // 两声的选择：同样跟随外部真值，用户改过就不再被覆盖。
@@ -159,26 +248,6 @@ fun PromptStandaloneScreen(
         }
     }
 
-    // ── 输入防抖落盘 ────────────────────────────────────────────────
-    //
-    // 统一「输入保存规则」：改完自动落盘，不等点「开始」；音色本来就是立即存的。
-    // 防抖 400ms：连续删改数字时不必每个中间态都写一次 DataStore。
-    // 只写这三个数字（不碰 enabled / 音色），所以“调参数”不会把提示音悄悄打开。
-    LaunchedEffect(duration, rpMin, rpMax, rest, durationDirty, rpMinDirty, rpMaxDirty, restDirty) {
-        // 一个都没改过 = 还没跟真实值同步完，别拿默认值去覆盖已存配置
-        if (!durationDirty && !rpMinDirty && !rpMaxDirty && !restDirty) return@LaunchedEffect
-        // 正在打字（有空框）时不落盘，等填完再存 —— 避免把 3/8 写成 3/0
-        val d = duration.toIntOrNull() ?: return@LaunchedEffect
-        val lo = rpMin.toIntOrNull() ?: return@LaunchedEffect
-        val hi = rpMax.toIntOrNull() ?: return@LaunchedEffect
-        val r = rest.toIntOrNull() ?: return@LaunchedEffect
-        // 区间非法就等用户改完，不把脏值写进库
-        if (d < 1 || lo < 1 || hi < lo) return@LaunchedEffect
-        if (r < RandomPromptConfig.MIN_REST_SECONDS || r > RandomPromptConfig.MAX_REST_SECONDS) return@LaunchedEffect
-        delay(INPUT_SAVE_DEBOUNCE_MS)
-        vm.savePromptInputs(d, lo, hi, r)
-    }
-
     // 离开页面时释放试听资源（SoundPool 的解码缓存与音频输出）
     DisposableEffect(Unit) {
         onDispose { vm.releasePromptPreview() }
@@ -191,8 +260,8 @@ fun PromptStandaloneScreen(
     } else {
         null
     }
+    var activeWheel by remember { mutableStateOf<PromptParamField?>(null) }
     var conflict by remember { mutableStateOf<StartResult.Conflict?>(null) }
-    var invalid by remember { mutableStateOf(false) }
     // 非 null = 用户点了开始、等着选科目；值是要开始的时长（分钟）
     var pickerFor by remember { mutableStateOf<Int?>(null) }
     // 选完科目后真正要用的配置（科目属于本次会话，不是全局设置）
@@ -214,23 +283,24 @@ fun PromptStandaloneScreen(
         }
     }
 
-    /** 把四个输入框读成配置；任一不合法返回 null（调用方负责提示） */
-    fun readConfig(): Pair<Int, RandomPromptConfig>? {
-        val dur = duration.toIntOrNull() ?: return null
-        val lo = rpMin.toIntOrNull() ?: return null
-        val hi = rpMax.toIntOrNull() ?: return null
-        val restSec = rest.toIntOrNull() ?: return null
-        if (dur < 1 || lo < 1 || hi < lo || lo >= dur) return null
-        if (restSec < RandomPromptConfig.MIN_REST_SECONDS || restSec > RandomPromptConfig.MAX_REST_SECONDS) return null
+    /** 把当前滚轮数值整理为必合法的配置（旧版本遗留的脏值也会先 normalize 兜底）。 */
+    fun readConfig(): Pair<Int, RandomPromptConfig> {
+        val clean = normalizePromptParams(
+            duration = duration,
+            minMinutes = rpMin,
+            maxMinutes = rpMax,
+            restSeconds = rest,
+            changed = PromptParamField.DURATION,
+        )
         val config = RandomPromptConfig(
             enabled = true,
-            minMinutes = lo,
-            maxMinutes = hi,
-            restSeconds = restSec,
-            soundId = firstSound,
-            soundIdSecond = secondSound,
+            minMinutes = clean.minMinutes,
+            maxMinutes = clean.maxMinutes,
+            restSeconds = clean.restSeconds,
+            soundId = firstSound.ifBlank { RandomPrompts.FIXED_FIRST_SOUND.stableId },
+            soundIdSecond = secondSound.ifBlank { RandomPrompts.FIXED_SECOND_SOUND.stableId },
         )
-        return dur to config
+        return clean.duration to config
     }
 
     Scaffold(
@@ -260,52 +330,37 @@ fun PromptStandaloneScreen(
                 GlassCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(CardPadding)) {
 
-                        // 两行两列：Row 内两个 weight(1f) 等宽，列间距 16dp。
-                        // 用 Row + weight 而不是固定宽度，窄屏/大字号下也能均分，不会把右边那个挤出去。
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            NumberField(
-                                label = "本次时长（分钟）",
-                                value = duration,
+                        // 顶行 50/50 两个单值卡，底行全宽联动区间卡：点击弹出仿苹果滚轮，告别弹键盘。
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            WheelValueTile(
+                                label = "本次时长",
+                                valueText = duration.toString(),
+                                unitText = "分钟",
                                 modifier = Modifier.weight(1f),
-                            ) { duration = it; durationDirty = true }
-                            NumberField(
-                                label = "微休息（秒）",
-                                value = rest,
+                                onClick = { activeWheel = PromptParamField.DURATION },
+                            )
+                            WheelValueTile(
+                                label = "微休息",
+                                valueText = rest.toString(),
+                                unitText = "秒",
                                 modifier = Modifier.weight(1f),
-                            ) { rest = it; restDirty = true }
+                                onClick = { activeWheel = PromptParamField.REST },
+                            )
                         }
-                        Spacer(Modifier.height(InnerGap))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            NumberField(
-                                label = "最短间隔（分钟）",
-                                value = rpMin,
-                                modifier = Modifier.weight(1f),
-                            ) { rpMin = it; rpMinDirty = true }
-                            NumberField(
-                                label = "最长间隔（分钟）",
-                                value = rpMax,
-                                modifier = Modifier.weight(1f),
-                            ) { rpMax = it; rpMaxDirty = true }
-                        }
+                        Spacer(Modifier.height(12.dp))
+                        WheelValueTile(
+                            label = "随机间隔",
+                            valueText = "$rpMin – $rpMax",
+                            unitText = "分钟",
+                            supportingText = "最短 – 最长",
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { activeWheel = PromptParamField.INTERVAL },
+                        )
 
                         Spacer(Modifier.height(InnerGap))
 
-                        // 动态说明：直接读四个输入框的 State，敲字即时变。
-                        // 输入框允许为空/超范围（用户正在删改），这里只在能解析时拼真值，
-                        // 否则显示占位符 —— 比显示「每隔 分钟」这种断句文案好读。
                         Text(
-                            text = buildString {
-                                val lo = rpMin.toIntOrNull()
-                                val hi = rpMax.toIntOrNull()
-                                val restSec = rest.toIntOrNull()
-                                append("每隔 ")
-                                append(lo?.toString() ?: "—")
-                                append("–")
-                                append(hi?.toString() ?: "—")
-                                append(" 分钟随机提示一次，每次微休息 ")
-                                append(restSec?.toString() ?: "—")
-                                append(" 秒（支持自定义修改）。")
-                            },
+                            text = "每隔 $rpMin–$rpMax 分钟随机提示一次，每次微休息 $rest 秒（点击上方卡片滚动调节）。",
                             style = MaterialTheme.typography.labelSmall.copy(lineHeight = 18.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                         )
@@ -399,7 +454,7 @@ fun PromptStandaloneScreen(
                         Spacer(Modifier.height(InnerGap))
 
                         Text(
-                            text = "第一声闭眼微休 ${rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS} 秒，第二声继续",
+                            text = "第一声闭眼微休 $rest 秒，第二声继续",
                             style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -421,16 +476,6 @@ fun PromptStandaloneScreen(
                             },
                         )
 
-                        if (invalid) {
-                            Spacer(Modifier.height(InnerGap))
-                            Text(
-                                text = "间隔要满足 1 ≤ 最短 ≤ 最长；微休息 ${RandomPromptConfig.MIN_REST_SECONDS}–${RandomPromptConfig.MAX_REST_SECONDS} 秒；" +
-                                    "时长至少能放下一个间隔",
-                                color = MaterialTheme.colorScheme.error,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
-                        }
-
                         // 状态与主按钮之间 12dp：一个是「读数」一个是「操作」，贴太近按钮会像状态的一部分
                         Spacer(Modifier.height(12.dp))
 
@@ -444,14 +489,8 @@ fun PromptStandaloneScreen(
                             if (!running) {
                                 Button(
                                     onClick = {
-                                        val parsed = readConfig()
-                                        if (parsed == null) {
-                                            invalid = true
-                                            return@Button
-                                        }
                                         if (!isResumed) return@Button
-                                        invalid = false
-                                        val (dur, config) = parsed
+                                        val (dur, config) = readConfig()
                                         // 真正开跑前过闹钟权限闸门：缺权限就地弹窗，
                                         // 选科目抽屉与冲突弹窗一律延后到权限处理完之后
                                         alarmGate.runWithPermission {
@@ -508,16 +547,7 @@ fun PromptStandaloneScreen(
                     conflict = null
                     // 保留用户当前选择的音色，且把替换动作延后到「选科目确认」后再原子执行，
                     // 避免取消选科目抽屉时已把原有运行中的会话误杀。
-                    val (dur, cfg) = readConfig() ?: (
-                        (duration.toIntOrNull() ?: 90) to RandomPromptConfig(
-                            enabled = true,
-                            minMinutes = rpMin.toIntOrNull() ?: 3,
-                            maxMinutes = rpMax.toIntOrNull() ?: 8,
-                            restSeconds = rest.toIntOrNull() ?: RandomPrompts.MICRO_BREAK_SECONDS,
-                            soundId = firstSound.ifBlank { RandomPrompts.FIXED_FIRST_SOUND.stableId },
-                            soundIdSecond = secondSound.ifBlank { RandomPrompts.FIXED_SECOND_SOUND.stableId },
-                        )
-                    )
+                    val (dur, cfg) = readConfig()
                     pickerFor = dur
                     pendingConfig = cfg
                     pendingReplace = true
@@ -560,6 +590,64 @@ fun PromptStandaloneScreen(
                 )
             },
         )
+    }
+
+    // 参数滚轮面板：三种参数各弹专属滚轮，确认即归一化并写盘
+    when (activeWheel) {
+        PromptParamField.DURATION -> {
+            SingleWheelPickerSheet(
+                title = "本次时长",
+                subtitle = "会话总专注时长（分钟）",
+                initialValue = duration,
+                min = 2,
+                max = RandomPromptConfig.MAX_MINUTES,
+                unit = "分钟",
+                presets = listOf(25, 45, 60, 90, 120),
+                onDismiss = { activeWheel = null },
+                onConfirm = { picked ->
+                    activeWheel = null
+                    commitParams(PromptParamField.DURATION, nextDuration = picked)
+                },
+            )
+        }
+        PromptParamField.REST -> {
+            SingleWheelPickerSheet(
+                title = "微休息时长",
+                subtitle = "第一声到第二声之间的闭眼放松秒数",
+                initialValue = rest,
+                min = RandomPromptConfig.MIN_REST_SECONDS,
+                max = RandomPromptConfig.MAX_REST_SECONDS,
+                unit = "秒",
+                presets = listOf(5, 10, 15, 20, 30),
+                onDismiss = { activeWheel = null },
+                onConfirm = { picked ->
+                    activeWheel = null
+                    commitParams(PromptParamField.REST, nextRest = picked)
+                },
+            )
+        }
+        PromptParamField.INTERVAL -> {
+            RangeWheelPickerSheet(
+                title = "随机间隔",
+                leftLabel = "最短",
+                rightLabel = "最长",
+                initialMin = rpMin,
+                initialMax = rpMax,
+                minBound = 1,
+                maxBound = RandomPromptConfig.MAX_MINUTES,
+                leftMaxBound = RandomPromptConfig.MAX_MINUTES - 1,
+                unit = "分钟",
+                presets = listOf(2 to 5, 3 to 8, 5 to 12, 10 to 20),
+                presetLabel = { lo, hi -> "$lo–$hi 分" },
+                subtitle = { lo, hi -> "每隔 $lo–$hi 分钟随机提示一次" },
+                onDismiss = { activeWheel = null },
+                onConfirm = { lo, hi ->
+                    activeWheel = null
+                    commitParams(PromptParamField.INTERVAL, nextMin = lo, nextMax = hi)
+                },
+            )
+        }
+        null -> Unit
     }
 
     // 首次开启主动展示一次注意事项（现在说明卡片常驻，不再需要自动展开）

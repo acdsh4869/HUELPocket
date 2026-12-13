@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,7 +48,9 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.MailOutline
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +74,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +92,7 @@ import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.settings.wheelLabel
 import com.huelpocket.app.ui.today.HomeLayoutSheet
+import com.huelpocket.glassui.GlassTheme
 import java.time.LocalDate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -104,11 +109,28 @@ internal const val FEEDBACK_EMAIL = "vin985@qq.com"
 internal fun feedbackEmailSubject(version: String): String =
     if (version.isBlank()) "[HUELPocket 反馈]" else "[HUELPocket 反馈] v$version"
 
+/** 复制反馈邮箱后的提示文案（成功 / 失败兜底）。 */
+internal fun feedbackEmailCopiedMessage(copied: Boolean): String =
+    if (copied) "已复制反馈邮箱：$FEEDBACK_EMAIL" else "复制失败，请手动记录：$FEEDBACK_EMAIL"
+
+/**
+ * 直接把反馈邮箱写入系统剪贴板并弹出反馈提示。
+ */
+internal fun copyFeedbackEmail(context: Context) {
+    val copied = runCatching {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            ?: return@runCatching false
+        clipboard.setPrimaryClip(ClipData.newPlainText("反馈邮箱", FEEDBACK_EMAIL))
+        true
+    }.getOrDefault(false)
+    Toast.makeText(context, feedbackEmailCopiedMessage(copied), Toast.LENGTH_SHORT).show()
+}
+
 /**
  * 拉起系统邮件客户端写反馈；没有邮件应用就退化成「复制邮箱 + Toast」。
  *
  * 先 `ACTION_SENDTO` + `mailto:`（只匹配真正的邮件应用，不会把微信/QQ 拉进候选），
- * 任何失败都兵不动弹，绝不闪退。
+ * 任何失败都兜底复制，绝不闪退。
  */
 internal fun openFeedbackEmail(context: Context, version: String) {
     val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:$FEEDBACK_EMAIL")).apply {
@@ -118,12 +140,8 @@ internal fun openFeedbackEmail(context: Context, version: String) {
     val launched = runCatching { context.startActivity(intent) }.isSuccess
     if (launched) return
 
-    // 兵不动弹：没有邮件应用 / 拉起失败 → 邮箱落剪贴板，用户自己粘到任意客户端
-    runCatching {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        clipboard?.setPrimaryClip(ClipData.newPlainText("反馈邮箱", FEEDBACK_EMAIL))
-    }
-    Toast.makeText(context, "已复制反馈邮箱：$FEEDBACK_EMAIL", Toast.LENGTH_SHORT).show()
+    // 兜底：没有邮件应用 / 拉起失败 → 邮箱落剪贴板，用户自己粘到任意客户端
+    copyFeedbackEmail(context)
 }
 
 /**
@@ -153,6 +171,8 @@ fun CampusScreen(
     // 个人信息卡（只读）：学号/姓名/学院/专业/年级/宿舍；手机号/证件号默认打码
     var profile by remember { mutableStateOf<com.huelpocket.app.data.eas.ZhengFangEasClient.PersonalInfo?>(null) }
     var showAccountDialog by remember { mutableStateOf(false) }
+    var showAccountCenter by remember { mutableStateOf(false) }
+    var accountSnapshot by remember { mutableStateOf(AccountCenterSnapshot()) }
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
             runCatching {
@@ -165,6 +185,18 @@ fun CampusScreen(
 
     // ── 检测更新：状态存放在 data.update.UpdateCenter（开屏已静默查过一次）──
     val context = LocalContext.current
+    LaunchedEffect(loggedIn, showAccountCenter) {
+        runCatching { loadAccountCenterSnapshot(context) }
+            .getOrNull()
+            ?.let { accountSnapshot = it }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        scope.launch {
+            runCatching { loadAccountCenterSnapshot(context) }
+                .getOrNull()
+                ?.let { accountSnapshot = it }
+        }
+    }
     val currentVersion = remember { AppUpdate.localVersion(context) }
     val remoteRelease by UpdateCenter.release.collectAsState(initial = null)
     val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
@@ -270,65 +302,14 @@ fun CampusScreen(
         }
 
         SectionGroupTitle("账号", Modifier.padding(horizontal = 16.dp), topPadding = 12.dp)
-            // 个人信息卡：登录后自动加载（只读 GET xsxxwh_cxCkDgxsxx.html）
-            profile?.let { info ->
-                if (info.xh.isNotBlank() || info.xm.isNotBlank()) {
-                    GlassCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                    ) {
-                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                listOf(info.xm, info.xh).filter { it.isNotBlank() }.joinToString("  "),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            val detail = buildList {
-                                val college = info.yxmc.ifBlank { info.jgmc }
-                                if (college.isNotBlank()) add(college)
-                                if (info.zyfsmc.isNotBlank()) add(info.zyfsmc)
-                                if (info.bjmc.isNotBlank()) add(info.bjmc)
-                                if (info.nj.isNotBlank()) add("${info.nj} 级")
-                            }
-                            if (detail.isNotEmpty()) {
-                                Text(
-                                    detail.joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            EntryCard {
-                // 登录态直接写进副标题，一个入口两种状态 ——
-                // 之前"已登录 / 登录状态"两个条目登录后都指向同一个页，纯属重复。
-                // 已登录时别把用户丢到登录表单上（issue #2 报告者提出）。
-                if (com.huelpocket.app.BuildConfig.DEBUG) {
-                    // 发版卫生：诊断页入口仅 debug 包渲染
-                    Entry(
-                        Icons.Filled.Person,
-                        "账号（诊断）",
-                        if (loggedIn) "已登录 · 查看状态、退出登录" else "未登录 · 使用教务账号登录",
-                        if (loggedIn) onOpenDiagnostics else onOpenLogin,
-                    )
-                } else if (!loggedIn) {
-                    Entry(
-                        Icons.Filled.Person,
-                        "账号",
-                        "未登录 · 使用教务账号登录",
-                        onOpenLogin,
-                    )
-                } else {
-                    Entry(
-                        Icons.Filled.Person,
-                        "账号",
-                        "切换账号或退出",
-                        { showAccountDialog = true },
-                    )
-                }
-            }
+        UnifiedAccountCard(
+            loggedIn = loggedIn,
+            storedAccount = storedAccount,
+            profile = profile,
+            snapshot = accountSnapshot,
+            onOpenLogin = onOpenLogin,
+            onOpenAccountCenter = { showAccountCenter = true },
+        )
 
         // ── 外观与课表：左右各占一半的对称 Bento 双卡 ──
         SectionGroupTitle("外观与课表", Modifier.padding(horizontal = 16.dp))
@@ -391,18 +372,56 @@ fun CampusScreen(
                 { showBackupDialog = true },
             )
             EntryDivider()
-            // 意见反馈：邮件客户端拉不起来就退化成复制邮箱，保证总有出路
+            // 意见反馈：点整行优先拉起邮件客户端（无邮件应用自动兜底复制），右侧提供一键复制邮箱胶囊
             Entry(
-                Icons.Outlined.MailOutline,
-                "意见反馈",
-                "联系开发者 · $FEEDBACK_EMAIL",
-                { openFeedbackEmail(context, currentVersion) },
+                icon = Icons.Outlined.MailOutline,
+                title = "意见反馈",
+                subtitle = FEEDBACK_EMAIL,
+                onClick = { openFeedbackEmail(context, currentVersion) },
+                trailing = {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                            .clickable(role = Role.Button) { copyFeedbackEmail(context) }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.ContentCopy,
+                            contentDescription = "复制邮箱",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "复制",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                },
             )
             EntryDivider()
             Entry(Icons.Filled.Info, "关于", "版本、致谢与非官方声明", onOpenAbout)
         }
 
         Spacer(Modifier.height(24.dp))
+    }
+
+    if (showAccountCenter) {
+        AccountCenterSheet(
+            onDismiss = { showAccountCenter = false },
+            onOpenEasLogin = onOpenLogin,
+            onManageEasAccount = { showAccountDialog = true },
+            onOpenDiagnostics = if (com.huelpocket.app.BuildConfig.DEBUG) onOpenDiagnostics else null,
+            onSnapshotChanged = { snap ->
+                accountSnapshot = snap
+            },
+        )
     }
 
     if (showAccountDialog) {
@@ -570,6 +589,226 @@ private fun SettingsBentoCard(
     }
 }
 
+/**
+ * 三合一「个人账号主卡」：把原先叠在一起的个人信息卡、账号切换与免登中心收口为 1 张卡。
+ *
+ * - 已登录态：左圆形柔底首字头像 + 姓名/学号 + 学院班级 + 底部实时保活状态条，整卡点击进「账号与免登中心」；
+ * - 未登录态：主区点按去登录教务，下方带一行轻量条进入免登中心管理其他校园账号。
+ */
+@Composable
+private fun UnifiedAccountCard(
+    loggedIn: Boolean,
+    storedAccount: String?,
+    profile: com.huelpocket.app.data.eas.ZhengFangEasClient.PersonalInfo?,
+    snapshot: AccountCenterSnapshot,
+    onOpenLogin: () -> Unit,
+    onOpenAccountCenter: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val dark = GlassTheme.isDark
+    val statusLine = buildAccountCardStatusLine(snapshot)
+    val hasActive = snapshot.activeAccountCount > 0
+
+    if (loggedIn) {
+        val displayName = profile?.xm?.trim()?.takeIf { it.isNotEmpty() }
+        val studentId = profile?.xh?.trim()?.takeIf { it.isNotEmpty() }
+            ?: storedAccount?.trim()?.takeIf { it.isNotEmpty() }
+            ?: snapshot.easAccount?.trim()?.takeIf { it.isNotEmpty() }
+        val detail = profile?.let { info ->
+            formatProfileSubtitle(
+                college = info.yxmc.ifBlank { info.jgmc },
+                major = info.zyfsmc,
+                clazz = info.bjmc,
+                grade = info.nj,
+            )
+        }.orEmpty()
+        val initial = accountAvatarInitial(displayName)
+
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            onClick = onOpenAccountCenter,
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(46.dp)
+                        .clip(CircleShape)
+                        .background(scheme.primary.copy(alpha = if (dark) 0.18f else 0.12f))
+                        .border(
+                            width = 1.dp,
+                            color = scheme.primary.copy(alpha = if (dark) 0.28f else 0.18f),
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (initial != null) {
+                        Text(
+                            text = initial,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.primary,
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = displayName ?: studentId ?: "教务账号",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (displayName != null && studentId != null) {
+                            Text(
+                                text = studentId,
+                                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                                color = scheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    if (detail.isNotBlank()) {
+                        Text(
+                            text = detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.padding(top = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(if (hasActive) scheme.primary else scheme.outlineVariant),
+                        )
+                        Text(
+                            text = statusLine,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (hasActive) scheme.primary else scheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = "打开账号与免登中心",
+                    tint = scheme.onSurfaceVariant,
+                )
+            }
+        }
+    } else {
+        GlassCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+        ) {
+            Column(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenLogin)
+                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary.copy(alpha = if (dark) 0.18f else 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Person,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = "登录教务账号",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = scheme.onSurface,
+                        )
+                        Text(
+                            text = "同步课表、个人信息与自动续登",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "前往登录",
+                        tint = scheme.onSurfaceVariant,
+                    )
+                }
+                EntryDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onOpenAccountCenter)
+                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.VerifiedUser,
+                        contentDescription = null,
+                        tint = if (hasActive) scheme.primary else scheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (hasActive) scheme.primary else scheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = "打开账号与免登中心",
+                        tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EntryCard(content: @Composable () -> Unit) {
     GlassCard(
@@ -598,6 +837,8 @@ private fun Entry(
     onClick: (() -> Unit)? = null,
     /** 「有新东西」角标：图标右上角一枚小圆点（检测更新用） */
     badge: Boolean = false,
+    /** 行尾辅助操作区（紧贴右箭头左侧，如意见反馈行的一键复制邮箱胶囊） */
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val enabled = onClick != null
     // 不用 ListItem：material3 1.3.1 的 ListItem 没有 contentPadding 参数，
@@ -650,14 +891,31 @@ private fun Entry(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
-            // 会从「太亮」直接翻到「看不见」
-            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-            modifier = Modifier.size(20.dp),   // 箭头不该比标题重
-        )
+        if (trailing != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                trailing()
+                Icon(
+                    Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
+                    // 会从「太亮」直接翻到「看不见」
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                    modifier = Modifier.size(20.dp),   // 箭头不该比标题重
+                )
+            }
+        } else {
+            Icon(
+                Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
+                // 会从「太亮」直接翻到「看不见」
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp),   // 箭头不该比标题重
+            )
+        }
     }
 }
 

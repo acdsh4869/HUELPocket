@@ -111,6 +111,7 @@ private enum class LifeView {
  */
 private fun cardSessionBridge(vm: CardViewModel, targetUrl: String? = null) = WebSessionBridge(
     tokenProvider = { vm.currentToken() },
+    suspendTokenProvider = { vm.awaitToken() },
     writeTokenJs = { token ->
         // 键名实测：ss:access_token / ss:token_type（Login mutation 同款写入）
         "try{sessionStorage.setItem('access_token','$token');" +

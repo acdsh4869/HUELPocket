@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,6 +45,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.SingleWheelPickerSheet
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
@@ -593,33 +593,19 @@ fun PangguaiDeviceScreen(
 
     // 改某个模式的时长（存本地，下次数倒计时就用它）
     editingMode?.let { mode ->
-        var text by remember(mode) {
-            mutableStateOf(WashPlanTimes.minutesOf(context, mode).toString())
-        }
-        AlertDialog(
-            onDismissRequest = { editingMode = null },
-            title = { Text("「$mode」洗多久") },
-            text = {
-                OutlinedTextField(
-                    value = text,
-                    onValueChange = { v -> text = v.filter { it.isDigit() }.take(3) },
-                    singleLine = true,
-                    label = { Text("分钟（1~180）") },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val m = text.toIntOrNull()
-                    if (m != null && m in 1..180) {
-                        WashPlanTimes.save(context, mode, m)
-                        editingMode = null
-                    } else {
-                        context.safeToast("填 1~180 之间的分钟数")
-                    }
-                }) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingMode = null }) { Text("取消") }
+        SingleWheelPickerSheet(
+            title = "「$mode」洗多久",
+            subtitle = "保存后下次倒计时自动采用该时长",
+            initialValue = WashPlanTimes.minutesOf(context, mode).coerceIn(1, 180),
+            min = 1,
+            max = 180,
+            unit = "分钟",
+            presets = listOf(15, 30, 40, 45, 60),
+            confirmText = "保存",
+            onDismiss = { editingMode = null },
+            onConfirm = { m ->
+                WashPlanTimes.save(context, mode, m)
+                editingMode = null
             },
         )
     }

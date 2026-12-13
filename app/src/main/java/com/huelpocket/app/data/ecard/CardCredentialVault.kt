@@ -32,9 +32,27 @@ class CardCredentialVault(context: Context) {
     fun saveCredentials(account: String, password: String) {
         if (account.isBlank() || password.isBlank()) return
         prefs.edit()
-            .putString(KEY_ACCOUNT, account)
+            .putString(KEY_ACCOUNT, account.trim())
             .putString(KEY_PASSWORD, password)
             .apply()
+    }
+
+    /** 仅保存一卡通学号/账号（供官方登录页一键填入，不存明文密码） */
+    fun saveAccountOnly(account: String) {
+        val clean = account.trim()
+        if (clean.isEmpty()) {
+            prefs.edit().remove(KEY_ACCOUNT).apply()
+        } else {
+            prefs.edit().putString(KEY_ACCOUNT, clean).apply()
+        }
+    }
+
+    fun readSavedAccount(): String? =
+        prefs.getString(KEY_ACCOUNT, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    /** 只清除本地保存的账号/密码凭证，保留当前有效会话令牌 */
+    fun clearCredentials() {
+        prefs.edit().remove(KEY_ACCOUNT).remove(KEY_PASSWORD).apply()
     }
 
     fun readCredentials(): Credentials? {

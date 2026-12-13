@@ -178,6 +178,20 @@ fun EasWebViewScreen(
     var autoReloginTried by remember(url) { mutableStateOf(false) }
     // 渲染进程被系统回收后递增：强制换一个池实例（旧实例已不可用，触碰即崩）
     var poolGeneration by remember { mutableIntStateOf(0) }
+    // 当前落地 URL：用于停在登录页（例如遇验证码）时展示「一键填入」胶囊
+    var currentPageUrl by remember { mutableStateOf<String?>(null) }
+    var autofillDismissed by remember { mutableStateOf(false) }
+    var autofillCreds by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val autofillSite = detectAutofillSite(currentPageUrl)
+
+    LaunchedEffect(autofillSite) {
+        autofillDismissed = false
+        autofillCreds = if (autofillSite != null) {
+            runCatching { loadAutofillCredentialsFor(autofillSite) }.getOrNull()
+        } else {
+            null
+        }
+    }
 
     /** 页面里是否已有用户输入（有就不能重载，否则输入会被冲掉）。 */
     suspend fun hasUserInput(view: WebView): Boolean {
@@ -221,8 +235,9 @@ fun EasWebViewScreen(
         CookieManager.getInstance().apply {
             setAcceptCookie(true)
             setAcceptThirdPartyCookies(targetView, true)
-            setCookie(EAS_COOKIE_ROOT, "JSESSIONID=$sessionId; Path=/jwglxt")
-            setCookie(EAS_COOKIE_URL, "JSESSIONID=$sessionId; Path=/jwglxt")
+            val persistent = "JSESSIONID=$sessionId; Path=/jwglxt; Max-Age=$DEFAULT_PERSIST_MAX_AGE_SECONDS; Secure"
+            setCookie(EAS_COOKIE_ROOT, persistent)
+            setCookie(EAS_COOKIE_URL, persistent)
             flush()
         }
         EmbeddedWebViewPool.rememberInjectedSessionId(EAS_POOL_KEY, sessionId)
@@ -248,6 +263,7 @@ fun EasWebViewScreen(
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
 
                 override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
+                    if (!commitUrl.isNullOrBlank()) currentPageUrl = commitUrl
                     installTypingGuardIfLoginPage(view, commitUrl)
                     // 已画出首帧内容且不是在重登/换会话/登录页：立即撤遮罩，不等到 onPageFinished
                     if (!reloginInFlight[0] && !sessionReloading && !isEasLoginPage(commitUrl)) {
@@ -258,7 +274,11 @@ fun EasWebViewScreen(
 
                 override fun onPageFinished(view: WebView, newUrl: String?) {
                     canGoBack = view.canGoBack()
+                    currentPageUrl = newUrl
                     CookieManager.getInstance().flush()
+                    if (!isEasLoginPage(newUrl)) {
+                        WebCookiePersistence.persistForUrl(newUrl)
+                    }
                     installTypingGuardIfLoginPage(view, newUrl)
                     // 仅当没有异步 beginLogin 协程在途时，才解除重载守卫（防异步期间二次 onPageFinished 并发重入）
                     if (!reloginInFlight[0]) {
@@ -438,6 +458,7 @@ fun EasWebViewScreen(
     DisposableEffect(url, webView) {
         onDispose {
             CookieManager.getInstance().flush()
+            WebCookiePersistence.persistForUrl(webView.url)
             EmbeddedWebViewPool.detach(
                 key = EAS_POOL_KEY,
                 appContext = context.applicationContext,
@@ -479,6 +500,27 @@ fun EasWebViewScreen(
                     }
                 }
             }
+
+            WebAutofillBanner(
+                visible = !autofillDismissed && !sessionReloading && !mainFrameFailed,
+                site = autofillSite,
+                account = autofillCreds?.first,
+                onFillClick = {
+                    val site = autofillSite ?: return@WebAutofillBanner
+                    val creds = autofillCreds ?: return@WebAutofillBanner
+                    val js = buildAutofillJs(site, creds.first, creds.second)
+                    webView.evaluateJavascript(js) { raw ->
+                        runCatching {
+                            android.widget.Toast.makeText(
+                                context,
+                                autofillFeedbackMessage(site, raw),
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                },
+                onDismiss = { autofillDismissed = true },
+            )
 
             Box(Modifier.weight(1f)) {
                 // key(webView)：渲染进程回收后换成新实例，AndroidView 必须跟着重建

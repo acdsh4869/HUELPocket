@@ -196,6 +196,19 @@ class CardViewModel : ViewModel() {
     /** 当前有效 token（供官方页 URL 免登参数用）；只读内存镜像，不阻塞主线程 */
     fun currentToken(): String? = cachedToken
 
+    /**
+     * 在 IO 线程兜底读取最新有效 token：解决冷启动后刚切进生活页就秒点官方页、
+     * `init` 协程尚未回填 `cachedToken` 导致跳过 `sessionStorage` 注入的竞态。
+     */
+    suspend fun awaitToken(): String? {
+        cachedToken?.let { return it }
+        val loaded = withContext(Dispatchers.IO) { vault.readSession()?.accessToken }
+        if (!loaded.isNullOrBlank()) {
+            cachedToken = loaded
+        }
+        return loaded
+    }
+
     /** 手动刷新频控（30 秒最小间隔） */
     private var lastManualRefreshAt = 0L
 

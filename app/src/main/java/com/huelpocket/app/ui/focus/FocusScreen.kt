@@ -39,6 +39,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.components.SingleWheelPickerSheet
+import com.huelpocket.app.ui.components.WheelValueTile
 import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +56,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -69,10 +72,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
@@ -638,6 +639,8 @@ private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
 
 // ── 弹窗 ──────────────────────────────────────────────────────────────────
 
+private enum class TimerWheelField { FOCUS, SHORT, LONG, EVERY }
+
 @Composable
 private fun TimerSettingsDialog(
     ui: FocusUiState,
@@ -649,10 +652,11 @@ private fun TimerSettingsDialog(
     onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
 ) {
-    var focus by remember(ui.prefs.focusMinutes) { mutableStateOf(ui.prefs.focusMinutes.toString()) }
-    var short by remember(ui.prefs.shortBreakMinutes) { mutableStateOf(ui.prefs.shortBreakMinutes.toString()) }
-    var long by remember(ui.prefs.longBreakMinutes) { mutableStateOf(ui.prefs.longBreakMinutes.toString()) }
-    var every by remember(ui.prefs.longBreakEvery) { mutableStateOf(ui.prefs.longBreakEvery.toString()) }
+    var focus by remember(ui.prefs.focusMinutes) { mutableIntStateOf(ui.prefs.focusMinutes) }
+    var short by remember(ui.prefs.shortBreakMinutes) { mutableIntStateOf(ui.prefs.shortBreakMinutes) }
+    var long by remember(ui.prefs.longBreakMinutes) { mutableIntStateOf(ui.prefs.longBreakMinutes) }
+    var every by remember(ui.prefs.longBreakEvery) { mutableIntStateOf(ui.prefs.longBreakEvery) }
+    var activeWheel by remember { mutableStateOf<TimerWheelField?>(null) }
     var autoBreak by remember(ui.prefs.autoStartBreak) { mutableStateOf(ui.prefs.autoStartBreak) }
     var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
 
@@ -690,19 +694,38 @@ private fun TimerSettingsDialog(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("专注", focus, Modifier.weight(1f)) { focus = it }
-                    NumberField("短休", short, Modifier.weight(1f)) { short = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WheelValueTile(
+                        label = "专注",
+                        valueText = focus.toString(),
+                        unitText = "分钟",
+                        modifier = Modifier.weight(1f),
+                        onClick = { activeWheel = TimerWheelField.FOCUS },
+                    )
+                    WheelValueTile(
+                        label = "短休",
+                        valueText = short.toString(),
+                        unitText = "分钟",
+                        modifier = Modifier.weight(1f),
+                        onClick = { activeWheel = TimerWheelField.SHORT },
+                    )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField("长休", long, Modifier.weight(1f)) { long = it }
-                    NumberField("长休间隔", every, Modifier.weight(1f)) { every = it }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    WheelValueTile(
+                        label = "长休",
+                        valueText = long.toString(),
+                        unitText = "分钟",
+                        modifier = Modifier.weight(1f),
+                        onClick = { activeWheel = TimerWheelField.LONG },
+                    )
+                    WheelValueTile(
+                        label = "长休间隔",
+                        valueText = every.toString(),
+                        unitText = "个",
+                        modifier = Modifier.weight(1f),
+                        onClick = { activeWheel = TimerWheelField.EVERY },
+                    )
                 }
-                Text(
-                    text = "单位：分钟",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
 
                 SwitchRow("专注结束自动开始休息", autoBreak) { autoBreak = it }
                 SwitchRow("休息结束自动开始专注", autoFocus) { autoFocus = it }
@@ -782,10 +805,10 @@ private fun TimerSettingsDialog(
                     onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = true))
                 }
                 onSave(
-                    focus.toIntOrNull() ?: ui.prefs.focusMinutes,
-                    short.toIntOrNull() ?: ui.prefs.shortBreakMinutes,
-                    long.toIntOrNull() ?: ui.prefs.longBreakMinutes,
-                    every.toIntOrNull() ?: ui.prefs.longBreakEvery,
+                    focus,
+                    short,
+                    long,
+                    every,
                     autoBreak,
                     autoFocus,
                 )
@@ -793,26 +816,54 @@ private fun TimerSettingsDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+
+    when (activeWheel) {
+        TimerWheelField.FOCUS -> SingleWheelPickerSheet(
+            title = "专注时长",
+            initialValue = focus,
+            min = 1,
+            max = 240,
+            unit = "分钟",
+            presets = listOf(15, 25, 45, 50, 90),
+            onDismiss = { activeWheel = null },
+            onConfirm = { focus = it; activeWheel = null },
+        )
+        TimerWheelField.SHORT -> SingleWheelPickerSheet(
+            title = "短休时长",
+            initialValue = short,
+            min = 1,
+            max = 120,
+            unit = "分钟",
+            presets = listOf(3, 5, 10, 15),
+            onDismiss = { activeWheel = null },
+            onConfirm = { short = it; activeWheel = null },
+        )
+        TimerWheelField.LONG -> SingleWheelPickerSheet(
+            title = "长休时长",
+            initialValue = long,
+            min = 1,
+            max = 180,
+            unit = "分钟",
+            presets = listOf(10, 15, 20, 30),
+            onDismiss = { activeWheel = null },
+            onConfirm = { long = it; activeWheel = null },
+        )
+        TimerWheelField.EVERY -> SingleWheelPickerSheet(
+            title = "长休间隔",
+            subtitle = "每完成多少个番茄触发一次长休",
+            initialValue = every,
+            min = 1,
+            max = 12,
+            unit = "个",
+            presets = listOf(2, 3, 4, 6),
+            onDismiss = { activeWheel = null },
+            onConfirm = { every = it; activeWheel = null },
+        )
+        null -> Unit
+    }
 }
 
 // 随机提示的文案与来源链接集中在 focus/PromptCopy.kt，设置弹窗和「关于」页共用一份
-
-@Composable
-internal fun NumberField(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    onChange: (String) -> Unit,
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = { raw -> onChange(raw.filter(Char::isDigit).take(3)) },
-        label = { Text(label) },
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = modifier,
-    )
-}
 
 @Composable
 private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
@@ -869,8 +920,9 @@ private fun ManualRecordDialog(
     onDismiss: () -> Unit,
     onConfirm: (minutes: Int, daysBack: Int) -> Unit,
 ) {
-    var minutes by remember { mutableStateOf("25") }
-    var daysBack by remember { mutableStateOf(0) }
+    var minutes by remember { mutableIntStateOf(25) }
+    var daysBack by remember { mutableIntStateOf(0) }
+    var showMinuteWheel by remember { mutableStateOf(false) }
     val dayLabels = listOf("今天", "昨天", "前天")
     val presets = listOf(15, 25, 45, 60, 90)
 
@@ -894,19 +946,19 @@ private fun ManualRecordDialog(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     presets.forEach { m ->
                         FilterChip(
-                            selected = minutes == m.toString(),
-                            onClick = { minutes = m.toString() },
+                            selected = minutes == m,
+                            onClick = { minutes = m },
                             label = { Text("$m") },
                         )
                     }
                 }
-                OutlinedTextField(
-                    value = minutes,
-                    onValueChange = { raw -> minutes = raw.filter(Char::isDigit).take(4) },
-                    label = { Text("分钟") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                WheelValueTile(
+                    label = "专注时长",
+                    valueText = minutes.toString(),
+                    unitText = "分钟",
+                    supportingText = "点击滚动微调",
                     modifier = Modifier.fillMaxWidth(),
+                    onClick = { showMinuteWheel = true },
                 )
                 Text(
                     text = "按所选标签补记一条专注记录",
@@ -917,10 +969,26 @@ private fun ManualRecordDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onConfirm(minutes.toIntOrNull() ?: 0, daysBack) },
-                enabled = (minutes.toIntOrNull() ?: 0) > 0,
+                onClick = { onConfirm(minutes, daysBack) },
+                enabled = minutes > 0,
             ) { Text("补录") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     )
+
+    if (showMinuteWheel) {
+        SingleWheelPickerSheet(
+            title = "补录时长",
+            initialValue = minutes,
+            min = 1,
+            max = 360,
+            unit = "分钟",
+            presets = listOf(15, 25, 45, 60, 90, 120),
+            onDismiss = { showMinuteWheel = false },
+            onConfirm = { picked ->
+                minutes = picked
+                showMinuteWheel = false
+            },
+        )
+    }
 }
