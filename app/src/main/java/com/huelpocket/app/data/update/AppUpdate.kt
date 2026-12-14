@@ -22,22 +22,20 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 /**
- * 蓝奏云「固定文件夹」分享地址 —— 只做国内下载镜像。
+ * 国内高速直链（小飞机网盘 + Cloudflare Pages `_worker.js`）的固定域名白名单。
  *
  * 发布约定（每次真正发版都要走完这两步）：
  *  1. `versionCode` +1、更新 `versionName`，发 GitHub Release 并附上 APK —— **提醒与否只由它决定**；
- *  2. 把**同一个 APK**（文件名带版本号）上传到上面这个蓝奏云固定文件夹，旧包及时移除或明确区分
- *     —— 它只决定**镜像下载到哪里**。
+ *  2. 把**同一个 APK**（文件名带版本号）上传到小飞机网盘生成单文件分享链接，将对应直链
+ *     （如 `https://huelpocket-dl.pages.dev/s/<shareId>`，带提取码时附 `?code=xxx`）
+ *     写进 GitHub Release 正文的 `## 下载` 段 —— App 拉到 release JSON 后自动提取。
  *
- * 因为上传目标是同一个文件夹而不是某个文件，只要分享链接不变，App 一行都不用改；
- * 换文件夹才会换链接（换链接才需要改这里）。
- *
- * 该文件夹带访问密码：口令只写进 GitHub Release 的更新说明（弹窗会显示 notes），不进代码也不进文档。
- *
- * 刻意留空或写成非法地址 = 不显示蓝奏云按钮，GitHub 下载照常。
- * 检测版本永远只问 GitHub Releases：单独替换蓝奏云里的 APK 不会让 App 提醒。
+ * 安全边界：
+ *  · 只接受 `https://`、host 严格等于 [DIRECT_MIRROR_HOST]、路径匹配 `/s/<shareId>` 或 `/<shareId>`、
+ *    查询参数仅限 `pwd`/`code`/`idx` 的链接，防止 Release 正文混入任意外链；
+ *  · Release 未写直链或域名不匹配时，弹窗隐藏直链按钮，GitHub 下载照常可用。
  */
-const val LANZOU_MIRROR_URL = "https://huelpocket.lanzoue.com/b01i5ze71i"
+const val DIRECT_MIRROR_HOST = "huelpocket-dl.pages.dev"
 
 /**
  * 一次可用的「新版本」信息。字段全部来自 GitHub Releases 的 latest 接口：
@@ -45,13 +43,15 @@ const val LANZOU_MIRROR_URL = "https://huelpocket.lanzoue.com/b01i5ze71i"
  *  · [version] —— tag 去掉 v/V 前缀后的主版本（与本地 versionName 同口径比较）；
  *  · [notes]   —— release body，就是发布时写的更新说明；
  *  · [pageUrl] —— release 页（浏览器兜底入口）；
- *  · [downloadUrl] —— assets 里第一个 .apk 的直链（走 GitHub 的 CDN，校园网直连不保证）。
+ *  · [downloadUrl] —— assets 里第一个 .apk 的直链（走 GitHub 的 CDN，校园网直连不保证）；
+ *  · [directMirrorUrl] —— 从 release body 提取的同源国内高速直链（`https://huelpocket-dl.pages.dev/s/...`）。
  */
 data class AppRelease(
     val version: String,
     val notes: String,
     val pageUrl: String,
     val downloadUrl: String?,
+    val directMirrorUrl: String? = null,
 )
 
 /**
@@ -71,6 +71,9 @@ object AppUpdate {
     private val QUALITY_TITLE = Regex("质量|测试|构建|Lint|Quality|Test")
     private val SECRET_WORDS = Regex("密码|提取码|password|pwd", RegexOption.IGNORE_CASE)
     private val BARE_URL = Regex("https?://")
+    private val HTTPS_URL_CANDIDATE = Regex("https://[^\\s<>\"'`()\\[\\]{}）】，。；、]+")
+    private val DIRECT_SHARE_PATH = Regex("^/(?:s/)?[A-Za-z0-9_-]{4,32}$")
+    private val ALLOWED_DIRECT_QUERY_KEYS = setOf("pwd", "code", "idx")
 
     /**
      * 一次 release 到另一个 release 的比较：1 = a 更新，0 = 相同，-1 = a 更旧。
@@ -174,16 +177,72 @@ object AppUpdate {
         }.getOrNull() ?: ""
 
     /**
-     * 镜像地址是否可用：非空、http/https、有 host 才算配置好了，否则一律当「没配置」。
+     * 通用下载链接合法性校验：非空、http/https、有 host 才算合法，否则一律返回 null。
      * 非法地址不抛异常、不进弹窗 —— 顶多少一个按钮，GitHub 下载不受影响。
      */
-    fun mirrorUrl(raw: String = LANZOU_MIRROR_URL): String? =
+    fun mirrorUrl(raw: String): String? =
         raw.trim().takeIf { url ->
             runCatching {
                 val u = URI(url)
                 (u.scheme == "http" || u.scheme == "https") && !u.host.isNullOrEmpty()
             }.getOrDefault(false)
         }
+
+    /**
+     * 校验一条链接是否为合法的 [allowedHost] 高速直链（与 `_worker.js` 路由白名单完全对齐）：
+     *  - 必须 `https://`、无 userInfo、默认 443 端口、host 严格等于 [allowedHost]；
+     *  - 路径必须匹配 `^/(?:s/)?[A-Za-z0-9_-]{4,32}$`（拒绝根路径 `/` 与 `/robots.txt`）；
+     *  - 查询参数若存在，只允许 `pwd` / `code` / `idx` 且不重复、非空（`idx` 须在 1..110）。
+     */
+    fun isValidDirectMirrorUrl(raw: String?, allowedHost: String = DIRECT_MIRROR_HOST): Boolean {
+        val trimmed = raw?.trim().orEmpty()
+        val hostAllow = allowedHost.trim()
+        if (trimmed.isEmpty() || hostAllow.isEmpty() || trimmed.length > 512) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (uri.userInfo != null || uri.port != -1) return false
+        if (!uri.host.equals(hostAllow, ignoreCase = true)) return false
+        if (!DIRECT_SHARE_PATH.matches(uri.rawPath.orEmpty())) return false
+        val query = uri.rawQuery
+        if (query != null) {
+            if (query.isEmpty()) return false
+            val seen = HashSet<String>(4)
+            for (part in query.split('&')) {
+                val eq = part.indexOf('=')
+                if (eq <= 0 || eq == part.lastIndex) return false
+                val key = part.substring(0, eq)
+                val value = part.substring(eq + 1)
+                if (key !in ALLOWED_DIRECT_QUERY_KEYS || !seen.add(key)) return false
+                if (key == "idx") {
+                    val idx = value.toIntOrNull() ?: return false
+                    if (idx !in 1..110) return false
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * 从 GitHub Release 正文中提取首条符合 [allowedHost] 白名单的国内高速直链。
+     *
+     * 支持裸链接、Markdown 链接 `[下载](https://...)` 或反引号包裹格式，自动剥离尾部标点与 `#fragment`。
+     * 未命中或不符合白名单时返回 null，绝不采纳任何第三方域名。
+     */
+    fun extractDirectMirrorUrl(
+        notes: String,
+        allowedHost: String = DIRECT_MIRROR_HOST,
+    ): String? {
+        if (notes.isBlank() || allowedHost.isBlank()) return null
+        for (match in HTTPS_URL_CANDIDATE.findAll(notes)) {
+            val candidate = match.value
+                .substringBefore('#')
+                .trimEnd('.', ',', ';', ':')
+            if (isValidDirectMirrorUrl(candidate, allowedHost)) {
+                return candidate
+            }
+        }
+        return null
+    }
 }
 
 /** GitHub Releases 的只读拉取。公开仓不需要 token；访问 `api.github.com` 即可，`github.com` 被校园网拦也不影响检测。 */
@@ -218,14 +277,16 @@ object AppReleaseClient {
                 (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty()
                     .endsWith(".apk", ignoreCase = true)
             }
+        val notes = (root["body"] as? JsonPrimitive)?.contentOrNull.orEmpty()
         AppRelease(
             version = version.removePrefix("v").removePrefix("V"),
-            notes = (root["body"] as? JsonPrimitive)?.contentOrNull.orEmpty(),
+            notes = notes,
             pageUrl = (root["html_url"] as? JsonPrimitive)?.contentOrNull
                 ?.takeIf { AppUpdate.mirrorUrl(it) != null }
                 ?: "https://github.com/acdsh4869/HUELPocket/releases/latest",
             downloadUrl = (apk?.get("browser_download_url") as? JsonPrimitive)
                 ?.contentOrNull?.let { AppUpdate.mirrorUrl(it) },
+            directMirrorUrl = AppUpdate.extractDirectMirrorUrl(notes),
         )
     }.getOrNull()?.takeIf { it.version.isNotBlank() }
 

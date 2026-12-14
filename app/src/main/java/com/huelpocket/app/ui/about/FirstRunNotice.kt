@@ -120,7 +120,7 @@ private val NOTICE_CLAUSES: List<NoticeClause> = listOf(
                 "① 本项目官方开源仓库（",
             LinkSpan("acdsh4869/HUELPocket", "https://github.com/acdsh4869/HUELPocket"),
             " 的 Releases 页面）；\n" +
-                "② 官方发布的蓝奏云网盘（具体地址以官方开源仓库内的说明为准）。\n" +
+                "② 官方发布的国内高速直链镜像（具体地址以官方开源仓库 Releases 内的说明为准）。\n" +
                 "除上述渠道外，从其他网盘、群文件、二手市场等处获取的安装包可能存在被篡改的风险，" +
                 "若因此导致账号、密码或个人信息泄露，由篡改者与传播渠道负责，与本项目无关。" +
                 "安装前建议核对版本号与更新说明是否与官方渠道一致。",

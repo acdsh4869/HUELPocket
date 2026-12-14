@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 检测更新的纯逻辑回归：版本比较 + 红点判定 + 蓝奏云镜像地址校验。
+ * 检测更新的纯逻辑回归：版本比较 + 红点判定 + 国内高速直链白名单提取。
  * 定义都在 AppUpdate（纯 Kotlin），这里钉的是对外承诺的行为。
  */
 class AppUpdateTest {
@@ -74,35 +74,110 @@ class AppUpdateTest {
         assertTrue(AppUpdate.shouldShowDot("0.32.5", latest, muted = "0.32.9"))
     }
 
-    // ── mirrorUrl：蓝奏云只是下载入口，地址不合法就当没配置，绝不影响 GitHub ──
+    // ── mirrorUrl & extractDirectMirrorUrl：地址不合法就当没配置，绝不影响 GitHub ──
 
     @Test
     fun `镜像_合法http地址才返回`() {
         assertEquals(
-            "https://a.lanzoue.com/b123456",
-            AppUpdate.mirrorUrl("https://a.lanzoue.com/b123456"),
+            "合法 https 地址应原样返回",
+            "https://huelpocket-dl.pages.dev/s/KUgu1MQC",
+            AppUpdate.mirrorUrl("https://huelpocket-dl.pages.dev/s/KUgu1MQC"),
         )
         // 首尾空白不算非法
         assertEquals(
-            "http://a.lanzoue.com/b123456",
-            AppUpdate.mirrorUrl("  http://a.lanzoue.com/b123456  "),
+            "首尾空白应自动裁剪后返回",
+            "http://example.com/a.apk",
+            AppUpdate.mirrorUrl("  http://example.com/a.apk  "),
         )
     }
 
     @Test
     fun `镜像_空或非法地址一律当未配置`() {
-        assertNull(AppUpdate.mirrorUrl(""))
-        assertNull(AppUpdate.mirrorUrl("   "))
-        assertNull(AppUpdate.mirrorUrl("lanzoue.com/b123456"))
-        assertNull(AppUpdate.mirrorUrl("ftp://a.lanzoue.com/b123456"))
-        assertNull(AppUpdate.mirrorUrl("https://"))
-        assertNull(AppUpdate.mirrorUrl("https://a b/c"))
+        assertNull("空串应返回 null", AppUpdate.mirrorUrl(""))
+        assertNull("纯空白应返回 null", AppUpdate.mirrorUrl("   "))
+        assertNull("缺协议头应返回 null", AppUpdate.mirrorUrl("huelpocket-dl.pages.dev/s/KUgu1MQC"))
+        assertNull("非 http(s) 协议应返回 null", AppUpdate.mirrorUrl("ftp://huelpocket-dl.pages.dev/s/KUgu1MQC"))
+        assertNull("缺 host 应返回 null", AppUpdate.mirrorUrl("https://"))
+        assertNull("含空格非法 URL 应返回 null", AppUpdate.mirrorUrl("https://a b/c"))
     }
 
     @Test
-    fun `镜像_内置常量要么没配要么是完整地址`() {
-        // 半截地址比空着更糟：空着只是少一个按钮，写坏了会误导用户
-        assertTrue(LANZOU_MIRROR_URL.isBlank() || AppUpdate.mirrorUrl() != null)
+    fun `直链白名单_内置域名常量必须为正式 pages_dev 域名`() {
+        assertEquals(
+            "内置直链白名单域名应指向已部署的 Cloudflare Pages 域名",
+            "huelpocket-dl.pages.dev",
+            DIRECT_MIRROR_HOST,
+        )
+    }
+
+    @Test
+    fun `直链提取_支持裸链与带提取码及Markdown格式`() {
+        val bodyPlain = """
+            ## 本次更新
+            - 新功能
+
+            ## 下载
+            - 国内高速直链：https://huelpocket-dl.pages.dev/s/KUgu1MQC?code=huel
+        """.trimIndent()
+        assertEquals(
+            "应从 Release 下载段提取完整直链含 code 参数",
+            "https://huelpocket-dl.pages.dev/s/KUgu1MQC?code=huel",
+            AppUpdate.extractDirectMirrorUrl(bodyPlain),
+        )
+
+        val bodyMarkdown = "下载：[国内高速直链](https://huelpocket-dl.pages.dev/s/ZPgtkDzh?pwd=1234&idx=1)。"
+        assertEquals(
+            "应支持 Markdown 链接并剥离尾部括号和中文句号",
+            "https://huelpocket-dl.pages.dev/s/ZPgtkDzh?pwd=1234&idx=1",
+            AppUpdate.extractDirectMirrorUrl(bodyMarkdown),
+        )
+
+        val bodyShort = "直链 `https://huelpocket-dl.pages.dev/KUgu1MQC#top`."
+        assertEquals(
+            "应支持短路径 /<shareId> 并剥离 fragment 与尾部标点",
+            "https://huelpocket-dl.pages.dev/KUgu1MQC",
+            AppUpdate.extractDirectMirrorUrl(bodyShort),
+        )
+    }
+
+    @Test
+    fun `直链提取_拒绝非白名单域名与非法路径参数`() {
+        assertNull(
+            "不得匹配第三方域名",
+            AppUpdate.extractDirectMirrorUrl("https://evil.example.com/s/KUgu1MQC"),
+        )
+        assertNull(
+            "不得被伪装后缀子域名绕过",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev.evil.com/s/KUgu1MQC"),
+        )
+        assertNull(
+            "不得被伪装前缀域名绕过",
+            AppUpdate.extractDirectMirrorUrl("https://fake-huelpocket-dl.pages.dev/s/KUgu1MQC"),
+        )
+        assertNull(
+            "不得放行明文 http 链接",
+            AppUpdate.extractDirectMirrorUrl("http://huelpocket-dl.pages.dev/s/KUgu1MQC"),
+        )
+        assertNull(
+            "不得放行 userInfo 混淆链接",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev@evil.com/s/KUgu1MQC"),
+        )
+        assertNull(
+            "根路径无 shareId 不得采纳",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev/"),
+        )
+        assertNull(
+            "robots.txt 非分享路径不得采纳",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev/robots.txt"),
+        )
+        assertNull(
+            "含非白名单查询参数 url= 不得采纳",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev/s/KUgu1MQC?url=https://evil.com"),
+        )
+        assertNull(
+            "idx 越界不得采纳",
+            AppUpdate.extractDirectMirrorUrl("https://huelpocket-dl.pages.dev/s/KUgu1MQC?idx=999"),
+        )
     }
 
     // ── summarizeNotes：弹窗只放“对我有什么用”，不放地址/密码/测试数字 ──
@@ -224,6 +299,30 @@ class AppUpdateTest {
         val release = AppReleaseClient.parseReleaseJson(raw)
         assertEquals("0.16.1", release?.version)
         assertEquals("- 修复问题", release?.notes)
-        assertNull(release?.downloadUrl)
+        assertNull("非法 downloadUrl 应回退 null", release?.downloadUrl)
+        assertNull("正文无直链时 directMirrorUrl 应为 null", release?.directMirrorUrl)
+    }
+
+    @Test
+    fun `解析_从Release正文自动提取白名单直链且摘要仍过滤下载段`() {
+        val raw = """
+            {
+              "tag_name": "v0.18.0",
+              "body": "## 本次更新\n- 滚轮选择器\n\n## 下载\n- 国内高速直链：https://huelpocket-dl.pages.dev/s/KUgu1MQC?code=huel\n",
+              "html_url": "https://github.com/acdsh4869/HUELPocket/releases/tag/v0.18.0",
+              "assets": [
+                {"name": "app-release-0.18.0.apk", "browser_download_url": "https://github.com/acdsh4869/HUELPocket/releases/download/v0.18.0/app-release-0.18.0.apk"}
+              ]
+            }
+        """.trimIndent()
+        val release = AppReleaseClient.parseReleaseJson(raw)
+        assertEquals(
+            "应解析出白名单国内高速直链",
+            "https://huelpocket-dl.pages.dev/s/KUgu1MQC?code=huel",
+            release?.directMirrorUrl,
+        )
+        val summary = AppUpdate.summarizeNotes(release?.notes.orEmpty())
+        assertTrue("摘要应保留更新内容", summary.contains("滚轮选择器"))
+        assertFalse("摘要不应暴露直链地址", summary.contains("huelpocket-dl.pages.dev"))
     }
 }

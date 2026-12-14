@@ -924,9 +924,9 @@ private fun Entry(
  *
  * 权衡过不做的事：
  *  · 不在 App 内下 APK 再装包 —— 那要 REQUEST_INSTALL_PACKAGES 权限和安装确认流，先做到"跳浏览器"；
- *  · 不访问蓝奏云查版本 —— 版本只认 GitHub Releases，蓝奏云只是下载镜像。
+ *  · 版本检测只认 GitHub Releases，国内高速直链（`huelpocket-dl.pages.dev`）仅作下载加速入口。
  *
- * 发现新版时给两个整宽入口：蓝奏云（地址配置了才出现，见 AppUpdate.kt 的 LANZOU_MIRROR_URL）+ GitHub
+ * 发现新版时给两个整宽入口：国内高速直链（从 Release 正文自动提取并做白名单校验）+ GitHub
  * （直链优先，没有就退 release 页）。
  */
 @Composable
@@ -944,8 +944,8 @@ private fun UpdateCheckDialog(
 
     // 弹窗判断不受「不再提醒」影响：进来了就把当前最新版说完，红点是否还亮由入口条自己管。
     val hasNew = AppUpdate.shouldShowDot(current, release?.version, muted = null)
-    // 地址没配 / 配得不合法 → null → 蓝奏云按钮整个不出现
-    val mirror = AppUpdate.mirrorUrl()
+    // 从最新 Release 正文提取的同源国内高速直链（未配置或域名不在白名单内时为 null，按钮自动隐藏）
+    val directMirror = release?.directMirrorUrl
 
     fun open(url: String) {
         runCatching {
@@ -982,8 +982,8 @@ private fun UpdateCheckDialog(
                         )
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = if (mirror != null) {
-                                "蓝奏云为国内下载镜像；如无法打开，可改用 GitHub。"
+                            text = if (directMirror != null) {
+                                "国内高速直链点开即下载 APK，覆盖安装不丢数据；如无法打开，可改用 GitHub。"
                             } else {
                                 "下载会交给浏览器打开，覆盖安装数据不丢。"
                             },
@@ -998,13 +998,13 @@ private fun UpdateCheckDialog(
                         )
                         Spacer(Modifier.height(14.dp))
                         // 两个入口在内容区上下排列、铺满宽度，不与底部「不再提醒 / 关闭」挤一行
-                        mirror?.let { url ->
+                        directMirror?.let { url ->
                             Button(
                                 onClick = { open(url) },
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp),
-                            ) { Text("蓝奏云下载（推荐）") }
+                            ) { Text("高速直链下载（推荐）") }
                             Spacer(Modifier.height(8.dp))
                         }
                         OutlinedButton(
