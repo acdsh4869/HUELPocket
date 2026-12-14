@@ -85,8 +85,12 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.DarkMode
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.data.prefs.isDefaultHomeLayout
+import com.huelpocket.app.data.update.ApkUpdateDownloader
 import com.huelpocket.app.data.update.AppUpdate
 import com.huelpocket.app.data.update.UpdateCenter
+import com.huelpocket.app.data.update.buildApkCandidateSources
+import com.huelpocket.app.data.update.formatByteSize
+import com.huelpocket.app.data.update.formatTransferSpeed
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.nav.LocalDockClearance
@@ -920,14 +924,8 @@ private fun Entry(
 }
 
 /**
- * 「检测更新」弹窗：结果三个分支 —— 有新版 / 已是最新 / 网络不通。
- *
- * 权衡过不做的事：
- *  · 不在 App 内下 APK 再装包 —— 那要 REQUEST_INSTALL_PACKAGES 权限和安装确认流，先做到"跳浏览器"；
- *  · 版本检测只认 GitHub Releases，国内高速直链（`huelpocket-dl.pages.dev`）仅作下载加速入口。
- *
- * 发现新版时给两个整宽入口：国内高速直链（从 Release 正文自动提取并做白名单校验）+ GitHub
- * （直链优先，没有就退 release 页）。
+ * 「检测更新」弹窗：支持应用内直链下载（融合版「书页流光星环」动效 + 校验 + 原地拉起系统覆盖安装），
+ * 并保留系统浏览器下载兜底；结果分「有新版 / 检查中 / 已是最新 / 网络不通」。
  */
 @Composable
 private fun UpdateCheckDialog(
@@ -938,16 +936,64 @@ private fun UpdateCheckDialog(
     val context = LocalContext.current
     val release by UpdateCenter.release.collectAsState(initial = null)
     val phase by UpdateCenter.phase.collectAsState(initial = UpdateCenter.Phase.Idle)
+    val rawDownloadState by ApkUpdateDownloader.state.collectAsState()
     // 更新说明默认折叠：大段日志默认展开会把弹窗撑成阅读器，反而遮住了「下载」按钮。
     // 按 release 版本重置，切换查到的版本时自动回到折叠态。
     var notesExpanded by remember(release?.version) { mutableStateOf(false) }
 
     // 弹窗判断不受「不再提醒」影响：进来了就把当前最新版说完，红点是否还亮由入口条自己管。
     val hasNew = AppUpdate.shouldShowDot(current, release?.version, muted = null)
-    // 从最新 Release 正文提取的同源国内高速直链（未配置或域名不在白名单内时为 null，按钮自动隐藏）
-    val directMirror = release?.directMirrorUrl
+    // 仅绑定当前目标版本的下载状态，避免旧版本残留状态串台
+    val targetVersion = release?.version
+    val downloadState = remember(rawDownloadState, targetVersion) {
+        when (val st = rawDownloadState) {
+            is ApkUpdateDownloader.State.Downloading -> st.takeIf { it.version == targetVersion }
+            is ApkUpdateDownloader.State.Verifying -> st.takeIf { it.version == targetVersion }
+            is ApkUpdateDownloader.State.Ready -> st.takeIf { it.version == targetVersion }
+            is ApkUpdateDownloader.State.Error -> st.takeIf { it.version == targetVersion }
+            ApkUpdateDownloader.State.Idle -> null
+        } ?: ApkUpdateDownloader.State.Idle
+    }
 
-    fun open(url: String) {
+    var canInstallUnknown by remember {
+        mutableStateOf(ApkUpdateDownloader.canRequestPackageInstalls(context))
+    }
+    var pendingInstallAfterPerm by remember { mutableStateOf(false) }
+    var autoLaunchedVersion by remember { mutableStateOf<String?>(null) }
+
+    // 打开弹窗时若尚未发现新版本且未在检查中，自动联网现查一次（避免常驻后台缓存过期）
+    LaunchedEffect(Unit) {
+        if (!hasNew && phase != UpdateCenter.Phase.Checking) {
+            UpdateCenter.checkExplicit()
+        }
+    }
+
+    // 首次从系统「允许安装未知应用」开关页返回后，自动拉起覆盖安装，无需再点一次
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val granted = ApkUpdateDownloader.canRequestPackageInstalls(context)
+        canInstallUnknown = granted
+        if (pendingInstallAfterPerm && granted) {
+            pendingInstallAfterPerm = false
+            val ready = downloadState as? ApkUpdateDownloader.State.Ready
+            if (ready != null && !ApkUpdateDownloader.launchApkInstaller(context, ready.file)) {
+                Toast.makeText(context, "拉起系统安装器失败，请重试或改用浏览器下载", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    // 下载并校验就绪后，若已具备安装权限则立即原地拉起系统安装确认窗（同版本仅自动触发一次）
+    LaunchedEffect(downloadState) {
+        val ready = downloadState as? ApkUpdateDownloader.State.Ready ?: return@LaunchedEffect
+        if (autoLaunchedVersion == ready.version) return@LaunchedEffect
+        autoLaunchedVersion = ready.version
+        val granted = ApkUpdateDownloader.canRequestPackageInstalls(context)
+        canInstallUnknown = granted
+        if (granted && !ApkUpdateDownloader.launchApkInstaller(context, ready.file)) {
+            Toast.makeText(context, "拉起系统安装器失败，请点击下方按钮重试", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openInBrowser(url: String) {
         runCatching {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         }.onFailure {
@@ -955,11 +1001,17 @@ private fun UpdateCheckDialog(
         }
     }
 
+    val isActiveTransfer = downloadState is ApkUpdateDownloader.State.Downloading ||
+        downloadState is ApkUpdateDownloader.State.Verifying
+
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
                 when {
+                    hasNew && downloadState is ApkUpdateDownloader.State.Downloading -> "正在下载更新"
+                    hasNew && downloadState is ApkUpdateDownloader.State.Verifying -> "正在校验安装包"
+                    hasNew && downloadState is ApkUpdateDownloader.State.Ready -> "更新已就绪"
                     hasNew -> "发现新版本"
                     phase == UpdateCenter.Phase.Checking -> "正在检查更新"
                     else -> "检测更新"
@@ -975,44 +1027,250 @@ private fun UpdateCheckDialog(
                 when {
                     hasNew && release != null -> {
                         val r = release!!
+                        val browserFallbackUrl = r.directMirrorUrl ?: r.downloadUrl ?: r.pageUrl
+                        val canInAppDownload = remember(r) { buildApkCandidateSources(r).isNotEmpty() }
+
                         Text(
                             text = "当前 v$current → 最新 v${r.version}",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.primary,
                         )
                         Spacer(Modifier.height(10.dp))
-                        Text(
-                            text = if (directMirror != null) {
-                                "国内高速直链点开即下载 APK，覆盖安装不丢数据；如无法打开，可改用 GitHub。"
-                            } else {
-                                "下载会交给浏览器打开，覆盖安装数据不丢。"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        CollapsibleReleaseNotes(
-                            notes = AppUpdate.summarizeNotes(r.notes),
-                            expanded = notesExpanded,
-                            onToggle = { notesExpanded = !notesExpanded },
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        // 两个入口在内容区上下排列、铺满宽度，不与底部「不再提醒 / 关闭」挤一行
-                        directMirror?.let { url ->
-                            Button(
-                                onClick = { open(url) },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp),
-                            ) { Text("高速直链下载（推荐）") }
-                            Spacer(Modifier.height(8.dp))
+
+                        when (val st = downloadState) {
+                            is ApkUpdateDownloader.State.Downloading -> {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    UpdateDownloadOrb(
+                                        phase = UpdateOrbPhase.Downloading,
+                                        progress = st.progress,
+                                        size = 148.dp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    val pctLabel = st.progress?.let { "${(it * 100f).toInt()}%" } ?: "连接中…"
+                                    val speedText = formatTransferSpeed(st.bytesPerSec)
+                                    val sizeText = if (st.totalBytes > 0L) {
+                                        "${formatByteSize(st.downloadedBytes)} / ${formatByteSize(st.totalBytes)}"
+                                    } else {
+                                        formatByteSize(st.downloadedBytes)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text(
+                                            text = pctLabel,
+                                            style = MaterialTheme.typography.headlineSmall
+                                                .copy(fontFeatureSettings = "tnum"),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        if (speedText.isNotEmpty()) {
+                                            Text(
+                                                text = speedText,
+                                                style = MaterialTheme.typography.labelMedium
+                                                    .copy(fontFeatureSettings = "tnum"),
+                                                color = MaterialTheme.colorScheme.primary,
+                                            )
+                                        }
+                                    }
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "${st.sourceLabel} · $sizeText",
+                                        style = MaterialTheme.typography.labelSmall
+                                            .copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    OutlinedButton(
+                                        onClick = { ApkUpdateDownloader.cancel() },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 46.dp),
+                                    ) { Text("取消下载") }
+                                }
+                            }
+
+                            is ApkUpdateDownloader.State.Verifying -> {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    UpdateDownloadOrb(
+                                        phase = UpdateOrbPhase.Verifying,
+                                        progress = 1f,
+                                        size = 148.dp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "100%",
+                                        style = MaterialTheme.typography.headlineSmall
+                                            .copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = "正在校验安装包标识与完整性…",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+
+                            is ApkUpdateDownloader.State.Ready -> {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    UpdateDownloadOrb(
+                                        phase = UpdateOrbPhase.Ready,
+                                        progress = 1f,
+                                        size = 148.dp,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                    Text(
+                                        text = "校验通过 · ${formatByteSize(st.fileSize)}",
+                                        style = MaterialTheme.typography.titleSmall
+                                            .copy(fontFeatureSettings = "tnum"),
+                                        color = MaterialTheme.colorScheme.primary,
+                                    )
+                                    Spacer(Modifier.height(4.dp))
+                                    Text(
+                                        text = if (canInstallUnknown) {
+                                            "点击下方按钮原地拉起覆盖安装，课表、专注足迹与登录态不丢。"
+                                        } else {
+                                            "首次应用内安装需开启「允许口袋财大安装应用」，开启后返回自动安装。"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(14.dp))
+                                    Button(
+                                        onClick = {
+                                            val granted = ApkUpdateDownloader.canRequestPackageInstalls(context)
+                                            canInstallUnknown = granted
+                                            if (granted) {
+                                                if (!ApkUpdateDownloader.launchApkInstaller(context, st.file)) {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "无法拉起系统安装器，请改用浏览器下载",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            } else {
+                                                pendingInstallAfterPerm = true
+                                                if (!ApkUpdateDownloader.openInstallPermissionSettings(context)) {
+                                                    pendingInstallAfterPerm = false
+                                                    Toast.makeText(
+                                                        context,
+                                                        "无法打开安装权限设置，请改用浏览器下载",
+                                                        Toast.LENGTH_SHORT,
+                                                    ).show()
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                    ) {
+                                        Text(
+                                            if (canInstallUnknown) {
+                                                "立即安装 v${r.version}"
+                                            } else {
+                                                "去开启安装权限"
+                                            },
+                                        )
+                                    }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { openInBrowser(browserFallbackUrl) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp),
+                                    ) { Text("浏览器下载（备用）") }
+                                }
+                            }
+
+                            is ApkUpdateDownloader.State.Error -> {
+                                Text(
+                                    text = st.message,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                CollapsibleReleaseNotes(
+                                    notes = AppUpdate.summarizeNotes(r.notes),
+                                    expanded = notesExpanded,
+                                    onToggle = { notesExpanded = !notesExpanded },
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                if (canInAppDownload) {
+                                    Button(
+                                        onClick = {
+                                            autoLaunchedVersion = null
+                                            ApkUpdateDownloader.startDownload(context, r)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                    ) { Text("重试应用内下载") }
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                OutlinedButton(
+                                    onClick = { openInBrowser(browserFallbackUrl) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 46.dp),
+                                ) { Text("浏览器下载（备用）") }
+                            }
+
+                            ApkUpdateDownloader.State.Idle -> {
+                                Text(
+                                    text = if (canInAppDownload) {
+                                        "支持应用内高速直链原地下载，校验后直接覆盖安装，数据与登录态不丢。"
+                                    } else {
+                                        "下载会交给浏览器打开，覆盖安装数据不丢。"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(Modifier.height(10.dp))
+                                CollapsibleReleaseNotes(
+                                    notes = AppUpdate.summarizeNotes(r.notes),
+                                    expanded = notesExpanded,
+                                    onToggle = { notesExpanded = !notesExpanded },
+                                )
+                                Spacer(Modifier.height(14.dp))
+                                if (canInAppDownload) {
+                                    Button(
+                                        onClick = {
+                                            autoLaunchedVersion = null
+                                            ApkUpdateDownloader.startDownload(context, r)
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                    ) { Text("立即更新（应用内下载）") }
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = { openInBrowser(browserFallbackUrl) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp),
+                                    ) { Text("浏览器下载（备用）") }
+                                } else {
+                                    Button(
+                                        onClick = { openInBrowser(browserFallbackUrl) },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp),
+                                    ) { Text("前往下载") }
+                                }
+                            }
                         }
-                        OutlinedButton(
-                            onClick = { open(r.downloadUrl ?: r.pageUrl) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp),
-                        ) { Text("GitHub 下载") }
                     }
 
                     phase == UpdateCenter.Phase.Checking -> {
@@ -1060,7 +1318,7 @@ private fun UpdateCheckDialog(
             }
         },
         confirmButton = {
-            // 有新版时两个下载入口都在内容区，底部只留「不再提醒 / 关闭」
+            // 有新版时下载/安装入口都在内容区，底部只留「不再提醒 / 关闭」或「后台继续」
             if (!hasNew || release == null) {
                 TextButton(
                     onClick = { UpdateCenter.checkExplicit() },
@@ -1072,15 +1330,22 @@ private fun UpdateCheckDialog(
         },
         dismissButton = {
             if (hasNew && release != null) {
-                Row {
-                    TextButton(onClick = {
-                        onMute(release!!.version)
-                        onDismiss()
-                    }) {
-                        Text("不再提醒此版本")
-                    }
+                if (isActiveTransfer) {
                     TextButton(onClick = onDismiss) {
-                        Text("关闭")
+                        Text("后台继续")
+                    }
+                } else {
+                    Row {
+                        TextButton(onClick = {
+                            ApkUpdateDownloader.clearErrorIfAny()
+                            onMute(release!!.version)
+                            onDismiss()
+                        }) {
+                            Text("不再提醒此版本")
+                        }
+                        TextButton(onClick = onDismiss) {
+                            Text("关闭")
+                        }
                     }
                 }
             } else {

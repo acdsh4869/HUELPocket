@@ -114,6 +114,14 @@ class MainActivity : ComponentActivity() {
         // 开屏顺便问一次 GitHub 有没有新 release（更多页「检测更新」与 dock 角标用）。
         // 失败无声：红点不误报、不弹打扰；详见 data.update.UpdateCenter。失败也无所谓。
         runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilently() }
+        // 清理历史应用内更新留下的旧安装包缓存，避免长期占用空间
+        runCatching { com.huelpocket.app.data.update.ApkUpdateDownloader.cleanupOldApks(applicationContext) }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // 长期驻留后台切回前台时，距上次检查超过 2 小时则静默重查一次更新
+        runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilentlyIfStale() }
     }
 
     /**

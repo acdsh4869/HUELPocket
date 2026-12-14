@@ -1,7 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 课程表导出：只暴露 cacheDir/exports/ 下的 ICS 文件 -->
+<!-- 课程表导出与内置更新安装：仅暴露 cacheDir 下的 exports/ 与 updates/ 目录 -->
 <paths>
     <cache-path
         name="course_export"
         path="exports/" />
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
 </paths>

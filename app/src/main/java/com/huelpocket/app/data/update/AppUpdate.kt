@@ -332,6 +332,9 @@ object UpdateCenter {
     /** 请求序号：静默检查与手动检查可能并发，只允许「最后一次请求」写回结果 */
     private val requestSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
+    /** 上次发起更新检查的单调时钟（ms），供切前台冷却重查防频控 */
+    private val lastCheckedElapsedMs = java.util.concurrent.atomic.AtomicLong(0L)
+
     /** 被「不再提醒」的版本号；持久化在 UiPrefsStore，重启后依然生效 */
     val mutedVersion: StateFlow<String?> =
         AppGraph.uiPrefsStore.flow
@@ -340,6 +343,7 @@ object UpdateCenter {
 
     /** 静默检查：只改 [release]，失败保持 null（红点自然不亮） */
     fun checkSilently() {
+        lastCheckedElapsedMs.set(android.os.SystemClock.elapsedRealtime())
         val seq = requestSeq.incrementAndGet()
         scope.launch {
             val result = AppReleaseClient.latest()
@@ -349,8 +353,21 @@ object UpdateCenter {
         }
     }
 
+    /**
+     * 切回前台时的冷却静默重查：距离上次检查超过 [minIntervalMs]（默认 2 小时）才重新问一次 GitHub，
+     * 解决国产 ROM 长期后台保活不冷启动导致迟迟不亮新版本红点的问题。
+     */
+    fun checkSilentlyIfStale(minIntervalMs: Long = 2L * 3600_000L) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val last = lastCheckedElapsedMs.get()
+        if (last == 0L || now - last >= minIntervalMs) {
+            checkSilently()
+        }
+    }
+
     /** 手动检查：完整走一遍 Checking → Done，结论状态由 phase + release 表达 */
     fun checkExplicit() {
+        lastCheckedElapsedMs.set(android.os.SystemClock.elapsedRealtime())
         val seq = requestSeq.incrementAndGet()
         scope.launch {
             _phase.value = Phase.Checking

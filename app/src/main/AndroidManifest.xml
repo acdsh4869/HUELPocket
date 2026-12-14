@@ -29,6 +29,8 @@
     <uses-permission android:name="android.permission.CAMERA" />
     <!-- 相机非必需：无相机设备（部分平板/ChromeOS）仍可安装，仅扫码功能不可用 -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- 应用内更新：自建直链/GitHub 分发不上应用商店，下载完 APK 后通过系统安装器覆盖升级 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ 包可见性：声明后才允许检测/拉起学习通（扫一扫兜底），
          否则 PackageManager 查不到该包，已安装也会被误判为未安装。 -->
