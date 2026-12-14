@@ -976,7 +976,7 @@ private fun UpdateCheckDialog(
             pendingInstallAfterPerm = false
             val ready = downloadState as? ApkUpdateDownloader.State.Ready
             if (ready != null && !ApkUpdateDownloader.launchApkInstaller(context, ready.file)) {
-                Toast.makeText(context, "拉起系统安装器失败，请重试或改用浏览器下载", Toast.LENGTH_SHORT).show()
+                Toast.makeText(context, "拉起系统安装器失败，请点击重试", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -990,14 +990,6 @@ private fun UpdateCheckDialog(
         canInstallUnknown = granted
         if (granted && !ApkUpdateDownloader.launchApkInstaller(context, ready.file)) {
             Toast.makeText(context, "拉起系统安装器失败，请点击下方按钮重试", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    fun openInBrowser(url: String) {
-        runCatching {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-        }.onFailure {
-            Toast.makeText(context, "无法打开下载地址", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -1027,7 +1019,6 @@ private fun UpdateCheckDialog(
                 when {
                     hasNew && release != null -> {
                         val r = release!!
-                        val browserFallbackUrl = r.directMirrorUrl ?: r.downloadUrl ?: r.pageUrl
                         val canInAppDownload = remember(r) { buildApkCandidateSources(r).isNotEmpty() }
 
                         Text(
@@ -1156,7 +1147,7 @@ private fun UpdateCheckDialog(
                                                 if (!ApkUpdateDownloader.launchApkInstaller(context, st.file)) {
                                                     Toast.makeText(
                                                         context,
-                                                        "无法拉起系统安装器，请改用浏览器下载",
+                                                        "无法拉起系统安装器，请稍后重试",
                                                         Toast.LENGTH_SHORT,
                                                     ).show()
                                                 }
@@ -1166,7 +1157,7 @@ private fun UpdateCheckDialog(
                                                     pendingInstallAfterPerm = false
                                                     Toast.makeText(
                                                         context,
-                                                        "无法打开安装权限设置，请改用浏览器下载",
+                                                        "无法打开安装权限设置，请手动前往系统设置开启",
                                                         Toast.LENGTH_SHORT,
                                                     ).show()
                                                 }
@@ -1184,13 +1175,6 @@ private fun UpdateCheckDialog(
                                             },
                                         )
                                     }
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { openInBrowser(browserFallbackUrl) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 44.dp),
-                                    ) { Text("浏览器下载（备用）") }
                                 }
                             }
 
@@ -1216,24 +1200,13 @@ private fun UpdateCheckDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp),
-                                    ) { Text("重试应用内下载") }
-                                    Spacer(Modifier.height(8.dp))
+                                    ) { Text("重试下载") }
                                 }
-                                OutlinedButton(
-                                    onClick = { openInBrowser(browserFallbackUrl) },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 46.dp),
-                                ) { Text("浏览器下载（备用）") }
                             }
 
                             ApkUpdateDownloader.State.Idle -> {
                                 Text(
-                                    text = if (canInAppDownload) {
-                                        "支持应用内高速直链原地下载，校验后直接覆盖安装，数据与登录态不丢。"
-                                    } else {
-                                        "下载会交给浏览器打开，覆盖安装数据不丢。"
-                                    },
+                                    text = "应用内直接下载并校验安装包，覆盖升级后课表、专注足迹与登录态不丢。",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1253,21 +1226,7 @@ private fun UpdateCheckDialog(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .heightIn(min = 48.dp),
-                                    ) { Text("立即更新（应用内下载）") }
-                                    Spacer(Modifier.height(8.dp))
-                                    OutlinedButton(
-                                        onClick = { openInBrowser(browserFallbackUrl) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 44.dp),
-                                    ) { Text("浏览器下载（备用）") }
-                                } else {
-                                    Button(
-                                        onClick = { openInBrowser(browserFallbackUrl) },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp),
-                                    ) { Text("前往下载") }
+                                    ) { Text("立即更新") }
                                 }
                             }
                         }
@@ -1279,15 +1238,15 @@ private fun UpdateCheckDialog(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp))
-                            Text("正在连接 GitHub……", style = MaterialTheme.typography.bodyMedium)
+                            Text("正在检查更新……", style = MaterialTheme.typography.bodyMedium)
                         }
                         Spacer(Modifier.height(24.dp))
                     }
 
                     release != null -> {
-                        // 查到了但不是更新（比当前版本旧/等）
+                        // 查到了且远端版本不高于当前版本
                         Text(
-                            "当前已是最新版本 v$current",
+                            "目前是最新版本 v$current",
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         // 已是最新版也允许回看本版更新说明（默认折叠）
@@ -1305,10 +1264,10 @@ private fun UpdateCheckDialog(
 
                     else -> {
                         Text(
-                            text = if (phase == UpdateCenter.Phase.Done) {
-                                "连不上 GitHub（校园网可能拦了），换移动数据再试一次。"
+                            text = if (phase == UpdateCenter.Phase.Failed) {
+                                "暂时无法获取更新信息，请检查网络后重试。"
                             } else {
-                                "点「检查更新」向 GitHub 要一次最新 release。"
+                                "点击「检查更新」获取最新版本。"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                         )

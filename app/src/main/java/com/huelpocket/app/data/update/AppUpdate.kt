@@ -245,11 +245,15 @@ object AppUpdate {
     }
 }
 
-/** GitHub Releases 的只读拉取。公开仓不需要 token；访问 `api.github.com` 即可，`github.com` 被校园网拦也不影响检测。 */
+/** 发布版本只读拉取：主源走 GitHub Releases API（带 ETag 304 缓存省限流额度），失败自动回退 releases/latest 302 跳转。 */
 object AppReleaseClient {
 
     private const val RELEASES_URL =
         "https://api.github.com/repos/acdsh4869/HUELPocket/releases/latest"
+    private const val RELEASES_LATEST_PAGE_URL =
+        "https://github.com/acdsh4869/HUELPocket/releases/latest"
+    private const val USER_AGENT = "HUELPocket-Android"
+    private val RELEASE_TAG_PATH = Regex("/releases/tag/([^/?#]+)")
 
     /**
      * 检测只求「问一下」：起连/整次都用短超时，开屏静默场景与手动场景都不该卡很久。
@@ -262,7 +266,18 @@ object AppReleaseClient {
         .callTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    private val noRedirectHttp = http.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .build()
+
     private val json = Json { ignoreUnknownKeys = true }
+
+    @Volatile
+    private var cachedEtag: String? = null
+
+    @Volatile
+    private var cachedRelease: AppRelease? = null
 
     internal fun parseReleaseJson(rawBody: String): AppRelease? = runCatching {
         val root = json.parseToJsonElement(rawBody).jsonObject
@@ -283,24 +298,70 @@ object AppReleaseClient {
             notes = notes,
             pageUrl = (root["html_url"] as? JsonPrimitive)?.contentOrNull
                 ?.takeIf { AppUpdate.mirrorUrl(it) != null }
-                ?: "https://github.com/acdsh4869/HUELPocket/releases/latest",
+                ?: RELEASES_LATEST_PAGE_URL,
             downloadUrl = (apk?.get("browser_download_url") as? JsonPrimitive)
                 ?.contentOrNull?.let { AppUpdate.mirrorUrl(it) },
             directMirrorUrl = AppUpdate.extractDirectMirrorUrl(notes),
         )
     }.getOrNull()?.takeIf { it.version.isNotBlank() }
 
-    suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
-        runCatching {
-            val request = Request.Builder()
-                .url(RELEASES_URL)
-                .header("Accept", "application/vnd.github+json")
-                .build()
-            http.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@withContext null
-                parseReleaseJson(response.body?.string().orEmpty())
+    /**
+     * 从 `releases/latest` 的 302 Location（如 `.../releases/tag/v0.18.2`）提取规范版本号。
+     * 不消耗 GitHub API 60 次/小时匿名限流配额，用作主源被限流或抖动时的纯只读回退。
+     */
+    internal fun parseReleaseFromRedirectLocation(location: String?): AppRelease? {
+        val raw = location?.trim().orEmpty()
+        if (raw.isEmpty()) return null
+        val tag = RELEASE_TAG_PATH.find(raw)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val version = tag.removePrefix("v").removePrefix("V").trim()
+        if (version.isEmpty() || !version.first().isDigit()) return null
+        val pageUrl = AppUpdate.mirrorUrl(raw) ?: RELEASES_LATEST_PAGE_URL
+        val apkUrl = "https://github.com/acdsh4869/HUELPocket/releases/download/$tag/app-release-$version.apk"
+        return AppRelease(
+            version = version,
+            notes = "",
+            pageUrl = pageUrl,
+            downloadUrl = apkUrl,
+            directMirrorUrl = null,
+        )
+    }
+
+    private fun fetchViaApi(): AppRelease? = runCatching {
+        val reqBuilder = Request.Builder()
+            .url(RELEASES_URL)
+            .header("Accept", "application/vnd.github+json")
+            .header("User-Agent", USER_AGENT)
+        val etag = cachedEtag
+        val cached = cachedRelease
+        if (!etag.isNullOrBlank() && cached != null) {
+            reqBuilder.header("If-None-Match", etag)
+        }
+        http.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 304 && cached != null) {
+                return@runCatching cached
             }
-        }.getOrNull()
+            if (!response.isSuccessful) return@runCatching null
+            val parsed = parseReleaseJson(response.body?.string().orEmpty()) ?: return@runCatching null
+            cachedEtag = response.header("ETag")
+            cachedRelease = parsed
+            parsed
+        }
+    }.getOrNull()
+
+    private fun fetchViaLatestRedirect(): AppRelease? = runCatching {
+        val request = Request.Builder()
+            .url(RELEASES_LATEST_PAGE_URL)
+            .head()
+            .header("User-Agent", USER_AGENT)
+            .build()
+        noRedirectHttp.newCall(request).execute().use { response ->
+            if (response.code !in 300..399) return@runCatching null
+            parseReleaseFromRedirectLocation(response.header("Location"))
+        }
+    }.getOrNull()
+
+    suspend fun latest(): AppRelease? = withContext(Dispatchers.IO) {
+        fetchViaApi() ?: fetchViaLatestRedirect()
     }
 }
 
@@ -308,7 +369,7 @@ object AppReleaseClient {
  * 检测更新的进程内状态中心：更多页入口、弹窗、dock 角标共享同一份。
  *
  *  · 开屏静默查一次（[checkSilently]，失败无声，红点不误报也不打扰）；
- *  · 手动查（[checkExplicit]）给弹窗完整的 Checking→结论 状态；
+ *  · 手动查（[checkExplicit]）给弹窗完整的 Checking→Done/Failed 状态；
  *  · 「不再提醒」落在 UiPrefsStore（[setUpdateMutedVersion]），重启后依然生效。
  */
 object UpdateCenter {
@@ -319,11 +380,12 @@ object UpdateCenter {
     /** 最近一次成功拉到的远端 release；null = 还没查到过（不等于没有新版） */
     val release: StateFlow<AppRelease?> = _release
 
-    /** 手动检查的阶段性状态，弹窗用来显示「正在检查 / 已是最新 / 网络不通」 */
+    /** 手动检查的阶段性状态，弹窗用来显示「正在检查 / 已是最新 / 暂不可达」 */
     sealed interface Phase {
         data object Idle : Phase
         data object Checking : Phase
         data object Done : Phase
+        data object Failed : Phase
     }
 
     private val _phase = MutableStateFlow<Phase>(Phase.Idle)
@@ -341,20 +403,20 @@ object UpdateCenter {
             .map { it.updateMutedVersion }
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** 静默检查：只改 [release]，失败保持 null（红点自然不亮） */
+    /** 静默检查：只改 [release]，失败保持原值（红点自然不误报） */
     fun checkSilently() {
         lastCheckedElapsedMs.set(android.os.SystemClock.elapsedRealtime())
         val seq = requestSeq.incrementAndGet()
         scope.launch {
             val result = AppReleaseClient.latest()
-            // 只有「最新一次请求」且确实拉到数据时才覆盖：
-            // 否则网络抖动的 null 会抹掉已经发现的新版本，或把手动检查的结果盖成 null
-            if (result != null && requestSeq.get() == seq) _release.value = result
+            if (result != null && requestSeq.get() == seq) {
+                _release.value = result
+            }
         }
     }
 
     /**
-     * 切回前台时的冷却静默重查：距离上次检查超过 [minIntervalMs]（默认 2 小时）才重新问一次 GitHub，
+     * 切回前台时的冷却静默重查：距离上次检查超过 [minIntervalMs]（默认 2 小时）才重新检查一次，
      * 解决国产 ROM 长期后台保活不冷启动导致迟迟不亮新版本红点的问题。
      */
     fun checkSilentlyIfStale(minIntervalMs: Long = 2L * 3600_000L) {
@@ -365,17 +427,24 @@ object UpdateCenter {
         }
     }
 
-    /** 手动检查：完整走一遍 Checking → Done，结论状态由 phase + release 表达 */
+    /**
+     * 手动检查：完整走一遍 Checking → Done / Failed。
+     * 瞬时网络抖动返回 null 时不抹掉此前已成功获取的 [_release]，避免刚升完最新版被误判成连不上网。
+     */
     fun checkExplicit() {
         lastCheckedElapsedMs.set(android.os.SystemClock.elapsedRealtime())
         val seq = requestSeq.incrementAndGet()
         scope.launch {
             _phase.value = Phase.Checking
             val result = AppReleaseClient.latest()
-            // release 只由「最后一次请求」写：旧请求的 null 不能把新结果抹掉；
-            // 但 phase 必须收尾，否则弹窗会永远停在「正在检查」
-            if (requestSeq.get() == seq) _release.value = result
-            _phase.value = Phase.Done
+            if (requestSeq.get() == seq) {
+                if (result != null) {
+                    _release.value = result
+                    _phase.value = Phase.Done
+                } else {
+                    _phase.value = if (_release.value != null) Phase.Done else Phase.Failed
+                }
+            }
         }
     }
 

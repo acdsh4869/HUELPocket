@@ -87,7 +87,7 @@ internal fun buildApkCandidateSources(release: AppRelease): List<ApkCandidateSou
         result += ApkCandidateSource(url = it, label = "国内高速直链")
     }
     release.downloadUrl?.takeIf { isAllowedApkDownloadUrl(it) }?.let {
-        result += ApkCandidateSource(url = it, label = "GitHub 源")
+        result += ApkCandidateSource(url = it, label = "备用通道")
     }
     return result
 }
@@ -150,7 +150,7 @@ internal fun validateApkArchiveMetadata(
     currentVersionCode: Long,
 ): String? {
     if (archivePackageName.isNullOrBlank()) {
-        return "安装包解析失败，文件可能已损坏，请重试或用浏览器下载"
+        return "安装包解析失败，文件可能已损坏，请稍后重试"
     }
     if (archivePackageName != currentPackageName) {
         return "安装包标识校验不通过（非本应用），已拒绝安装"
@@ -226,7 +226,7 @@ object ApkUpdateDownloader {
         val appContext = context.applicationContext
         val sources = buildApkCandidateSources(release)
         if (sources.isEmpty()) {
-            _state.value = State.Error(release.version, "当前版本暂无可直连的 APK 地址，请使用浏览器下载")
+            _state.value = State.Error(release.version, "当前版本暂无可直连的安装包地址，请稍后重试")
             return
         }
 
@@ -334,7 +334,7 @@ object ApkUpdateDownloader {
             return
         }
 
-        var lastError = "下载失败，请稍后重试或改用浏览器下载"
+        var lastError = "下载失败，请检查网络后重试"
         for ((index, source) in sources.withIndex()) {
             runCatching { partFile.delete() }
             try {
@@ -379,7 +379,7 @@ object ApkUpdateDownloader {
             } catch (t: Throwable) {
                 runCatching { partFile.delete() }
                 lastError = t.message?.takeIf { it.isNotBlank() }
-                    ?: if (index < sources.lastIndex) "直链暂不可用，正在切换备用源…" else "网络异常，请重试或改用浏览器下载"
+                    ?: if (index < sources.lastIndex) "主通道暂不可用，正在切换备用通道…" else "网络异常，请检查网络后重试"
             }
         }
         _state.value = State.Error(version = version, message = lastError)
@@ -517,7 +517,7 @@ object ApkUpdateDownloader {
             FileInputStream(file).use { it.read(header) }
         }.getOrDefault(0)
         if (read < 4 || !isValidZipApkHeader(header)) {
-            return "下载到的文件不是有效 APK（可能遭遇网络拦截），请重试或用浏览器下载"
+            return "下载到的文件不是有效 APK（可能遭遇网络拦截），请切换网络后重试"
         }
         val pm = appContext.packageManager
         val archiveInfo = runCatching {

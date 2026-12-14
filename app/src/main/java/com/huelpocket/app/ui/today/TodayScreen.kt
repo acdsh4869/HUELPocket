@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,10 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Login
 import androidx.compose.material3.AlertDialog
@@ -139,24 +140,40 @@ fun TodayScreen(
     val today by rememberToday()
     LaunchedEffect(today) { timelineVm.reload() }
 
-    val content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
-        val dockClearance = LocalDockClearance.current
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = dockClearance),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Spacer(Modifier.height(4.dp))
+    val dockClearance = LocalDockClearance.current
+    // 按用户自定义的顺序渲染；隐藏项与「拿不到入口」的模块直接跳过。
+    // 专注卡只有在能打开番茄钟时才有意义（旧调用方没传 onOpenFocus 时不算可见模块）。
+    val renderable = remember(uiPrefs.visibleHomeModules, onOpenFocus) {
+        uiPrefs.visibleHomeModules
+            .filterNot { it == HomeModule.FOCUS && onOpenFocus == null }
+    }
+    val conditionalOnly = remember(renderable) {
+        renderable.isNotEmpty() && renderable.all {
+            it == HomeModule.CUSTOM_SCHEDULE || it == HomeModule.LAUNDRY_TIMER
+        }
+    }
+    val showConditionalHint = conditionalOnly && timeline.loaded &&
+        !(renderable.contains(HomeModule.CUSTOM_SCHEDULE) && timeline.customEntries.isNotEmpty()) &&
+        !(renderable.contains(HomeModule.LAUNDRY_TIMER) && laundryHasContent)
 
-            if (!state.loggedIn) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = 16.dp,
+            end = 16.dp,
+            top = 4.dp,
+            bottom = dockClearance + 4.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        if (!state.loggedIn) {
+            item(key = "login_prompt", contentType = "login_prompt") {
                 LoginPromptCard(onOpenLogin)
             }
+        }
 
-            if (timeline.loaded) {
+        if (timeline.loaded) {
+            item(key = "next_course_hero", contentType = "next_course_hero") {
                 NextCourseHeroCard(
                     entries = timeline.entries,
                     nowMin = timeline.nowMin,
@@ -169,89 +186,80 @@ fun TodayScreen(
                     },
                 )
             }
+        }
 
-            // 按用户自定义的顺序渲染；隐藏项与「拿不到入口」的模块直接跳过。
-            // 专注卡只有在能打开番茄钟时才有意义（旧调用方没传 onOpenFocus 时不算可见模块）。
-            val renderable = uiPrefs.visibleHomeModules
-                .filterNot { it == HomeModule.FOCUS && onOpenFocus == null }
-
-            if (renderable.isEmpty()) {
-                // 五个模块全被隐藏：给一张空态卡，避免整页只剩登录提示/白屏
+        if (renderable.isEmpty()) {
+            // 五个模块全被隐藏：给一张空态卡，避免整页只剩登录提示/白屏
+            item(key = "empty_layout", contentType = "empty_layout") {
                 HomeLayoutEmptyCard(
                     onManageLayout = onOpenHomeLayout,
                     onResetLayout = {
                         layoutScope.launch { AppGraph.uiPrefsStore.resetHomeLayout() }
                     },
                 )
-            } else {
-                // 只留「条件卡」（今天的日程 / 洗衣倒计时）且当前都没内容时，卡片自身不渲染 ——
-                // 补一张温和提示，别让首页看起来像白屏（时间轴加载完成后再判定）
-                val conditionalOnly = renderable.all {
-                    it == HomeModule.CUSTOM_SCHEDULE || it == HomeModule.LAUNDRY_TIMER
-                }
-                val hasSchedule = renderable.contains(HomeModule.CUSTOM_SCHEDULE) &&
-                    timeline.customEntries.isNotEmpty()
-                val hasLaundry = renderable.contains(HomeModule.LAUNDRY_TIMER) && laundryHasContent
-                if (conditionalOnly && timeline.loaded && !hasSchedule && !hasLaundry) {
+            }
+        } else {
+            // 只留「条件卡」（今天的日程 / 洗衣倒计时）且当前都没内容时，卡片自身不渲染 ——
+            // 补一张温和提示，别让首页看起来像白屏（时间轴加载完成后再判定）
+            if (showConditionalHint) {
+                item(key = "conditional_only_hint", contentType = "conditional_only_hint") {
                     ConditionalOnlyHintCard(
                         hasScheduleModule = renderable.contains(HomeModule.CUSTOM_SCHEDULE),
                         hasLaundryModule = renderable.contains(HomeModule.LAUNDRY_TIMER),
                         onManageLayout = onOpenHomeLayout,
                     )
                 }
-
-                renderable.forEach { module ->
-                    key(module) {
-                        when (module) {
-                            // 番茄钟从 Dock 移除后，入口固定在日视图顶部；
-                            // 左「番茄钟」/ 右「随机提示音」对称双卡，点按进页、长按就地开停
-                            HomeModule.FOCUS -> onOpenFocus?.let { openFocus ->
-                                FocusBentoSlot(
-                                    focusVm = focusVm,
-                                    minutesUntilNextCourse = minutesUntilNext,
-                                    todayFocusSeconds = timeline.focusSeconds,
-                                    onOpenFocus = openFocus,
-                                    onOpenPrompt = onOpenPrompt,
-                                    onPromptConflict = { promptConflict = it },
-                                    onSessionEnded = { timelineVm.reload() },
-                                )
-                            }
-
-                            // 学情热力图：默认紧跟专注卡下方 —— 刚专注完就能看到今日格子变深
-                            HomeModule.STUDY_HEATMAP -> StudyHeatmapCard(
-                                records = boardRecords,
-                                tags = boardTags,
-                                onClick = onOpenStudyBoard,
-                            )
-
-                            // 今天的时间轴：上课 / 已完成的专注
-                            HomeModule.TODAY_TIMELINE -> TodayTimelineCard(
-                                state = timeline,
-                                onOpenSchedule = null,
-                                notes = courseNotes,
-                                onCourseClick = { entry ->
-                                    selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
-                                },
-                            )
-
-                            // 今天的日程：自己在课表里加的
-                            HomeModule.CUSTOM_SCHEDULE -> TodayCustomScheduleCard(
-                                entries = timeline.customEntries,
-                                onOpenSchedule = null,
-                            )
-
-                            // 洗衣倒计时：纯全自动，没在洗衣服时完全不占位
-                            HomeModule.LAUNDRY_TIMER -> LaundryTimerCard()
-                        }
-                    }
-                }
             }
 
-            Spacer(Modifier.height(4.dp))
+            items(
+                items = renderable,
+                key = { it.name },
+                contentType = { it.name },
+            ) { module ->
+                when (module) {
+                    // 番茄钟从 Dock 移除后，入口固定在日视图顶部；
+                    // 左「番茄钟」/ 右「随机提示音」对称双卡，点按进页、长按就地开停
+                    HomeModule.FOCUS -> onOpenFocus?.let { openFocus ->
+                        FocusBentoSlot(
+                            focusVm = focusVm,
+                            minutesUntilNextCourse = minutesUntilNext,
+                            todayFocusSeconds = timeline.focusSeconds,
+                            onOpenFocus = openFocus,
+                            onOpenPrompt = onOpenPrompt,
+                            onPromptConflict = { promptConflict = it },
+                            onSessionEnded = { timelineVm.reload() },
+                        )
+                    }
+
+                    // 学情热力图：默认紧跟专注卡下方 —— 刚专注完就能看到今日格子变深
+                    HomeModule.STUDY_HEATMAP -> StudyHeatmapCard(
+                        records = boardRecords,
+                        tags = boardTags,
+                        onClick = onOpenStudyBoard,
+                    )
+
+                    // 今天的时间轴：上课 / 已完成的专注
+                    HomeModule.TODAY_TIMELINE -> TodayTimelineCard(
+                        state = timeline,
+                        onOpenSchedule = null,
+                        notes = courseNotes,
+                        onCourseClick = { entry ->
+                            selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                        },
+                    )
+
+                    // 今天的日程：自己在课表里加的
+                    HomeModule.CUSTOM_SCHEDULE -> TodayCustomScheduleCard(
+                        entries = timeline.customEntries,
+                        onOpenSchedule = null,
+                    )
+
+                    // 洗衣倒计时：纯全自动，没在洗衣服时完全不占位
+                    HomeModule.LAUNDRY_TIMER -> LaundryTimerCard()
+                }
+            }
         }
     }
-
-    content(androidx.compose.foundation.layout.PaddingValues(0.dp))
 
     selectedCourse?.let { target ->
         CourseDetailSheet(

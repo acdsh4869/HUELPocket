@@ -36,11 +36,11 @@ android {
         applicationId = "com.huelpocket.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 100
+        versionCode = 101
         // 版本号从 0.1.0 重新起算（fork 残留的 0.33.x 与上游脱钩）；
         // ⚠️ 升级判断只认 versionCode（Android 的规则），versionName 是给人看的；
         // 每次发版 versionCode 必须 +1。versionCode 归零后旧包（97+）无法覆盖安装，需卸载重装。
-        versionName = "0.18.2"
+        versionName = "0.18.3"
 
         // 瘦身：本应用无 JNI 业务代码，minSdk = 31（Android 12+ 全是 64 位设备），
         // 只打 arm64-v8a 一份 so，直接省掉约一半的第三方 native 体积；中文资源全量保留。

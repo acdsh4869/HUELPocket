@@ -325,4 +325,25 @@ class AppUpdateTest {
         assertTrue("摘要应保留更新内容", summary.contains("滚轮选择器"))
         assertFalse("摘要不应暴露直链地址", summary.contains("huelpocket-dl.pages.dev"))
     }
+
+    @Test
+    fun `解析_releases_latest_302重定向回退能提取版本号并拒绝非tag地址`() {
+        val ok = AppReleaseClient.parseReleaseFromRedirectLocation(
+            "https://github.com/acdsh4869/HUELPocket/releases/tag/v0.18.2",
+        )
+        assertEquals("302 Location 应正确提取版本号", "0.18.2", ok?.version)
+        assertEquals(
+            "回退源应拼出对应版本 APK 下载链接",
+            "https://github.com/acdsh4869/HUELPocket/releases/download/v0.18.2/app-release-0.18.2.apk",
+            ok?.downloadUrl,
+        )
+        assertNull(
+            "非 tag 重定向路径应返回 null",
+            AppReleaseClient.parseReleaseFromRedirectLocation("https://github.com/acdsh4869/HUELPocket/releases"),
+        )
+        assertNull(
+            "空白 Location 应返回 null",
+            AppReleaseClient.parseReleaseFromRedirectLocation("   "),
+        )
+    }
 }

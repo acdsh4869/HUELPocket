@@ -80,7 +80,7 @@ class ApkUpdateDownloaderTest {
         val sources = buildApkCandidateSources(release)
         assertEquals("应包含直链与 GitHub 两个候选源", 2, sources.size)
         assertEquals("国内高速直链应排第一顺位", "国内高速直链", sources[0].label)
-        assertEquals("GitHub 源应排第二顺位作自动回退", "GitHub 源", sources[1].label)
+        assertEquals("备用通道应排第二顺位作自动回退", "备用通道", sources[1].label)
     }
 
     @Test
