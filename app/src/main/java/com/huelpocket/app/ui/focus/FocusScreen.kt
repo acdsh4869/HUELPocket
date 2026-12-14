@@ -1,6 +1,13 @@
 package com.huelpocket.app.ui.focus
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +22,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -63,17 +72,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
@@ -526,49 +539,527 @@ private fun TagManageDialog(
     }
 }
 
-// ── 今日统计 ──────────────────────────────────────────────────────────────
+// ── 今日统计（融合版：圆环 + 04:00 节律条 + 今天/本周/本月/总计） ─────────
+
+/** 今日节律条上的一段专注区间（归一化到 0f..1f，对应 04:00 → 次日 04:00）。 */
+internal data class RhythmSegment(
+    val startFraction: Float,
+    val endFraction: Float,
+    val completed: Boolean,
+)
+
+internal data class CycleRingProgress(
+    val inCycle: Int,
+    val completedCycles: Int,
+    val fraction: Float,
+)
+
+/**
+ * 将今日专注记录投影到 `[dayStartMs, dayEndMs]`（04:00 → 次日 04:00）的 0..1 区间。
+ * 番茄钟、独立随机提示音与手动补录的 `Phase.FOCUS` 记录全部纳入展示。
+ */
+internal fun buildTodayRhythmSegments(
+    records: List<FocusRecord>,
+    dayStartMs: Long,
+    dayEndMs: Long,
+): List<RhythmSegment> {
+    val span = (dayEndMs - dayStartMs).coerceAtLeast(1L).toDouble()
+    return records.asSequence()
+        .filter { it.phase == Phase.FOCUS && it.actualSeconds > 0 }
+        .sortedBy { it.startedAt }
+        .map { r ->
+            val start = ((r.startedAt - dayStartMs) / span).toFloat().coerceIn(0f, 1f)
+            val effectiveEndMs = maxOf(r.endedAt, r.startedAt + r.actualSeconds * 1_000L)
+            val end = ((effectiveEndMs - dayStartMs) / span).toFloat().coerceIn(start, 1f)
+            RhythmSegment(startFraction = start, endFraction = end, completed = r.completed)
+        }
+        .toList()
+}
+
+/** 计算今日已完成番茄在当前长休息周期内的圆环进度。 */
+internal fun todayCycleProgress(sessions: Int, cycleSize: Int): CycleRingProgress {
+    val safeCycle = cycleSize.coerceAtLeast(1)
+    val safeSessions = sessions.coerceAtLeast(0)
+    val inCycle = if (safeSessions == 0) 0 else ((safeSessions - 1) % safeCycle) + 1
+    val completedCycles = safeSessions / safeCycle
+    return CycleRingProgress(
+        inCycle = inCycle,
+        completedCycles = completedCycles,
+        fraction = (inCycle.toFloat() / safeCycle.toFloat()).coerceIn(0f, 1f),
+    )
+}
+
+/** 底部三联微槽用的紧凑时长文案，避免窄屏折行。 */
+internal fun compactFocusDuration(seconds: Int): String {
+    if (seconds <= 0) return "—"
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    return when {
+        h > 0 && m > 0 -> "${h}小时${m}分"
+        h > 0 -> "${h}小时"
+        m > 0 -> "${m}分钟"
+        else -> "不到1分"
+    }
+}
 
 @Composable
 private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var showDayTip by remember { mutableStateOf(false) }
+
+    val cycleSize = ui.prefs.longBreakEvery.coerceAtLeast(1)
+    val todayPomos = ui.summary.today.sessions
+    val todaySeconds = ui.summary.today.seconds
+    val ringInfo = remember(todayPomos, cycleSize) {
+        todayCycleProgress(todayPomos, cycleSize)
+    }
+    val animatedRing by animateFloatAsState(
+        targetValue = ringInfo.fraction,
+        animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+        label = "todayRingProgress",
+    )
+
+    // 04:00 → 次日 04:00 节律条数据与当前时刻指针
+    val nowMs = System.currentTimeMillis()
+    val dayKey = remember(nowMs / 60_000L) { FocusStats.dayKey(nowMs) }
+    val dayStartMs = remember(dayKey) { FocusStats.dayStart(dayKey) }
+    val dayEndMs = remember(dayKey) { FocusStats.dayEnd(dayKey) }
+    val segments = remember(ui.todayRecords, dayStartMs, dayEndMs) {
+        buildTodayRhythmSegments(ui.todayRecords, dayStartMs, dayEndMs)
+    }
+    val nowFraction = ((nowMs - dayStartMs).toDouble() / (dayEndMs - dayStartMs).coerceAtLeast(1L))
+        .toFloat()
+        .coerceIn(0f, 1f)
+
+    val cycleBadge = when {
+        todayPomos <= 0 -> "待开启"
+        ringInfo.inCycle == cycleSize -> "已满 ${ringInfo.completedCycles} 轮"
+        else -> "第 ${ringInfo.completedCycles + 1} 轮"
+    }
+    val heroHint = when {
+        todayPomos <= 0 && todaySeconds <= 0 -> "开启第一个番茄，点亮今日圆环"
+        todayPomos <= 0 -> "已记录专注时长，完成一轮点亮番茄"
+        ringInfo.inCycle < cycleSize -> "再完成 ${cycleSize - ringInfo.inCycle} 个番茄进入长休息"
+        else -> "本轮番茄已完成，注意适度放松"
+    }
+
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("今天", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                TextButton(onClick = onManual) {
-                    Icon(Icons.Filled.EditNote, contentDescription = null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("补录")
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // 顶部栏：今日专注 + i 换日说明按钮 + 轻量「＋ 补录」胶囊
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = "今日专注",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (showDayTip) cs.primary.copy(alpha = 0.16f)
+                                else cs.onSurface.copy(alpha = 0.07f),
+                            )
+                            .clickable { showDayTip = !showDayTip },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "i",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (showDayTip) cs.primary else cs.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(cs.primary.copy(alpha = 0.10f))
+                        .border(1.dp, cs.primary.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                        .clickable(onClick = onManual)
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = cs.primary,
+                        modifier = Modifier.size(14.dp),
+                    )
+                    Text(
+                        text = "补录",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.primary,
+                    )
                 }
             }
-            Row(Modifier.fillMaxWidth()) {
-                StatCell("专注时长", FocusStats.humanDuration(ui.summary.today.seconds), Modifier.weight(1f))
-                StatCell("番茄", "${ui.summary.today.sessions} 个", Modifier.weight(1f))
-                StatCell("本周", FocusStats.humanDuration(ui.summary.week.seconds), Modifier.weight(1f))
+
+            AnimatedVisibility(visible = showDayTip) {
+                Text(
+                    text = "按凌晨 4 点换日：熬夜学到凌晨 1 点仍计入前一天晚上，下方节律条即对应 04:00 → 次日 04:00（含番茄钟与随机提示音记录）。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(cs.primary.copy(alpha = 0.06f))
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                )
             }
-            Text(
-                text = "本月 ${FocusStats.humanDuration(ui.summary.month.seconds)} · " +
-                    "本月番茄 ${ui.summary.month.sessions} 个",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "统计按凌晨 4 点划分一天：学到凌晨 1 点算前一天晚上。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+
+            // 第一层：左环右数（方案三圆环 + 今日大号时长）
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Box(
+                    modifier = Modifier.size(86.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val trackColor = cs.primary.copy(alpha = 0.14f)
+                    val arcPrimary = cs.primary
+                    val arcSecondary = cs.primary.copy(alpha = 0.72f)
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val strokePx = 7.5.dp.toPx()
+                        val inset = strokePx / 2f
+                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                        drawArc(
+                            color = trackColor,
+                            startAngle = -90f,
+                            sweepAngle = 360f,
+                            useCenter = false,
+                            topLeft = Offset(inset, inset),
+                            size = arcSize,
+                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                        )
+                        if (animatedRing > 0.001f) {
+                            drawArc(
+                                brush = Brush.linearGradient(listOf(arcPrimary, arcSecondary)),
+                                startAngle = -90f,
+                                sweepAngle = 360f * animatedRing,
+                                useCenter = false,
+                                topLeft = Offset(inset, inset),
+                                size = arcSize,
+                                style = Stroke(width = strokePx, cap = StrokeCap.Round),
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = todayPomos.toString(),
+                            style = MaterialTheme.typography.headlineSmall.copy(
+                                fontFeatureSettings = "tnum",
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = cs.onSurface,
+                        )
+                        Text(
+                            text = "番茄 · ${ringInfo.inCycle}/$cycleSize",
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "今天",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                        )
+                        Text(
+                            text = cycleBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(cs.primary.copy(alpha = 0.12f))
+                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                        )
+                    }
+
+                    TodayHeroDurationText(seconds = todaySeconds)
+
+                    Text(
+                        text = heroHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            // 第二层：04:00 → 次日 04:00 今日专注节律条（方案四）
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "今日专注节律",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        RhythmLegendDot(color = cs.primary, label = "完成")
+                        RhythmLegendDot(color = cs.tertiary.copy(alpha = 0.80f), label = "中断/提示音")
+                    }
+                }
+
+                val trackBg = cs.primary.copy(alpha = 0.13f)
+                val segComplete = cs.primary
+                val segOther = cs.tertiary.copy(alpha = 0.78f)
+                val nowColor = cs.onSurface.copy(alpha = 0.42f)
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(12.dp),
+                ) {
+                    val trackTop = 1.dp.toPx()
+                    val trackHeight = size.height - 2.dp.toPx()
+                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                    drawRoundRect(
+                        color = trackBg,
+                        topLeft = Offset(0f, trackTop),
+                        size = Size(size.width, trackHeight),
+                        cornerRadius = radius,
+                    )
+                    val minSegW = 5.dp.toPx()
+                    val segTop = trackTop + 1.dp.toPx()
+                    val segH = (trackHeight - 2.dp.toPx()).coerceAtLeast(2f)
+                    val segRadius = CornerRadius(segH / 2f, segH / 2f)
+                    segments.forEach { seg ->
+                        val left = (seg.startFraction * size.width).coerceIn(0f, (size.width - minSegW).coerceAtLeast(0f))
+                        val rawW = (seg.endFraction - seg.startFraction) * size.width
+                        val segW = rawW.coerceAtLeast(minSegW).coerceAtMost(size.width - left)
+                        drawRoundRect(
+                            color = if (seg.completed) segComplete else segOther,
+                            topLeft = Offset(left, segTop),
+                            size = Size(segW, segH),
+                            cornerRadius = segRadius,
+                        )
+                    }
+                    // 当前时刻游标
+                    val nowX = (nowFraction * size.width).coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
+                    drawLine(
+                        color = nowColor,
+                        start = Offset(nowX, 0f),
+                        end = Offset(nowX, size.height),
+                        strokeWidth = 1.8.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    listOf("04:00", "10:00", "16:00", "22:00", "次日04").forEach { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 10.sp,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = cs.onSurfaceVariant.copy(alpha = 0.78f),
+                        )
+                    }
+                }
+            }
+
+            // 第三层：本周 / 本月 / 总计 三联柔底微槽
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SummaryMiniTile(
+                    label = "本周",
+                    duration = compactFocusDuration(ui.summary.week.seconds),
+                    pomos = "${ui.summary.week.sessions} 番茄",
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryMiniTile(
+                    label = "本月",
+                    duration = compactFocusDuration(ui.summary.month.seconds),
+                    pomos = "${ui.summary.month.sessions} 番茄",
+                    modifier = Modifier.weight(1f),
+                )
+                SummaryMiniTile(
+                    label = "总计",
+                    duration = compactFocusDuration(ui.summary.allTime.seconds),
+                    pomos = "${ui.summary.allTime.sessions} 番茄",
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier) {
+private fun TodayHeroDurationText(seconds: Int) {
+    val cs = MaterialTheme.colorScheme
+    val h = seconds / 3600
+    val m = (seconds % 3600) / 60
+    if (seconds <= 0) {
+        Text(
+            text = "0 分钟",
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.Bold,
+            ),
+            color = cs.onSurface,
+        )
+    } else if (h == 0 && m == 0) {
+        Text(
+            text = "不到 1 分钟",
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.Bold,
+            ),
+            color = cs.onSurface,
+        )
+    } else {
+        Text(
+            text = buildAnnotatedString {
+                if (h > 0) {
+                    withStyle(
+                        SpanStyle(
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                        ),
+                    ) { append(h.toString()) }
+                    withStyle(
+                        SpanStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.onSurfaceVariant,
+                        ),
+                    ) { append(" 小时 ") }
+                }
+                if (m > 0 || h == 0) {
+                    withStyle(
+                        SpanStyle(
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                        ),
+                    ) { append(m.toString()) }
+                    withStyle(
+                        SpanStyle(
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = cs.onSurfaceVariant,
+                        ),
+                    ) { append(" 分钟") }
+                }
+            },
+            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun RhythmLegendDot(color: androidx.compose.ui.graphics.Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(color),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun SummaryMiniTile(
+    label: String,
+    duration: String,
+    pomos: String,
+    modifier: Modifier = Modifier,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .background(cs.primary.copy(alpha = 0.065f))
+            .padding(horizontal = 10.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
         )
-        Text(text = value, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = duration,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontFeatureSettings = "tnum",
+                fontWeight = FontWeight.Bold,
+            ),
+            color = cs.onSurface,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Text(
+            text = pomos,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = 10.sp,
+                fontFeatureSettings = "tnum",
+            ),
+            color = cs.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
