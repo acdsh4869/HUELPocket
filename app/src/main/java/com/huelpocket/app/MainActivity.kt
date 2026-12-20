@@ -96,6 +96,9 @@ class MainActivity : ComponentActivity() {
                         initialRoute = widgetRoute,
                         routeToken = routeToken,
                     )
+                    // 开了上课提醒却没进省电白名单时主动弹一次（一天最多一次）。
+                    // 放在用户须知之后：第一次打开 App 先看须知，别两件事叠在一起。
+                    com.huelpocket.app.ui.components.BatteryGuideHost(uiPrefs = prefs)
                 }
             }
         }

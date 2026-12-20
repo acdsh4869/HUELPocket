@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +38,19 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.data.prefs.UiPrefsStore
+import com.huelpocket.app.reminder.BatteryGuideState
 import com.huelpocket.app.reminder.CLASS_REMINDER_LEAD_OPTIONS
 import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.reminder.ReminderNotifications
+import com.huelpocket.app.reminder.batteryGuideCopy
+import com.huelpocket.app.reminder.resolveBatteryGuideState
+import com.huelpocket.app.reminder.resolveBatteryVendor
+import com.huelpocket.app.ui.components.BatteryGuidePrefs
+import com.huelpocket.app.ui.components.BatteryGuideSuppression
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.LiquidInkSwitch
 import kotlinx.coroutines.launch
+import java.time.LocalDate
 
 /**
  * 「上课提醒」设置区。
@@ -89,6 +98,16 @@ fun ClassReminderContent(
     var exactAlarmAllowed by remember {
         mutableStateOf(ReminderNotifications.canScheduleExactAlarms(context))
     }
+    var batteryExempted by remember {
+        mutableStateOf(ReminderNotifications.isIgnoringBatteryOptimizations(context))
+    }
+    var vendorStepsExpanded by remember { mutableStateOf(false) }
+
+    // 当前页已完整展示内嵌省电引导：停留期间抑制根部 BatteryGuideDialog，避免重复弹窗或撞车
+    DisposableEffect(Unit) {
+        BatteryGuideSuppression.enter()
+        onDispose { BatteryGuideSuppression.exit() }
+    }
 
     /** 每次授权状态变化后都重排一次：刚拿到精确闹钟权限时，原来那条"可能延迟"的闹钟该换成精确的 */
     fun reschedule() {
@@ -98,6 +117,7 @@ fun ClassReminderContent(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         notificationGranted = ReminderNotifications.hasNotificationPermission(context)
         exactAlarmAllowed = ReminderNotifications.canScheduleExactAlarms(context)
+        batteryExempted = ReminderNotifications.isIgnoringBatteryOptimizations(context)
         reschedule()
     }
 
@@ -119,6 +139,10 @@ fun ClassReminderContent(
     }
 
     fun setEnabled(enabled: Boolean) {
+        if (enabled) {
+            // 用户正在当前页直面内嵌的省电引导，记为今日已触达，避免返回首页瞬间又被重复弹窗打断
+            BatteryGuidePrefs.markDismissedToday(context, LocalDate.now().toEpochDay())
+        }
         scope.launch {
             store.setClassReminderEnabled(enabled)
             runCatching { ClassReminderScheduler.reschedule(context) }
@@ -208,12 +232,89 @@ fun ClassReminderContent(
                     }
                 }
             }
+
+            // ── 省电白名单：闹钟排得上但进程被冻结，到点叫不醒 App，提醒一条都发不出 ──
+            val guideCopy = batteryGuideCopy(resolveBatteryVendor(Build.MANUFACTURER))
+            when (resolveBatteryGuideState(uiPrefs.classReminderEnabled, batteryExempted)) {
+                BatteryGuideState.NEEDS_EXEMPTION -> {
+                    PermissionHint(
+                        text = "系统会把后台应用冻结，到点可能叫不醒本应用，提醒就发不出来。",
+                        actionLabel = guideCopy.actionLabel,
+                    ) {
+                        if (!ReminderNotifications.openBatteryOptimizationSettings(context)) {
+                            vendorStepsExpanded = true
+                            Toast.makeText(
+                                context,
+                                "无法自动打开系统设置，请按下方步骤手动设置",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    }
+                    VendorStepsBlock(
+                        vendorLabel = guideCopy.vendor.label,
+                        steps = guideCopy.steps,
+                        expanded = vendorStepsExpanded,
+                        onExpandedChange = { vendorStepsExpanded = it },
+                    )
+                }
+
+                BatteryGuideState.EXEMPTED_VENDOR_STEPS -> {
+                    Text(
+                        guideCopy.exemptedSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    VendorStepsBlock(
+                        vendorLabel = guideCopy.vendor.label,
+                        steps = guideCopy.steps,
+                        expanded = vendorStepsExpanded,
+                        onExpandedChange = { vendorStepsExpanded = it },
+                    )
+                }
+
+                BatteryGuideState.HIDDEN -> Unit
+            }
         } else {
             Text(
                 "每节课前发送通知",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * 本机后台放行路径，默认折叠。
+ *
+ * 折叠是刻意的：日常进来只是扫一眼状态，三步路径展开会把这个设置区撑得很长；
+ * 真要照着做的人点一下就能看全。
+ */
+@Composable
+private fun VendorStepsBlock(
+    vendorLabel: String,
+    steps: List<String>,
+    expanded: Boolean,
+    onExpandedChange: (Boolean) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        TextButton(
+            onClick = { onExpandedChange(!expanded) },
+            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+        ) {
+            Text(
+                if (expanded) "收起本机设置路径" else "查看本机设置路径（$vendorLabel）",
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+        if (expanded) {
+            steps.forEachIndexed { index, step ->
+                Text(
+                    "${index + 1}. $step",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

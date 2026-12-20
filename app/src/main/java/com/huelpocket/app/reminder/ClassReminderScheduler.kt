@@ -96,7 +96,16 @@ object ClassReminderScheduler {
 
         val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
         val pi = request(appContext, batch.triggerEpochMillis, title, body)
-        ReminderNotifications.scheduleAlarmSafely(appContext, batch.triggerEpochMillis, pi)
+        val showIntent = com.huelpocket.app.ui.widget.Widgets.openApp(
+            appContext,
+            com.huelpocket.app.ui.nav.AppRoutes.SCHEDULE,
+        )
+        ReminderNotifications.scheduleAlarmSafely(
+            context = appContext,
+            triggerAtMillis = batch.triggerEpochMillis,
+            pendingIntent = pi,
+            showIntent = showIntent,
+        )
     }
 
     /**

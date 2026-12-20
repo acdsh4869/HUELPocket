@@ -22,6 +22,11 @@
     <!-- 兜底闹钟用精确闹钟；用户没授权时代码会退回非精确并在界面说明"可能延迟"。
          本 App 走 GitHub / 网盘分发，不上应用商店，所以这里不做"闹钟类应用"的资格申辩。 -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 上课提醒：闹钟能正常排上，但进程被系统冻结后到点叫不醒 App（真机 dumpsys alarm 抓到
+         Reason=frozen，通知渠道一条记录都没有）。声明后才能用
+         ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 直接弹系统的豁免确认框。
+         本 App 走 GitHub / 网盘分发，不上应用商店，不受 Play「仅限核心功能」政策约束。 -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- 上课提醒 / 洗衣倒计时：重启、覆盖安装、改时间与时区之后要把闹钟重新排上，
          否则用户会以为"提醒坏了"（AlarmManager 里的闹钟这些事件后全部丢失）。 -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />

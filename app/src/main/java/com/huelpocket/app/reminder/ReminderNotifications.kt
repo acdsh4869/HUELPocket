@@ -11,6 +11,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -111,27 +112,80 @@ object ReminderNotifications {
     }
 
     /**
+     * 本应用是否已在系统「电池优化」白名单里（AOSP Doze 豁免）。
+     *
+     * 这只反映系统层的电池优化，**读不到厂商自己的后台高耗电 / 自启动开关** ——
+     * 返回 true 不代表 vivo / 小米 / 华为一定不冻结本应用，所以界面在豁免之后
+     * 仍保留一份折叠的厂商步骤（见 [BatteryGuideState.EXEMPTED_VENDOR_STEPS]）。
+     *
+     * 拿不到系统服务或 ROM 抛异常时按 false 处理：宁可多提示一次，也别漏报。
+     */
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val pm = context.getSystemService(PowerManager::class.java) ?: return false
+        return runCatching { pm.isIgnoringBatteryOptimizations(context.packageName) }
+            .getOrDefault(false)
+    }
+
+    /**
+     * 打开系统电池优化设置，三个入口依次降级；全部拉不起来才返回 false。
+     *
+     * 1. [Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS]（带 package）：直接弹系统的豁免确认框，
+     *    一步到位；需要清单里声明 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS。
+     * 2. [Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS]：电池优化列表页，用户自己找本应用。
+     * 3. 应用详情页：前两个都被 ROM 改掉时的最后退路（各家都有这一页）。
+     */
+    @SuppressLint("BatteryLife")
+    fun openBatteryOptimizationSettings(context: Context): Boolean {
+        val needsNewTask = context !is android.app.Activity
+        val candidates = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                .setData(Uri.parse("package:${context.packageName}")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                .setData(Uri.fromParts("package", context.packageName, null)),
+        )
+        for (intent in candidates) {
+            if (needsNewTask) {
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val launched = runCatching {
+                context.startActivity(intent)
+            }.isSuccess
+            if (launched) return true
+        }
+        return false
+    }
+
+    /**
      * 定一个闹钟，**绝不抛异常**。
      *
-     * 有精确闹钟权限就用 `setExactAndAllowWhileIdle`（息屏也能准点响），
-     * 否则退回 `setAndAllowWhileIdle`（系统会做省电批量，可能晚几分钟）。
-     * 个别 ROM 即使 `canScheduleExactAlarms()` 返回 true 仍会在 setExact 时抛
-     * SecurityException —— 这里再降级一次，宁可晚响也不崩。
+     * 三级降级：
+     * 1. 有精确闹钟权限时优先用 `setAlarmClock`（Doze 与国产 ROM 后台冻结豁免级别最高，
+     *    状态栏会显示下一个闹钟图标，点击可跳回 [showIntent] 指定页面）；
+     * 2. 若个别 ROM 对 `setAlarmClock` 抛异常，退回 `setExactAndAllowWhileIdle`；
+     * 3. 未授权精确闹钟或仍抛 `SecurityException` 时，退回 `setAndAllowWhileIdle`（可能晚几分钟）。
      *
-     * @return true = 走的是精确闹钟；false = 退化成非精确（界面据此提示"可能延迟"）
+     * @return true = 走的是精确/闹钟级唤醒；false = 退化成非精确（界面据此提示"可能延迟"）
      */
     fun scheduleAlarmSafely(
         context: Context,
         triggerAtMillis: Long,
         pendingIntent: PendingIntent,
+        showIntent: PendingIntent? = null,
     ): Boolean {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
         val at = triggerAtMillis.coerceAtLeast(0L)
         if (canScheduleExactAlarms(context)) {
-            val ok = runCatching {
+            val clockOk = runCatching {
+                val info = AlarmManager.AlarmClockInfo(at, showIntent)
+                am.setAlarmClock(info, pendingIntent)
+            }.isSuccess
+            if (clockOk) return true
+
+            val exactOk = runCatching {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent)
             }.isSuccess
-            if (ok) return true
+            if (exactOk) return true
         }
         runCatching { am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent) }
         return false
