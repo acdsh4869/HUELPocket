@@ -98,6 +98,7 @@ import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.domain.FocusRecord
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PomodoroClock
@@ -142,12 +143,12 @@ fun FocusScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp)
+                .padding(horizontal = UiTokens.Spacing.Lg)
                 // 悬浮 dock 是覆盖层：垫出尾部余量，「今天」统计卡能完整滚出胶囊
                 .padding(bottom = LocalDockClearance.current),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Xs))
 
             TimerDial(ui)
 
@@ -222,84 +223,50 @@ fun FocusScreen(
     }
 }
 
-// ── 计时圆盘 ──────────────────────────────────────────────────────────────
+// ── 计时圆盘（实体感 60 点阵 + 5×7 点阵倒计时） ───────────────────────────
 
 @Composable
 private fun TimerDial(ui: FocusUiState) {
+    val cs = MaterialTheme.colorScheme
     val phase = ui.timer.phase
     val total = ui.displayTotalSeconds.coerceAtLeast(1)
     val remaining = if (ui.timer.idle) total else ui.timer.remainingSeconds
     val progress = if (ui.timer.idle) 0f else ui.timer.progress
 
-    val ringColor = when (phase) {
-        Phase.FOCUS -> MaterialTheme.colorScheme.primary
-        Phase.SHORT_BREAK -> MaterialTheme.colorScheme.tertiary
-        Phase.LONG_BREAK -> MaterialTheme.colorScheme.secondary
+    val accentColor = when (phase) {
+        Phase.FOCUS -> cs.primary
+        Phase.SHORT_BREAK -> cs.tertiary
+        Phase.LONG_BREAK -> cs.secondary
     }
-    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val statusLabel = when {
+        ui.timer.idle -> "下一个 · ${phase.label}"
+        ui.timer.paused -> "${phase.label} · 已暂停"
+        else -> "${phase.label}中"
+    }
+    val tagPart = ui.tagName.ifBlank { "未分类" }
+    val roundPart = if (ui.timer.snapshot.focusRound > 0 && ui.prefs.longBreakEvery > 0) {
+        " · ${ui.timer.snapshot.focusRound % ui.prefs.longBreakEvery}/${ui.prefs.longBreakEvery}"
+    } else {
+        ""
+    }
+    val nowMs = System.currentTimeMillis()
+    val endTimeLabel = remember(nowMs / 15_000L, remaining, ui.timer.paused) {
+        formatEstimatedEndTime(nowMs, remaining, ui.timer.paused)
+    }
 
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Canvas(Modifier.size(232.dp)) {
-            val strokeWidth = 14.dp.toPx()
-            val inset = strokeWidth / 2f
-            val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
-            drawArc(
-                color = trackColor,
-                startAngle = -90f,
-                sweepAngle = 360f,
-                useCenter = false,
-                topLeft = Offset(inset, inset),
-                size = arcSize,
-                style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-            )
-            if (progress > 0f) {
-                drawArc(
-                    color = ringColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f * progress,
-                    useCenter = false,
-                    topLeft = Offset(inset, inset),
-                    size = arcSize,
-                    style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
-                )
-            }
-        }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = when {
-                    ui.timer.idle -> "下一个：${phase.label}"
-                    ui.timer.paused -> "${phase.label} · 已暂停"
-                    else -> phase.label
-                },
-                style = MaterialTheme.typography.titleSmall,
-                color = ringColor,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = PomodoroClock.format(remaining),
-                // 槽位已是 Bold + tnum；不再覆盖 fontWeight，避免多一层字重解析
-                style = MaterialTheme.typography.displaySmall,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = ui.tagName.ifBlank { "未分类" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            if (ui.timer.snapshot.focusRound > 0 && ui.prefs.longBreakEvery > 0) {
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    text = "长休息前已专注 ${ui.timer.snapshot.focusRound % ui.prefs.longBreakEvery}" +
-                        "/${ui.prefs.longBreakEvery} 个",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
+    TempoTimerDial(
+        timeText = PomodoroClock.format(remaining),
+        statusLabel = statusLabel,
+        progress = progress,
+        idle = ui.timer.idle,
+        paused = ui.timer.paused,
+        accentColor = accentColor,
+        endTimeLabel = endTimeLabel,
+        subtitle = "$tagPart$roundPart",
+    )
 }
 
-// ── 控制按钮 ──────────────────────────────────────────────────────────────
+// ── 控制按钮（左 × 结束 / 中大圆 ▶·⏸ / 右 +5m，运行中底部轻量跳过） ────────
 
 @Composable
 private fun Controls(
@@ -307,56 +274,82 @@ private fun Controls(
     vm: FocusViewModel,
     onStart: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val idle = ui.timer.idle
-    val label = when {
+    val accentColor = when (ui.timer.phase) {
+        Phase.FOCUS -> cs.primary
+        Phase.SHORT_BREAK -> cs.tertiary
+        Phase.LONG_BREAK -> cs.secondary
+    }
+    val contentColor = when (ui.timer.phase) {
+        Phase.FOCUS -> cs.onPrimary
+        Phase.SHORT_BREAK -> cs.onTertiary
+        Phase.LONG_BREAK -> cs.onSecondary
+    }
+    val heroDesc = when {
         idle && ui.timer.phase == Phase.FOCUS -> "开始专注"
         idle -> "开始${ui.timer.phase.label}"
         ui.timer.paused -> "继续"
         else -> "暂停"
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = {
-                when {
-                    idle -> onStart()
-                    ui.timer.paused -> vm.resume()
-                    else -> vm.pause()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xl),
         ) {
-            Icon(
-                if (ui.timer.running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = null,
+            TempoSideCircleButton(
+                enabled = !idle,
+                onClick = vm::stop,
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "结束",
+                    tint = cs.onSurface,
+                    modifier = Modifier.size(UiTokens.Size.IconMd),
+                )
+            }
+
+            TempoHeroPlayButton(
+                running = ui.timer.running,
+                accentColor = accentColor,
+                contentColor = contentColor,
+                contentDescription = heroDesc,
+                onClick = {
+                    when {
+                        idle -> onStart()
+                        ui.timer.paused -> vm.resume()
+                        else -> vm.pause()
+                    }
+                },
             )
-            Spacer(Modifier.width(8.dp))
-            Text(label, style = MaterialTheme.typography.titleMedium)
+
+            TempoSideCircleButton(
+                enabled = !idle,
+                onClick = { vm.extend(5) },
+            ) {
+                Text(
+                    text = "+5m",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = cs.onSurface,
+                )
+            }
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(
-                onClick = vm::skip,
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Filled.SkipNext, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("跳过")
-            }
-            OutlinedButton(
-                onClick = { vm.extend(5) },
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) { Text("+5 分钟") }
-            OutlinedButton(
-                onClick = vm::stop,
-                enabled = !idle,
-                modifier = Modifier.weight(1f),
-            ) {
-                Icon(Icons.Filled.Stop, contentDescription = null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("结束")
+        AnimatedVisibility(visible = !idle) {
+            TextButton(onClick = vm::skip) {
+                Text(
+                    text = "跳过本阶段 ›",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant,
+                )
             }
         }
     }
@@ -376,7 +369,7 @@ private fun TagSection(
     // 课名候选默认收起：一次性铺 30 个芯片只会让人找不到重点
     var showCourseNames by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = "标签",
@@ -387,8 +380,8 @@ private fun TagSection(
             TextButton(onClick = onManage) { Text("管理") }
         }
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
         ) {
             tags.forEach { name ->
                 FilterChip(
@@ -645,8 +638,8 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             // 顶部栏：今日专注 + i 换日说明按钮 + 轻量「＋ 补录」胶囊
             Row(
@@ -656,7 +649,7 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                 Row(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 ) {
                     Text(
                         text = "今日专注",
@@ -666,7 +659,7 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                     )
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(UiTokens.Size.IconMd)
                             .clip(CircleShape)
                             .background(
                                 if (showDayTip) cs.primary.copy(alpha = 0.16f)
@@ -686,19 +679,19 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                         .background(cs.primary.copy(alpha = 0.10f))
-                        .border(1.dp, cs.primary.copy(alpha = 0.18f), RoundedCornerShape(999.dp))
+                        .border(1.dp, cs.primary.copy(alpha = 0.18f), RoundedCornerShape(UiTokens.Radius.Pill))
                         .clickable(onClick = onManual)
-                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                        .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Add,
                         contentDescription = null,
                         tint = cs.primary,
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(UiTokens.Size.IconSm),
                     )
                     Text(
                         text = "补录",
@@ -716,9 +709,9 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                     color = cs.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                         .background(cs.primary.copy(alpha = 0.06f))
-                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                        .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Sm),
                 )
             }
 
@@ -1026,10 +1019,10 @@ private fun SummaryMiniTile(
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
             .background(cs.primary.copy(alpha = 0.065f))
-            .padding(horizontal = 10.dp, vertical = 9.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+            .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
     ) {
         Text(
             text = label,
@@ -1080,7 +1073,7 @@ private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
     val fmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val zone = remember { ZoneId.systemDefault() }
 
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
         Text(
             text = "今天的记录",
             style = MaterialTheme.typography.titleSmall,
@@ -1092,7 +1085,7 @@ private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
             // 整屏 lazy 化留待阶段二评估。
             key(r.id) {
                 Row(
-                    Modifier.fillMaxWidth().padding(vertical = 6.dp),
+                    Modifier.fillMaxWidth().padding(vertical = UiTokens.Spacing.Sm),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -1117,7 +1110,7 @@ private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
                         Icon(
                             Icons.Filled.Delete,
                             contentDescription = "删除这条记录",
-                            Modifier.size(18.dp),
+                            Modifier.size(UiTokens.Size.IconSm),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

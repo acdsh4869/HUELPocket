@@ -40,6 +40,7 @@ import com.huelpocket.app.ui.components.BoldSpan
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.LinkSpan
 import com.huelpocket.app.ui.components.LinkText
+import com.huelpocket.app.ui.theme.UiTokens
 
 /** ⚠️ 发布前把这里改成你自己的仓库地址 */
 private const val REPO_URL = "https://github.com/acdsh4869/HUELPocket"
@@ -53,17 +54,17 @@ private const val REPO_URL = "https://github.com/acdsh4869/HUELPocket"
  */
 private val BodyLineHeight = 22.sp
 
-/** 卡片内边距：20dp 比原来的 16dp 更松弛，是这次「提升呼吸感」的主要手段 */
-private val CardPadding = 20.dp
+/** 卡片内边距：统一归入 UiTokens 16dp 档位 */
+private val CardPadding = UiTokens.Spacing.Lg
 
 /** 同一卡片内相邻条目之间的默认间距 */
-private val ItemGap = 10.dp
+private val ItemGap = UiTokens.Spacing.Md
 
 /** 致谢名单每条之间的间距，比常规更松 —— 这一段是「人」，需要独立成行 */
-private val CreditGap = 16.dp
+private val CreditGap = UiTokens.Spacing.Lg
 
 /** 不同卡片之间的间距 */
-private val CardGap = 14.dp
+private val CardGap = UiTokens.Spacing.Md
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -88,15 +89,15 @@ fun AboutScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg),
             verticalArrangement = Arrangement.spacedBy(CardGap),
         ) {
-            Spacer(Modifier.height(2.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Xs))
 
             GlassCard(Modifier.fillMaxWidth()) {
                 Column(
                     Modifier.padding(CardPadding),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 ) {
                     Text("口袋财大 HUELPocket", style = MaterialTheme.typography.titleMedium)
                     Text(
@@ -178,7 +179,7 @@ fun AboutScreen(onBack: () -> Unit) {
                 // 分割线把「致谢名单」和「仓库信息」切成两个视觉块；
                 // 上下各留一点，让它自己成为一条呼吸线而不是紧贴文字。
                 HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 2.dp),
+                    modifier = Modifier.padding(vertical = UiTokens.Spacing.Xs),
                     color = MaterialTheme.colorScheme.outlineVariant,
                 )
 
@@ -203,12 +204,12 @@ fun AboutScreen(onBack: () -> Unit) {
             }
 
             // 版本号单独一块，与上面卡片拉开，并在下面留出整页的底部余量
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Sm))
             Text(
                 text = "版本 ${BuildConfig.VERSION_NAME}（${BuildConfig.VERSION_CODE}）",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 32.dp),
+                modifier = Modifier.padding(bottom = UiTokens.Spacing.Xl),
             )
         }
     }
@@ -273,10 +274,10 @@ private fun BulletRow(content: @Composable () -> Unit) {
     val dotColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
     Row(Modifier.fillMaxWidth()) {
         // 圆点：往下压 8dp 对准第一行文字的视觉中线（14sp 字 / 22sp 行高）
-        Canvas(Modifier.padding(top = 8.dp).size(4.dp)) {
+        Canvas(Modifier.padding(top = UiTokens.Spacing.Sm).size(UiTokens.Spacing.Xs)) {
             drawCircle(color = dotColor, radius = size.minDimension / 2f)
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(UiTokens.Spacing.Sm))
         Column(Modifier.weight(1f)) { content() }
     }
 }

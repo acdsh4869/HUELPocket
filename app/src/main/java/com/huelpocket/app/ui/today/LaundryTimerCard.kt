@@ -52,6 +52,7 @@ import com.huelpocket.app.reminder.ReminderNotifications
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.LocalWash
 import com.huelpocket.app.ui.life.WashTimerStore
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
@@ -133,17 +134,17 @@ fun LaundryTimerCard(modifier: Modifier = Modifier) {
 
     GlassCard(modifier.fillMaxWidth()) {
         Column(
-            Modifier.padding(16.dp).fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.padding(UiTokens.Spacing.Lg).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Filled.LocalLaundryService,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(UiTokens.Spacing.Sm))
                 Text("洗衣倒计时", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.weight(1f))
                 Text(

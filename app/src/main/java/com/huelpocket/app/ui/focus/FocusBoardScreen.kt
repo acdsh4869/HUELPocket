@@ -50,6 +50,7 @@ import com.huelpocket.app.domain.StudyBoard
 import com.huelpocket.app.focus.PromptEngine
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.today.ratioPercent
 import com.huelpocket.glassui.GlassSegmentedControl
 import java.time.LocalDate
@@ -120,16 +121,16 @@ fun FocusBoardScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg),
             contentPadding = PaddingValues(
                 // 首卡与 TopAppBar 之间留出呼吸：4dp 时卡片圆角与标题下沿几乎相切，
                 // 滚动到顶时看起来像「卡里的字被顶部裁了一半」
-                top = 12.dp,
+                top = UiTokens.Spacing.Md,
                 // dock 是覆盖层：底部余量不够时，最后一张卡片会被胶囊压住，
                 // 而紧跟在它下面的切换条就会看起来像「挡住了上面那张卡」
-                bottom = LocalDockClearance.current + 24.dp,
+                bottom = LocalDockClearance.current + UiTokens.Spacing.Xl,
             ),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             item {
                 KpiCard(
@@ -223,14 +224,14 @@ private fun KpiCard(
     activeDays: Int,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
             val allTime = StudyBoard.bigDurationParts(summary.allTime.seconds)
             val week = StudyBoard.bigDurationParts(summary.week.seconds)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
                 KpiCell("累计专注", allTime.value, allTime.unit, Modifier.weight(1f))
                 KpiCell("本周专注", week.value, week.unit, Modifier.weight(1f))
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
                 // 0 天显示 "—"：写 "0 天" 看着像被批评；单位留空，不渲染孤零零的 "天"
                 KpiCell(
                     label = "连续天数",
@@ -314,7 +315,7 @@ private fun HeatmapCard(
     onDayClick: (LocalDate) -> Unit,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
             Text("专注足迹", style = MaterialTheme.typography.titleSmall)
             GlassSegmentedControl(
                 options = listOf("近 3 个月", "近 1 年"),
@@ -345,7 +346,7 @@ private fun SlotCard(records: List<FocusRecord>) {
     val totalSeconds = remember(slots) { slots.values.sum() }
 
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
             Text("时段分布", style = MaterialTheme.typography.titleSmall)
             // 0 记录时三行都是 0 分钟，没有任何信息量 —— 直接换成一句说明，
             // 避免「三条空条 + 一句『你最常在上午专注』」这种自相矛盾的画面
@@ -401,16 +402,16 @@ private fun SubjectRankCard(records: List<FocusRecord>) {
     val totalSeconds = totals.sumOf { it.totals.seconds }
 
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
             Text("科目排名", style = MaterialTheme.typography.titleSmall)
             shown.forEachIndexed { i, tag ->
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "${i + 1}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(18.dp),
+                            modifier = Modifier.width(UiTokens.Size.IconSm),
                         )
                         Text(tag.tagName, style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.weight(1f))
@@ -449,7 +450,7 @@ private fun RecordRow(record: FocusRecord, promptRef: String) {
 
     GlassCard(Modifier.fillMaxWidth()) {
         Row(
-            Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier.padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -461,7 +462,7 @@ private fun RecordRow(record: FocusRecord, promptRef: String) {
                 maxLines = 1,
                 softWrap = false,
             )
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(UiTokens.Spacing.Md))
             Column(Modifier.weight(1f)) {
                 Text(
                     text = record.tagName.ifBlank { FocusStats.DEFAULT_SUBJECT },

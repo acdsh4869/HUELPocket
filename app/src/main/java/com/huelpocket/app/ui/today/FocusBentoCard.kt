@@ -71,6 +71,7 @@ import com.huelpocket.app.focus.TimerUi
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
 import com.huelpocket.app.ui.focus.FocusViewModel
+import com.huelpocket.app.ui.theme.UiTokens
 
 /**
  * 首页 Bento 双卡（番茄钟 / 随机提示音）的**纯计算**部分。
@@ -213,13 +214,13 @@ internal fun FocusBentoRow(
         modifier = modifier
             .fillMaxWidth()
             .height(IntrinsicSize.Min),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
     ) {
         BentoToolCard(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .heightIn(min = 124.dp),
+                .heightIn(min = 128.dp),
             onClick = onOpenFocus,
             onLongClick = onLongPressFocus,
             backdrop = { PomodoroLiquidBackdrop(timer = timer) },
@@ -234,7 +235,7 @@ internal fun FocusBentoRow(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxHeight()
-                .heightIn(min = 124.dp),
+                .heightIn(min = 128.dp),
             onClick = onOpenPrompt,
             onLongClick = onLongPressPrompt,
             backdrop = { PromptBarsWatermark() },
@@ -355,7 +356,7 @@ private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(UiTokens.Spacing.Lg),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -365,7 +366,7 @@ private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(UiTokens.Size.ContainerMd)
                     .clip(CircleShape)
                     .background(primary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
@@ -374,20 +375,20 @@ private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
                     imageVector = Icons.Filled.Timer,
                     contentDescription = null,
                     tint = primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconMd),
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(UiTokens.Spacing.Sm)
                     .clip(CircleShape)
                     .background(primary.copy(alpha = liveDotAlpha.coerceIn(0f, 1f))),
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(UiTokens.Spacing.Lg))
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
             Text(
                 text = "番茄钟",
                 style = MaterialTheme.typography.titleMedium,
@@ -468,7 +469,7 @@ private fun BoxScope.PromptBarsWatermark() {
     Canvas(
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .padding(end = 10.dp, bottom = 8.dp)
+            .padding(end = UiTokens.Spacing.Sm, bottom = UiTokens.Spacing.Sm)
             .size(width = 80.dp, height = 52.dp),
     ) {
         val ratios = listOf(0.46f, 0.78f, 0.58f, 0.90f, 0.54f)
@@ -496,7 +497,7 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .padding(UiTokens.Spacing.Lg),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(
@@ -505,7 +506,7 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(UiTokens.Size.ContainerMd),
                 contentAlignment = Alignment.Center,
             ) {
                 if (standalone.active && !standalone.paused) {
@@ -516,7 +517,7 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
                 }
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(UiTokens.Size.ContainerMd)
                         .clip(CircleShape)
                         .background(primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center,
@@ -525,21 +526,21 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
                         imageVector = Icons.Filled.NotificationsActive,
                         contentDescription = null,
                         tint = primary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(UiTokens.Size.IconMd),
                     )
                 }
             }
             Box(
                 modifier = Modifier
-                    .size(8.dp)
+                    .size(UiTokens.Spacing.Sm)
                     .clip(CircleShape)
                     .background(primary.copy(alpha = promptDotAlpha.coerceIn(0f, 1f))),
             )
         }
 
-        Spacer(Modifier.height(16.dp))
+        Spacer(Modifier.height(UiTokens.Spacing.Lg))
 
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
             Text(
                 text = "随机提示音",
                 style = MaterialTheme.typography.titleMedium,

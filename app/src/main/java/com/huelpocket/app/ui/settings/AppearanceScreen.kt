@@ -58,6 +58,7 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.InkDropIntensitySlider
 import com.huelpocket.app.ui.components.LiquidInkSwitch
 import com.huelpocket.app.ui.components.rememberIsResumed
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.theme.clampWallpaperIntensity
 import com.huelpocket.app.ui.theme.rememberAppColorScheme
 import com.huelpocket.app.ui.widget.Widgets
@@ -213,16 +214,16 @@ fun AppearanceScreen(
                 actions = {
                     Row(
                         modifier = Modifier
-                            .padding(end = 16.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .padding(end = UiTokens.Spacing.Lg)
+                            .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                             .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                            .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(8.dp)
+                                .size(UiTokens.Spacing.Sm)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary),
                         )
@@ -245,18 +246,18 @@ fun AppearanceScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg)
+                .padding(bottom = UiTokens.Spacing.Xl),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             // ── 1. 12 色珠悬浮转盘 + 跟随系统壁纸开关（无虚线无多余说明）──
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
+                        .padding(UiTokens.Spacing.Lg),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                 ) {
                     Text(
                         text = if (isDynamic) "已跟随系统壁纸取色" else "旋转或点按色珠",
@@ -309,8 +310,8 @@ fun AppearanceScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                        .padding(UiTokens.Spacing.Lg),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                 ) {
                     Text(
                         text = "深浅色外观",

@@ -65,6 +65,7 @@ import com.huelpocket.app.ui.card.LifeCardSection
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
 import com.huelpocket.app.ui.web.WebSessionBridge
 import com.huelpocket.glassui.GlassTheme
@@ -353,13 +354,17 @@ fun LifeScreen() {
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 12.dp, bottom = 2.dp),
+                    .padding(horizontal = UiTokens.Spacing.Lg)
+                    .padding(top = UiTokens.Spacing.Md, bottom = UiTokens.Spacing.Xs),
             )
 
-            SectionGroupTitle("校园卡", Modifier.padding(horizontal = 16.dp), topPadding = 12.dp)
+            SectionGroupTitle(
+                "校园卡",
+                Modifier.padding(horizontal = UiTokens.Spacing.Lg),
+                topPadding = UiTokens.Spacing.Md,
+            )
             // ── 分组一：一卡通（可展开数据行与官方页直达）──
-            GlassCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            GlassCard(Modifier.fillMaxWidth().padding(horizontal = UiTokens.Spacing.Lg)) {
                 Column(Modifier.fillMaxWidth()) {
                     // 静态分组标题行：圆形图标徽章 + 组名 + 右对齐「更新于 HH:mm」，没有展开箭头（不可点）
                     // 余额只出现在展开区的数据行里，标题行右侧放同步时间，避免同一屏两个余额
@@ -367,13 +372,13 @@ fun LifeScreen() {
                         Modifier
                             .fillMaxWidth()
                             .heightIn(min = 56.dp)
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(UiTokens.Size.ContainerMd)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center,
@@ -382,7 +387,7 @@ fun LifeScreen() {
                                 imageVector = Icons.Filled.CreditCard,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp),
+                                modifier = Modifier.size(UiTokens.Size.IconMd),
                             )
                         }
                         Text(
@@ -420,8 +425,8 @@ fun LifeScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .padding(top = 18.dp, bottom = 6.dp),
+                    .padding(horizontal = UiTokens.Spacing.Lg)
+                    .padding(top = UiTokens.Spacing.Lg, bottom = UiTokens.Spacing.Sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
@@ -433,7 +438,7 @@ fun LifeScreen() {
                 if (mineState.status == WashLoginStatus.LoggedIn) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                     ) {
                         Text(
                             text = maskedPhone(mineState.phone),
@@ -442,13 +447,13 @@ fun LifeScreen() {
                         )
                         IconButton(
                             onClick = { mineVm.logout(context) },
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(UiTokens.Size.ContainerSm),
                         ) {
                             Icon(
                                 Icons.AutoMirrored.Filled.Logout,
                                 contentDescription = "退出登录",
                                 tint = GlassTheme.colors.textTertiary,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(UiTokens.Size.IconSm),
                             )
                         }
                     }
@@ -460,13 +465,13 @@ fun LifeScreen() {
                 GlassCard(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .padding(bottom = 10.dp),
+                        .padding(horizontal = UiTokens.Spacing.Lg)
+                        .padding(bottom = UiTokens.Spacing.Md),
                 ) {
                     Row(
                         Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Sm),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
@@ -521,9 +526,9 @@ fun LifeScreen() {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = UiTokens.Spacing.Lg)
                     .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
             ) {
                 // 左卡：扫码洗衣（与首页 Bento 同一套 40.dp 圆徽标 + 5% 水印）
                 GlassCard(
@@ -540,18 +545,18 @@ fun LifeScreen() {
                             tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
-                                .offset(x = 16.dp, y = 16.dp)
+                                .offset(x = UiTokens.Spacing.Lg, y = UiTokens.Spacing.Lg)
                                 .size(100.dp),
                         )
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(16.dp),
+                                .padding(UiTokens.Spacing.Lg),
                             verticalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(UiTokens.Size.ContainerMd)
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center,
@@ -560,10 +565,10 @@ fun LifeScreen() {
                                     imageVector = Icons.Filled.QrCodeScanner,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                    modifier = Modifier.size(UiTokens.Size.IconMd),
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
                                 Text(
                                     text = "扫码洗衣",
                                     style = MaterialTheme.typography.titleMedium,
@@ -685,18 +690,18 @@ fun LifeScreen() {
                                 }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                                 ) {
                                     if (!primaryLocalWash.abnormal) {
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                 .clickable(role = Role.Button) {
                                                     mineVm.extendLocalTimer(context, primaryLocalWash.id, 5)
                                                 }
-                                                .padding(vertical = 6.dp),
+                                                .padding(vertical = UiTokens.Spacing.Sm),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -710,12 +715,12 @@ fun LifeScreen() {
                                     Box(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                                             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                                             .clickable(role = Role.Button) {
                                                 mineVm.removeLocalTimer(context, primaryLocalWash.id)
                                             }
-                                            .padding(vertical = 6.dp),
+                                            .padding(vertical = UiTokens.Spacing.Sm),
                                         contentAlignment = Alignment.Center,
                                     ) {
                                         Text(
@@ -793,15 +798,15 @@ fun LifeScreen() {
                                     }
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                                     ) {
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
+                                                .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                 .clickable(role = Role.Button) { mineVm.refresh(context) }
-                                                .padding(vertical = 6.dp),
+                                                .padding(vertical = UiTokens.Spacing.Sm),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -815,13 +820,13 @@ fun LifeScreen() {
                                             Box(
                                                 modifier = Modifier
                                                     .weight(1f)
-                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                                                     .clickable(role = Role.Button) {
                                                         scannedRaw = null
                                                         view = LifeView.PangguaiDevice
                                                     }
-                                                    .padding(vertical = 6.dp),
+                                                    .padding(vertical = UiTokens.Spacing.Sm),
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Text(
@@ -837,7 +842,7 @@ fun LifeScreen() {
                             else -> Column(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(16.dp),
+                                    .padding(UiTokens.Spacing.Lg),
                                 verticalArrangement = Arrangement.SpaceBetween,
                             ) {
                                 Row(
@@ -847,7 +852,7 @@ fun LifeScreen() {
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(40.dp)
+                                            .size(UiTokens.Size.ContainerMd)
                                             .clip(CircleShape)
                                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                                         contentAlignment = Alignment.Center,
@@ -856,17 +861,17 @@ fun LifeScreen() {
                                             imageVector = Icons.Filled.Timer,
                                             contentDescription = null,
                                             tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(20.dp),
+                                            modifier = Modifier.size(UiTokens.Size.IconMd),
                                         )
                                     }
                                     // 右上角只留一枚极轻胶囊：未登录=登录/重登，已登录=最近扫码设备
                                     if (mineState.status != WashLoginStatus.LoggedIn) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                                                 .clickable(role = Role.Button) { view = LifeView.PangguaiLogin }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -884,13 +889,13 @@ fun LifeScreen() {
                                     } else if (lastDeviceCode != null) {
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(999.dp))
+                                                .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                                                 .clickable(role = Role.Button) {
                                                     scannedRaw = null
                                                     view = LifeView.PangguaiDevice
                                                 }
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                                .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
@@ -902,7 +907,7 @@ fun LifeScreen() {
                                         }
                                     }
                                 }
-                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
                                     Text(
                                         text = "洗衣倒计时",
                                         style = MaterialTheme.typography.titleMedium,
@@ -997,21 +1002,21 @@ fun LifeScreen() {
 
             // ── 分组三：财务服务（全宽轻薄横向玻璃卡，与顶部一卡通宽卡 + 中间双列 Bento
             // 形成工字形对称结构；样式复用学习页「教务系统」卡片规范）──
-            SectionGroupTitle("财务服务", Modifier.padding(horizontal = 16.dp))
+            SectionGroupTitle("财务服务", Modifier.padding(horizontal = UiTokens.Spacing.Lg))
             GlassCard(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = UiTokens.Spacing.Lg),
                 onClick = { view = LifeView.CampusPayWeb },
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                        .padding(UiTokens.Spacing.Lg),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(UiTokens.Size.ContainerMd)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center,
@@ -1020,12 +1025,12 @@ fun LifeScreen() {
                             imageVector = Icons.Outlined.ReceiptLong,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconMd),
                         )
                     }
                     Column(
                         modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                     ) {
                         Text(
                             text = "校园缴费",
@@ -1051,9 +1056,9 @@ fun LifeScreen() {
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                             .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                     )
                 }
             }

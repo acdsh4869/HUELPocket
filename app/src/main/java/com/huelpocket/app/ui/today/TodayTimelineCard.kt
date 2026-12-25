@@ -61,6 +61,7 @@ import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.ui.schedule.CourseDetailTarget
+import com.huelpocket.app.ui.theme.UiTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -355,9 +356,9 @@ fun TodayTimelineCard(
                     Icons.Filled.CalendarMonth,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(UiTokens.Spacing.Sm))
                 Text(
                     text = "今天的时间轴",
                     style = MaterialTheme.typography.titleMedium,
@@ -380,16 +381,17 @@ fun TodayTimelineCard(
                         Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.outline,
+                        modifier = Modifier.size(UiTokens.Size.IconSm),
                     )
                 } else if (state.loaded && state.entries.isNotEmpty()) {
-                    // 计数与箭头整体可点：只点 18dp 的小箭头太考验手指了
+                    // 计数与箭头整体可点，嵌套圆角严格遵循外卡 24dp - 内边距 16dp = 8dp 同心圆角
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                             .clickable { showFullTimelineSheet = true }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                     ) {
                         if (state.courseCount > 0) {
                             Text(
@@ -405,7 +407,7 @@ fun TodayTimelineCard(
                             Icons.AutoMirrored.Filled.KeyboardArrowRight,
                             contentDescription = "展开完整时间轴",
                             tint = MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(18.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconSm),
                         )
                     }
                 }
@@ -424,7 +426,7 @@ fun TodayTimelineCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             } else {
-                HorizontalDivider(Modifier.padding(top = 2.dp))
+                HorizontalDivider(Modifier.padding(top = UiTokens.Spacing.Xs))
                 TimelineList(state = state, notes = notes, onCourseClick = onCourseClick)
             }
         }
@@ -467,7 +469,7 @@ private fun TimelineList(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp),
+            .padding(top = UiTokens.Spacing.Sm),
     ) {
         visibleItems.forEach { item ->
             TimelineItemNode(
@@ -517,16 +519,16 @@ private fun FullTimelineSheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 4.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
                 Icons.Filled.CalendarMonth,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(UiTokens.Size.IconSm),
             )
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(UiTokens.Spacing.Sm))
             Text(
                 text = "今天的时间轴",
                 style = MaterialTheme.typography.titleMedium,
@@ -556,12 +558,19 @@ private fun FullTimelineSheet(
                 }
             }
         }
-        HorizontalDivider(Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
+        HorizontalDivider(
+            Modifier.padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
+        )
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(
+                start = UiTokens.Spacing.Lg,
+                end = UiTokens.Spacing.Lg,
+                top = UiTokens.Spacing.Xs,
+                bottom = UiTokens.Spacing.Xl,
+            ),
         ) {
             items(items.size) { index ->
                 TimelineItemNode(

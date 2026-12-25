@@ -3,6 +3,8 @@ package com.huelpocket.app.reminder
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
+import android.util.Log
 import com.huelpocket.app.core.AppGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -13,8 +15,8 @@ import kotlinx.coroutines.launch
 /**
  * 上课提醒闹钟的接收者。
  *
- * 两件事：发通知 + **接力预约下一节**。
- * 接力这一步不能省 —— 否则只有第一节有提醒，后面的课全哑了。
+ * 两件事：发通知 + **补齐后续闹钟槽位**。
+ * 持有短时 PARTIAL_WAKE_LOCK（最长 10 秒），避免息屏唤醒后尚未读完 DataStore / Room 就被 ROM 休眠。
  */
 class ClassReminderReceiver : BroadcastReceiver() {
 
@@ -31,6 +33,14 @@ class ClassReminderReceiver : BroadcastReceiver() {
             System.currentTimeMillis(),
         )
 
+        val wakeLock = runCatching {
+            val pm = appContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "huelpocket:class_reminder")?.apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        }.getOrNull()
+
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
@@ -44,15 +54,28 @@ class ClassReminderReceiver : BroadcastReceiver() {
                         title.ifBlank { "该上课了" },
                         body,
                     )
+                    Log.w(TAG, "posted class reminder: $title | $body")
+                } else {
+                    Log.w(TAG, "class reminder suppressed: switch disabled")
                 }
-                // 无论这次有没有发，都要按当前课表重排：关掉开关时 reschedule 内部会自行返回
-                ClassReminderScheduler.reschedule(
-                    appContext,
-                    nowMillis = maxOf(System.currentTimeMillis(), triggerAt + 1_000L),
-                )
+                // 无论这次有没有发，都要按当前课表补齐后续闹钟槽位：关掉开关时 reschedule 会清空全部槽位
+                runCatching {
+                    ClassReminderScheduler.reschedule(
+                        appContext,
+                        nowMillis = maxOf(System.currentTimeMillis(), triggerAt + 1_000L),
+                    )
+                }.onFailure { err ->
+                    Log.w(TAG, "reschedule in receiver failed", err)
+                }
             } finally {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 pending.finish()
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "ClassReminder"
+        const val WAKE_LOCK_TIMEOUT_MS = 10_000L
     }
 }

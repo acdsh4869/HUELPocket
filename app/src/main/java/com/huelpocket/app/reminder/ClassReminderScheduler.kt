@@ -4,25 +4,44 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.repo.TodayTimetable
+import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * 上课提醒的闹钟排程。
  *
- * 只维护**一个**闹钟（下一次该响的那一批课）：响过之后由 [ClassReminderReceiver]
- * 接力预约下一节，所以永远不需要为整学期排一堆闹钟，也不会因为课表变化留下孤儿闹钟。
+ * 同时在系统 AlarmManager 中维护最多 [ALARM_REQUEST_CODES]（5 批）即将到来的课程闹钟，
+ * 并用 [rescheduleMutex] 串行化重排、先算后写（避免冷启动竞态把刚排好的闹钟误取消，
+ * 也避免单闹钟接力一旦失败就整周失声）。
  */
 object ClassReminderScheduler {
 
-    /** PendingIntent 的固定 requestCode（与洗衣提醒的 4302 分开，两者互不覆盖） */
+    private const val TAG = "ClassReminder"
+
+    /** 主槽位固定 requestCode（兼容旧版本已存在的 PendingIntent） */
     const val REQUEST_CLASS_REMINDER = 4301
+
+    /**
+     * 最多预排 5 批即将到来的上课提醒（避开洗衣提醒的 4302 / 4303）。
+     * 即使某次后台唤醒接力被 ROM 杀掉，当天剩余与明后天的课依然已在系统闹钟队列中。
+     */
+    private val ALARM_REQUEST_CODES = intArrayOf(
+        REQUEST_CLASS_REMINDER,
+        4311,
+        4312,
+        4313,
+        4314,
+    )
 
     const val ACTION_CLASS_REMINDER = "com.huelpocket.app.action.CLASS_REMINDER"
 
@@ -33,14 +52,21 @@ object ClassReminderScheduler {
     /** 往后看多少天找下一节课（含今天共 8 天，足够跨过周末） */
     private const val LOOKAHEAD_DAYS = 7
 
-    /** 显式取消已排的闹钟；没有排过时什么也不做 */
+    /** 串行化重排，防止 Application.onCreate 与 BroadcastReceiver 并发 cancel/schedule 竞态 */
+    private val rescheduleMutex = Mutex()
+
+    /** 显式取消全部已排的上课提醒闹钟；没有排过时什么也不做 */
     fun cancel(context: Context) {
         val appContext = context.applicationContext
         val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        ALARM_REQUEST_CODES.forEach { code -> cancelSlot(appContext, am, code) }
+    }
+
+    private fun cancelSlot(appContext: Context, am: AlarmManager, requestCode: Int) {
         val existing = runCatching {
             PendingIntent.getBroadcast(
                 appContext,
-                REQUEST_CLASS_REMINDER,
+                requestCode,
                 Intent(appContext, ClassReminderReceiver::class.java).setAction(ACTION_CLASS_REMINDER),
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -49,63 +75,95 @@ object ClassReminderScheduler {
     }
 
     /**
-     * 重新计算并排下一次上课提醒。
+     * 重新计算并排接下来的多批上课提醒。
      *
-     * 任何一步失败（没登录、DataStore 读不出来、没有节次配置）都只是「这次不排」，
-     * 绝不向上抛 —— 它被课表刷新、设置页保存、开机恢复等多处调用，抛异常会污染那些主链路。
+     * 关键保障：
+     * 1. 全程在 [rescheduleMutex] 内串行执行；
+     * 2. **先算后改**——绝不在读取 DataStore / Room 之前调用 `cancel()`，
+     *    防止中途进程被冻结或读取异常时把原本正常的闹钟清空。
      */
     suspend fun reschedule(context: Context, nowMillis: Long = System.currentTimeMillis()) {
-        val appContext = context.applicationContext
-        cancel(appContext)
+        rescheduleMutex.withLock {
+            val appContext = context.applicationContext
 
-        val prefs = runCatching { AppGraph.uiPrefsStore.flow.first() }.getOrNull() ?: return
-        if (!prefs.classReminderEnabled) return
+            val prefs = runCatching { AppGraph.uiPrefsStore.flow.first() }.getOrNull()
+            if (prefs == null) {
+                Log.w(TAG, "reschedule skipped: failed to read UiPrefs")
+                return
+            }
+            if (!prefs.classReminderEnabled) {
+                cancel(appContext)
+                return
+            }
 
-        val periods = runCatching { AppGraph.periodSettingsStore.periods() }
-            .getOrDefault(emptyList())
-            .associateBy { it.indexNo }
-        if (periods.isEmpty()) return
+            val periods = runCatching { AppGraph.periodSettingsStore.periods() }
+                .getOrDefault(emptyList())
+                .associateBy { it.indexNo }
+            if (periods.isEmpty()) {
+                Log.w(TAG, "reschedule skipped: periods empty")
+                return
+            }
 
-        // 「某天有哪些课」是挂起函数，而 planner 刻意保持纯函数（零 Android 依赖、可直接单测），
-        // 所以先把 8 天的课表取出来装进 map，再交给它按日期查。
-        val zone = ZoneId.systemDefault()
-        val today = java.time.Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-        val sessionsByDate = HashMap<java.time.LocalDate, List<com.huelpocket.app.domain.Session>>()
-        for (offset in 0..LOOKAHEAD_DAYS) {
-            val date = today.plusDays(offset.toLong())
-            sessionsByDate[date] = runCatching {
-                TodayTimetable.sessionsOn(
-                    repo = AppGraph.scheduleRepository,
-                    prefs = AppGraph.uiPrefsStore,
-                    date = date,
+            val zone = ZoneId.systemDefault()
+            val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+            val sessionsByDate = HashMap<java.time.LocalDate, List<com.huelpocket.app.domain.Session>>()
+            for (offset in 0..LOOKAHEAD_DAYS) {
+                val date = today.plusDays(offset.toLong())
+                sessionsByDate[date] = runCatching {
+                    TodayTimetable.sessionsOn(
+                        repo = AppGraph.scheduleRepository,
+                        prefs = AppGraph.uiPrefsStore,
+                        date = date,
+                    )
+                }.getOrElse { emptyList() }
+            }
+
+            val batches = runCatching {
+                ClassReminderPlanner.planUpcomingClassReminders(
+                    nowMillis = nowMillis,
+                    leadMinutes = prefs.classReminderLeadMinutes,
+                    enabled = true,
+                    zoneId = zone,
+                    periodsByIndex = periods,
+                    sessionsForDate = { date -> sessionsByDate[date].orEmpty() },
+                    lookaheadDays = LOOKAHEAD_DAYS,
+                    maxBatches = ALARM_REQUEST_CODES.size,
                 )
-            }.getOrElse { emptyList() }
-        }
+            }.getOrElse {
+                Log.w(TAG, "reschedule failed during plan", it)
+                return
+            }
 
-        val batch = runCatching {
-            ClassReminderPlanner.planNextClassReminder(
-                nowMillis = nowMillis,
-                leadMinutes = prefs.classReminderLeadMinutes,
-                enabled = true,
-                zoneId = zone,
-                periodsByIndex = periods,
-                sessionsForDate = { date -> sessionsByDate[date].orEmpty() },
-                lookaheadDays = LOOKAHEAD_DAYS,
+            val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            if (batches.isEmpty()) {
+                cancel(appContext)
+                Log.w(TAG, "reschedule: no upcoming classes within $LOOKAHEAD_DAYS days")
+                return
+            }
+
+            val showIntent = com.huelpocket.app.ui.widget.Widgets.openApp(
+                appContext,
+                com.huelpocket.app.ui.nav.AppRoutes.SCHEDULE,
             )
-        }.getOrNull() ?: return
-
-        val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-        val pi = request(appContext, batch.triggerEpochMillis, title, body)
-        val showIntent = com.huelpocket.app.ui.widget.Widgets.openApp(
-            appContext,
-            com.huelpocket.app.ui.nav.AppRoutes.SCHEDULE,
-        )
-        ReminderNotifications.scheduleAlarmSafely(
-            context = appContext,
-            triggerAtMillis = batch.triggerEpochMillis,
-            pendingIntent = pi,
-            showIntent = showIntent,
-        )
+            batches.forEachIndexed { idx, batch ->
+                val code = ALARM_REQUEST_CODES[idx]
+                val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
+                val pi = request(appContext, code, batch.triggerEpochMillis, title, body)
+                ReminderNotifications.scheduleAlarmSafely(
+                    context = appContext,
+                    triggerAtMillis = batch.triggerEpochMillis,
+                    pendingIntent = pi,
+                    showIntent = showIntent,
+                )
+            }
+            for (idx in batches.size until ALARM_REQUEST_CODES.size) {
+                cancelSlot(appContext, am, ALARM_REQUEST_CODES[idx])
+            }
+            Log.w(
+                TAG,
+                "rescheduled ${batches.size} slot(s), first=${Instant.ofEpochMilli(batches.first().triggerEpochMillis).atZone(zone)}",
+            )
+        }
     }
 
     /**
@@ -123,6 +181,7 @@ object ClassReminderScheduler {
     /** 带最新文案的 PendingIntent（extras 会被下次排程覆盖，这正是我们要的） */
     private fun request(
         context: Context,
+        requestCode: Int,
         triggerAtMillis: Long,
         title: String,
         body: String,
@@ -134,7 +193,7 @@ object ClassReminderScheduler {
             .putExtra(EXTRA_TRIGGER_AT, triggerAtMillis)
         return PendingIntent.getBroadcast(
             context,
-            REQUEST_CLASS_REMINDER,
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

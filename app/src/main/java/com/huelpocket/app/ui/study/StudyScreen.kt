@@ -47,6 +47,7 @@ import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.components.rememberCameraPermissionGate
 import com.huelpocket.app.ui.library.LibraryScreen
 import com.huelpocket.app.ui.nav.LocalDockClearance
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.web.EasWebViewScreen
 
 private const val EAS_HOME_URL = "https://xk.huel.edu.cn/jwglxt/xtgl/index_initMenu.html"
@@ -87,7 +88,7 @@ fun StudyScreen() {
             .fillMaxSize()
             .statusBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = UiTokens.Spacing.Lg)
             .padding(bottom = LocalDockClearance.current),
         // 分组标题 SectionGroupTitle 自己带上下间距，外层不再叠加 spacedBy，
         // 否则「学习」标题与卡片之间会出现双倍留白。
@@ -96,10 +97,10 @@ fun StudyScreen() {
             text = "学习",
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.padding(top = 12.dp, bottom = 2.dp),
+            modifier = Modifier.padding(top = UiTokens.Spacing.Md, bottom = UiTokens.Spacing.Xs),
         )
 
-        SectionGroupTitle("教务系统", topPadding = 12.dp)
+        SectionGroupTitle("教务系统", topPadding = UiTokens.Spacing.Md)
 
         // 教务系统卡片：顶部横向大梁（图标 + 标题 + 进入胶囊 + 功能标签条）
         GlassCard(
@@ -109,16 +110,16 @@ fun StudyScreen() {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                    .padding(UiTokens.Spacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(UiTokens.Size.ContainerMd)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                         contentAlignment = Alignment.Center,
@@ -127,7 +128,7 @@ fun StudyScreen() {
                             imageVector = Icons.Filled.School,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconMd),
                         )
                     }
                     Text(
@@ -143,9 +144,9 @@ fun StudyScreen() {
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                             .background(MaterialTheme.colorScheme.primaryContainer)
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                     )
                 }
                 EasTagStrip()
@@ -158,7 +159,7 @@ fun StudyScreen() {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             LibraryPillarCard(
                 modifier = Modifier
@@ -193,8 +194,8 @@ fun StudyScreen() {
 @Composable
 private fun EasTagStrip() {
     FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
     ) {
         listOf("成绩查询", "考试安排", "空教室").forEach { tag ->
             Text(
@@ -204,9 +205,9 @@ private fun EasTagStrip() {
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
-                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                    .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
             )
         }
     }
@@ -240,12 +241,12 @@ private fun LibraryPillarCard(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(16.dp),
+                    .padding(UiTokens.Spacing.Lg),
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(UiTokens.Size.ContainerMd)
                         .background(badgeContainerColor, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -253,10 +254,10 @@ private fun LibraryPillarCard(
                         imageVector = icon,
                         contentDescription = null,
                         tint = badgeContentColor,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(UiTokens.Size.IconMd),
                     )
                 }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,

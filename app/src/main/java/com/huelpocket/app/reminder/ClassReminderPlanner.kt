@@ -67,8 +67,36 @@ object ClassReminderPlanner {
         periodsByIndex: Map<Int, Period>,
         sessionsForDate: (LocalDate) -> List<Session>,
         lookaheadDays: Int = 7,
-    ): ClassReminderBatch? {
-        if (!enabled) return null
+    ): ClassReminderBatch? = planUpcomingClassReminders(
+        nowMillis = nowMillis,
+        leadMinutes = leadMinutes,
+        enabled = enabled,
+        zoneId = zoneId,
+        periodsByIndex = periodsByIndex,
+        sessionsForDate = sessionsForDate,
+        lookaheadDays = lookaheadDays,
+        maxBatches = 1,
+    ).firstOrNull()
+
+    /**
+     * 从 [nowMillis] 起往后找出最多 [maxBatches] 批即将到来的上课提醒（按触发时刻升序）。
+     *
+     * 为什么一次排多批而不是只排「下一节」：
+     * 单闹钟接力链路存在单点故障——一旦某次后台唤醒接力被 ROM 杀掉或竞态中断，
+     * 后续整周课程都会失声。一次把接下来多批课程都放进系统 AlarmManager，
+     * 即使某次接力失败，当天下午和明天的闹钟依然会准时响起。
+     */
+    fun planUpcomingClassReminders(
+        nowMillis: Long,
+        leadMinutes: Int,
+        enabled: Boolean,
+        zoneId: ZoneId,
+        periodsByIndex: Map<Int, Period>,
+        sessionsForDate: (LocalDate) -> List<Session>,
+        lookaheadDays: Int = 7,
+        maxBatches: Int = 5,
+    ): List<ClassReminderBatch> {
+        if (!enabled || maxBatches <= 0) return emptyList()
         val lead = leadMinutes.coerceIn(CLASS_REMINDER_MIN_LEAD, CLASS_REMINDER_MAX_LEAD)
         val startDate = Instant.ofEpochMilli(nowMillis).atZone(zoneId).toLocalDate()
         val days = lookaheadDays.coerceAtLeast(0)
@@ -99,16 +127,21 @@ object ClassReminderPlanner {
             candidates += items
         }
 
-        if (candidates.isEmpty()) return null
-        val minTrigger = candidates.minOf { it.triggerEpochMillis }
-        val picked = candidates.filter { it.triggerEpochMillis == minTrigger }
-            .sortedWith(compareBy({ it.startEpochMillis }, { it.courseName }))
-        return ClassReminderBatch(
-            triggerEpochMillis = minTrigger,
-            startEpochMillis = picked.first().startEpochMillis,
-            leadMinutes = lead,
-            items = picked,
-        )
+        if (candidates.isEmpty()) return emptyList()
+        return candidates
+            .groupBy { it.triggerEpochMillis }
+            .entries
+            .sortedBy { it.key }
+            .take(maxBatches)
+            .map { (triggerAt, group) ->
+                val sorted = group.sortedWith(compareBy({ it.startEpochMillis }, { it.courseName }))
+                ClassReminderBatch(
+                    triggerEpochMillis = triggerAt,
+                    startEpochMillis = sorted.first().startEpochMillis,
+                    leadMinutes = lead,
+                    items = sorted,
+                )
+            }
     }
 
     /**

@@ -282,6 +282,50 @@ class ClassReminderPlannerTest {
         )
     }
 
+    @Test
+    fun `planUpcomingClassReminders schedules multiple upcoming days in order and respects maxBatches`() {
+        val tuesday = monday.plusDays(1)
+        val wednesday = monday.plusDays(2)
+        val sessions = mapOf(
+            monday to listOf(
+                session("高等数学", "A101", startUnit = 3, weekday = 1),   // 周一 10:00 → 09:40
+                session("大学英语", "B201", startUnit = 5, weekday = 1),   // 周一 14:00 → 13:40
+            ),
+            tuesday to listOf(
+                session("数据结构", "C301", startUnit = 1, weekday = 2),   // 周二 08:00 → 07:40
+                session("计算机网络", "C302", startUnit = 1, weekday = 2), // 周二 08:00 并列合并
+            ),
+            wednesday to listOf(
+                session("操作系统", "D401", startUnit = 3, weekday = 3),   // 周三 10:00 → 09:40
+            ),
+        )
+        val batches = ClassReminderPlanner.planUpcomingClassReminders(
+            nowMillis = millisAt(monday, 9 * 60),
+            leadMinutes = 20,
+            enabled = true,
+            zoneId = zone,
+            periodsByIndex = periods,
+            sessionsForDate = { sessions[it].orEmpty() },
+            maxBatches = 3,
+        )
+        assertEquals("应按上限返回 3 批提醒", 3, batches.size)
+        assertEquals("第 1 批应是周一 09:40", millisAt(monday, 9 * 60 + 40), batches[0].triggerEpochMillis)
+        assertEquals("第 2 批应是周一 13:40", millisAt(monday, 13 * 60 + 40), batches[1].triggerEpochMillis)
+        assertEquals("第 3 批应是周二 07:40", millisAt(tuesday, 7 * 60 + 40), batches[2].triggerEpochMillis)
+        assertEquals("周二并列两节应合并到同一批", 2, batches[2].items.size)
+
+        val disabled = ClassReminderPlanner.planUpcomingClassReminders(
+            nowMillis = millisAt(monday, 9 * 60),
+            leadMinutes = 20,
+            enabled = false,
+            zoneId = zone,
+            periodsByIndex = periods,
+            sessionsForDate = { sessions[it].orEmpty() },
+            maxBatches = 5,
+        )
+        assertTrue("开关关闭时应返回空列表", disabled.isEmpty())
+    }
+
     // ── 工具 ────────────────────────────────────────────────────────────
 
     private fun plan(

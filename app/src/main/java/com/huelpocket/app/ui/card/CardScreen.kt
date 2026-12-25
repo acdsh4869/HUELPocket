@@ -44,6 +44,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.ecard.SynjonesClient
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassTheme
@@ -371,15 +372,15 @@ fun LifeCardSection(
             state.loading && state.balanceYuan == null -> Box(
                 Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 24.dp),
+                    .padding(vertical = UiTokens.Spacing.Xl),
                 contentAlignment = Alignment.Center,
-            ) { PaperFoldLoadingIndicator(size = 44.dp) }
+            ) { PaperFoldLoadingIndicator(size = UiTokens.Size.ContainerMd) }
 
             state.balanceYuan == null -> Column(
                 Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                    .padding(UiTokens.Spacing.Lg),
+                verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
             ) {
                 Text(
                     if (state.needsRelogin) "会话已过期，去官方页登录一次即可同步。"
@@ -409,8 +410,8 @@ fun LifeCardSection(
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Sm),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                 ) {
                     if (state.needsRelogin) {
                         // 会话失效优先：只留一行，避免与缓存提示叠成两行重复
@@ -439,7 +440,7 @@ fun LifeCardSection(
                             )
                             TextButton(
                                 onClick = { vm.refresh() },
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                                contentPadding = PaddingValues(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Md),
                             ) { Text("重试") }
                         }
                     }
@@ -452,7 +453,7 @@ fun LifeCardSection(
                 it,
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
                 style = MaterialTheme.typography.bodySmall,
                 color = GlassTheme.colors.textSecondary,
             )
@@ -535,16 +536,16 @@ private fun CardStatusRow(label: String, status: CardVisualStatus) {
         )
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(percent = 50))
+                .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                 .background(accent.copy(alpha = 0.14f))
-                .padding(horizontal = 10.dp, vertical = 4.dp),
+                .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
         ) {
             // 圆点：实心语义色，作为状态的第一眼识别锚点
             Box(
                 Modifier
-                    .size(7.dp)
+                    .size(UiTokens.Spacing.Sm)
                     .clip(CircleShape)
                     .background(accent),
             )
@@ -563,12 +564,12 @@ private fun CardStatusRow(label: String, status: CardVisualStatus) {
 internal fun EntryIcon(icon: ImageVector) {
     // 与 CampusScreen 的 Entry 同一套：Material 图标墨迹在 24dp 框内本就大小不一，
     // 固定画布才能让不同分组的图标左边缘与重心看起来一致
-    Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(UiTokens.Size.IconMd), contentAlignment = Alignment.Center) {
         Icon(
             icon,
             contentDescription = null,
             tint = GlassTheme.colors.accent,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(UiTokens.Size.IconSm),
         )
     }
 }

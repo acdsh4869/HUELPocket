@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -57,6 +59,7 @@ import com.huelpocket.app.data.repo.TodayTimetable
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.ui.components.GlassCard
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.widget.Widgets
 import java.time.Instant
 import java.time.LocalDate
@@ -262,28 +265,29 @@ fun DisplaySettingsScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .padding(16.dp)
+                .padding(UiTokens.Spacing.Lg)
                 .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Xs))
 
             GlassCard(modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp)) {
+                Column(Modifier.padding(UiTokens.Spacing.Lg)) {
                     Text("教学周", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(UiTokens.Spacing.Xs))
                     Text(
                         "今天是 ${state.status?.label ?: "未设置开学日期"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(UiTokens.Spacing.Sm))
 
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                             .clickable { showDatePicker = true }
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = UiTokens.Spacing.Md),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
@@ -322,13 +326,13 @@ fun DisplaySettingsScreen(
             GlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     Modifier
-                        .padding(vertical = 6.dp)
+                        .padding(vertical = UiTokens.Spacing.Sm)
                         .animateContentSize(),
                 ) {
                     Text(
                         "节次时间",
                         style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Sm),
                     )
 
                     val sorted = state.periods.sortedBy { it.indexNo }
@@ -543,16 +547,16 @@ private fun PeriodAccordionRow(
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 1.dp)
+            .padding(horizontal = UiTokens.Spacing.Md, vertical = 2.dp)
             .animateContentSize()
-            .clip(MaterialTheme.shapes.small)
+            .clip(RoundedCornerShape(UiTokens.Radius.CardInnerCompact))
             .clickable(onClick = onClick),
     ) {
         Row(
             Modifier
                 .fillMaxWidth()
-                .background(rowColor, MaterialTheme.shapes.small)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .background(rowColor, RoundedCornerShape(UiTokens.Radius.CardInnerCompact))
+                .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -570,6 +574,7 @@ private fun PeriodAccordionRow(
                 if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                 contentDescription = if (expanded) "收起" else "展开",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(UiTokens.Size.IconSm),
             )
         }
 
@@ -577,8 +582,8 @@ private fun PeriodAccordionRow(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(onClick = onStartEdit) {

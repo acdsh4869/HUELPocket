@@ -95,6 +95,7 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.SectionGroupTitle
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.settings.wheelLabel
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.today.HomeLayoutSheet
 import com.huelpocket.glassui.GlassTheme
 import java.time.LocalDate
@@ -270,8 +271,8 @@ fun CampusScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 12.dp, bottom = 2.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg)
+                .padding(top = UiTokens.Spacing.Md, bottom = UiTokens.Spacing.Xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -282,12 +283,12 @@ fun CampusScreen(
             )
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
+                    .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f))
                     .clickable { showUpdateDialog = true }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                    .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
             ) {
                 Text(
                     text = "v$currentVersion",
@@ -297,7 +298,7 @@ fun CampusScreen(
                 if (showDot) {
                     Box(
                         Modifier
-                            .size(6.dp)
+                            .size(UiTokens.Spacing.Sm)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.error),
                     )
@@ -305,7 +306,11 @@ fun CampusScreen(
             }
         }
 
-        SectionGroupTitle("账号", Modifier.padding(horizontal = 16.dp), topPadding = 12.dp)
+        SectionGroupTitle(
+            "账号",
+            Modifier.padding(horizontal = UiTokens.Spacing.Lg),
+            topPadding = UiTokens.Spacing.Md,
+        )
         UnifiedAccountCard(
             loggedIn = loggedIn,
             storedAccount = storedAccount,
@@ -316,13 +321,13 @@ fun CampusScreen(
         )
 
         // ── 外观与课表：左右各占一半的对称 Bento 双卡 ──
-        SectionGroupTitle("外观与课表", Modifier.padding(horizontal = 16.dp))
+        SectionGroupTitle("外观与课表", Modifier.padding(horizontal = UiTokens.Spacing.Lg))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
+                .padding(horizontal = UiTokens.Spacing.Lg)
                 .height(IntrinsicSize.Min),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             SettingsBentoCard(
                 modifier = Modifier.weight(1f),
@@ -341,7 +346,7 @@ fun CampusScreen(
         }
 
         // ── 系统与通用：三个入口共用一张卡，避免孤立单行卡片 ──
-        SectionGroupTitle("系统与通用", Modifier.padding(horizontal = 16.dp))
+        SectionGroupTitle("系统与通用", Modifier.padding(horizontal = UiTokens.Spacing.Lg))
         EntryCard {
             Entry(
                 Icons.Filled.Tune,
@@ -385,18 +390,18 @@ fun CampusScreen(
                 trailing = {
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                             .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
                             .clickable(role = Role.Button) { copyFeedbackEmail(context) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.ContentCopy,
                             contentDescription = "复制邮箱",
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconSm),
                         )
                         Text(
                             text = "复制",
@@ -555,12 +560,12 @@ private fun SettingsBentoCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(UiTokens.Spacing.Lg),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(UiTokens.Size.ContainerMd)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
                 contentAlignment = Alignment.Center,
@@ -569,10 +574,10 @@ private fun SettingsBentoCard(
                     imageVector = icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconMd),
                 )
             }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
@@ -631,19 +636,19 @@ private fun UnifiedAccountCard(
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg),
             onClick = onOpenAccountCenter,
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(UiTokens.Spacing.Lg),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
             ) {
                 Box(
                     modifier = Modifier
-                        .size(46.dp)
+                        .size(UiTokens.Size.ContainerMd)
                         .clip(CircleShape)
                         .background(scheme.primary.copy(alpha = if (dark) 0.18f else 0.12f))
                         .border(
@@ -664,18 +669,18 @@ private fun UnifiedAccountCard(
                             imageVector = Icons.Filled.Person,
                             contentDescription = null,
                             tint = scheme.primary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconMd),
                         )
                     }
                 }
 
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                     ) {
                         Text(
                             text = displayName ?: studentId ?: "教务账号",
@@ -704,13 +709,12 @@ private fun UnifiedAccountCard(
                         )
                     }
                     Row(
-                        modifier = Modifier.padding(top = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(6.dp)
+                                .size(UiTokens.Spacing.Sm)
                                 .clip(CircleShape)
                                 .background(if (hasActive) scheme.primary else scheme.outlineVariant),
                         )
@@ -728,6 +732,7 @@ private fun UnifiedAccountCard(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = "打开账号与免登中心",
                     tint = scheme.onSurfaceVariant,
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
             }
         }
@@ -735,20 +740,20 @@ private fun UnifiedAccountCard(
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 6.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg),
         ) {
             Column(Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenLogin)
-                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                        .padding(UiTokens.Spacing.Lg),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(UiTokens.Size.ContainerMd)
                             .clip(CircleShape)
                             .background(scheme.primary.copy(alpha = if (dark) 0.18f else 0.12f)),
                         contentAlignment = Alignment.Center,
@@ -757,10 +762,13 @@ private fun UnifiedAccountCard(
                             imageVector = Icons.Filled.Person,
                             contentDescription = null,
                             tint = scheme.primary,
-                            modifier = Modifier.size(22.dp),
+                            modifier = Modifier.size(UiTokens.Size.IconMd),
                         )
                     }
-                    Column(Modifier.weight(1f)) {
+                    Column(
+                        Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
+                    ) {
                         Text(
                             text = "登录教务账号",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -776,6 +784,7 @@ private fun UnifiedAccountCard(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "前往登录",
                         tint = scheme.onSurfaceVariant,
+                        modifier = Modifier.size(UiTokens.Size.IconSm),
                     )
                 }
                 EntryDivider()
@@ -783,15 +792,15 @@ private fun UnifiedAccountCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable(onClick = onOpenAccountCenter)
-                        .padding(horizontal = 16.dp, vertical = 11.dp),
+                        .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.VerifiedUser,
                         contentDescription = null,
                         tint = if (hasActive) scheme.primary else scheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp),
+                        modifier = Modifier.size(UiTokens.Size.IconSm),
                     )
                     Text(
                         text = statusLine,
@@ -805,7 +814,7 @@ private fun UnifiedAccountCard(
                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                         contentDescription = "打开账号与免登中心",
                         tint = scheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(UiTokens.Size.IconSm),
                     )
                 }
             }
@@ -858,22 +867,19 @@ private fun Entry(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        // 24dp 画布 + 20dp 墨迹：Material 图标墨迹在 24dp 框内本就大小不一
-        // （Person 满框、Info 只占中间），22dp 直出会更散
-        Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(UiTokens.Size.IconMd), contentAlignment = Alignment.Center) {
             Icon(
                 icon,
                 contentDescription = null,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(UiTokens.Size.IconSm),
                 tint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
             )
             if (badge) {
                 Box(
                     Modifier
                         .align(Alignment.TopEnd)
-                        // 22dp→24dp 画布，角标偏移同步收
                         .offset(x = 1.dp, y = (-2).dp)
-                        .size(8.dp)
+                        .size(UiTokens.Spacing.Sm)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.error),
                 )
@@ -898,7 +904,7 @@ private fun Entry(
         if (trailing != null) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
                 trailing()
                 Icon(
@@ -907,7 +913,7 @@ private fun Entry(
                     // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
                     // 会从「太亮」直接翻到「看不见」
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                    modifier = Modifier.size(20.dp),   // 箭头不该比标题重
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
             }
         } else {
@@ -917,7 +923,7 @@ private fun Entry(
                 // 用 onSurfaceVariant + 45% 而不是 outlineVariant：后者在深色主题下几乎不可见，
                 // 会从「太亮」直接翻到「看不见」
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f),
-                modifier = Modifier.size(20.dp),   // 箭头不该比标题重
+                modifier = Modifier.size(UiTokens.Size.IconSm),
             )
         }
     }
@@ -1337,9 +1343,9 @@ private fun CollapsibleReleaseNotes(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
+                .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
                 .clickable(onClick = onToggle)
-                .padding(vertical = 6.dp),
+                .padding(vertical = UiTokens.Spacing.Sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
@@ -1354,7 +1360,7 @@ private fun CollapsibleReleaseNotes(
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier
-                    .size(20.dp)
+                    .size(UiTokens.Size.IconSm)
                     .rotate(arrowRotation),
             )
         }
@@ -1366,10 +1372,10 @@ private fun CollapsibleReleaseNotes(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .clip(RoundedCornerShape(12.dp))
+                    .padding(top = UiTokens.Spacing.Xs)
+                    .clip(RoundedCornerShape(UiTokens.Radius.CardInnerCompact))
                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
-                    .padding(12.dp),
+                    .padding(UiTokens.Spacing.Md),
             ) {
                 Text(
                     text = notes.ifBlank { "（这次发布未填写更新说明）" },

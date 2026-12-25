@@ -32,6 +32,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.components.rememberToday
+import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.today.HomeLayoutSheet
 import com.huelpocket.app.ui.today.TodayScreen
 import com.huelpocket.app.ui.today.TodayTimelineViewModel
@@ -81,17 +82,17 @@ fun ScheduleTabScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
+                .padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Sm),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 ) {
                     Text(
                         text = dateHeaderText,
@@ -111,9 +112,9 @@ fun ScheduleTabScreen(
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                                 .background(MaterialTheme.colorScheme.primaryContainer)
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
+                                .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                         )
                     }
                 }

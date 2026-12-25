@@ -66,6 +66,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.huelpocket.app.focus.PromptPairPreset
+import com.huelpocket.app.ui.theme.UiTokens
 
 /**
  * 随机提示音里「可被用户改」的三个数值字段。
@@ -148,7 +149,7 @@ internal fun normalizePromptParams(
 /**
  * 卡片内边距。三张卡统一用这个值，左右边缘才对得齐。
  */
-private val CardPadding = 20.dp
+private val CardPadding = UiTokens.Spacing.Lg
 
 /**
  * 卡片之间 / 卡片内分组的垂直间距。
@@ -157,9 +158,9 @@ private val CardPadding = 20.dp
  * 卡间 16dp；卡内分成若干组，组间 [GroupGap]、组内 [InnerGap] ——
  * 靠间距差建立层级，不额外堆小标题也能看出结构。
  */
-private val CardGap = 16.dp
-private val GroupGap = 20.dp
-private val InnerGap = 10.dp
+private val CardGap = UiTokens.Spacing.Lg
+private val GroupGap = UiTokens.Spacing.Lg
+private val InnerGap = UiTokens.Spacing.Md
 
 /**
  * 独立随机提示音页：不依赖番茄钟，自己起一段「到点响两声」的会话：
@@ -322,7 +323,7 @@ fun PromptStandaloneScreen(
             modifier = Modifier
                 .padding(padding)
                 .fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 2.dp),
+            contentPadding = PaddingValues(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Xs),
             verticalArrangement = Arrangement.spacedBy(CardGap),
         ) {
             // ══════════ 区块一：参数设置 ══════════

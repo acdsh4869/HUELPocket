@@ -29,6 +29,7 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.focus.FocusHeatmap
 import com.huelpocket.app.ui.focus.HeatmapLegend
+import com.huelpocket.app.ui.theme.UiTokens
 
 /**
  * 首页紧凑版「专注足迹」卡片：标题栏右侧单行摘要 + 近 13 周热力格 + 科目分布条。
@@ -59,18 +60,18 @@ fun StudyHeatmapCard(
         Column(
             Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
                 Icon(
                     imageVector = Icons.Filled.Route,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
                 Text(
                     text = "专注足迹",
@@ -91,7 +92,7 @@ fun StudyHeatmapCard(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(UiTokens.Size.IconSm),
                 )
             }
 

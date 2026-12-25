@@ -62,6 +62,7 @@ import com.huelpocket.app.ui.life.WashTimerStore
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.schedule.CourseDetailSheet
 import com.huelpocket.app.ui.schedule.CourseDetailTarget
+import com.huelpocket.app.ui.theme.UiTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalTime
@@ -159,12 +160,12 @@ fun TodayScreen(
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            start = 16.dp,
-            end = 16.dp,
-            top = 4.dp,
-            bottom = dockClearance + 4.dp,
+            start = UiTokens.Spacing.Lg,
+            end = UiTokens.Spacing.Lg,
+            top = UiTokens.Spacing.Xs,
+            bottom = dockClearance + UiTokens.Spacing.Xs,
         ),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
     ) {
         if (!state.loggedIn) {
             item(key = "login_prompt", contentType = "login_prompt") {
@@ -356,7 +357,7 @@ private fun CourseHeroCardLayout(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(UiTokens.Spacing.Lg),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -379,12 +380,12 @@ private fun CourseHeroCardLayout(
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
+                        .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                        .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Sm))
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium.copy(fontSize = 18.sp),
@@ -393,7 +394,7 @@ private fun CourseHeroCardLayout(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(UiTokens.Spacing.Xs))
             Text(
                 text = meta,
                 style = MaterialTheme.typography.bodySmall.copy(
@@ -405,12 +406,12 @@ private fun CourseHeroCardLayout(
                 overflow = TextOverflow.Ellipsis,
             )
             if (progress != null) {
-                Spacer(Modifier.height(8.dp))
+                Spacer(Modifier.height(UiTokens.Spacing.Sm))
                 LinearProgressIndicator(
                     progress = { progress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
+                        .height(UiTokens.Spacing.Xs)
                         .clip(CircleShape),
                     color = MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
@@ -488,14 +489,17 @@ private fun HomeLayoutEmptyCard(
     onResetLayout: () -> Unit,
 ) {
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+        ) {
             Text("已隐藏全部首页模块", style = MaterialTheme.typography.titleMedium)
             Text(
                 text = "你可以重新开启需要的卡片，或一键恢复默认布局",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
                 if (onManageLayout != null) {
                     OutlinedButton(onClick = onManageLayout) { Text("管理首页布局") }
                 }
@@ -523,7 +527,10 @@ private fun ConditionalOnlyHintCard(
         else -> "今日暂无日程"
     }
     GlassCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(
+            Modifier.padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+        ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             if (onManageLayout != null) {
                 OutlinedButton(onClick = onManageLayout) { Text("管理首页布局") }
@@ -535,12 +542,16 @@ private fun ConditionalOnlyHintCard(
 @Composable
 private fun LoginPromptCard(onOpenLogin: () -> Unit) {
     Card(
+        shape = RoundedCornerShape(UiTokens.Radius.CardOuter),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
         ),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(
+            Modifier.padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+        ) {
             Text("未登录", style = MaterialTheme.typography.titleMedium)
             Text("登录后可以查看课表与自定义日程。", style = MaterialTheme.typography.bodyMedium)
             Button(onClick = onOpenLogin) {
