@@ -34,7 +34,10 @@ fun FocusSessionEntity.toRecord(): FocusRecord = FocusRecord(
  * 番茄钟的持久化。标签删除用的是**归档**而不是真删 ——
  * 历史记录里的 tagName 是冗余存的，但标签本身留着便于以后恢复。
  */
-class FocusRepository(private val db: AppDatabase) {
+class FocusRepository(
+    private val db: AppDatabase,
+    private val onDataMutated: () -> Unit = {},
+) {
 
     private val tagDao = db.focusTagDao()
     private val sessionDao = db.focusSessionDao()
@@ -68,7 +71,10 @@ class FocusRepository(private val db: AppDatabase) {
         val clean = name.trim()
         if (clean.isEmpty()) return null
         tagDao.byName(clean)?.let { existing ->
-            if (existing.archived) tagDao.update(existing.copy(archived = false))
+            if (existing.archived) {
+                tagDao.update(existing.copy(archived = false))
+                onDataMutated()
+            }
             return existing.copy(archived = false)
         }
         val id = tagDao.insert(
@@ -79,20 +85,30 @@ class FocusRepository(private val db: AppDatabase) {
                 createdAt = System.currentTimeMillis(),
             ),
         )
+        onDataMutated()
         return tagDao.active().firstOrNull { it.id == id }
     }
 
     suspend fun renameTag(id: Long, newName: String) {
         val clean = newName.trim()
         if (clean.isEmpty()) return
-        tagDao.byId(id)?.let { tagDao.update(it.copy(name = clean)) }
+        tagDao.byId(id)?.let {
+            tagDao.update(it.copy(name = clean))
+            onDataMutated()
+        }
     }
 
     suspend fun setTagColor(id: Long, colorArgb: Int) {
-        tagDao.byId(id)?.let { tagDao.update(it.copy(colorArgb = colorArgb)) }
+        tagDao.byId(id)?.let {
+            tagDao.update(it.copy(colorArgb = colorArgb))
+            onDataMutated()
+        }
     }
 
-    suspend fun archiveTag(id: Long) = tagDao.archive(id)
+    suspend fun archiveTag(id: Long) {
+        tagDao.archive(id)
+        onDataMutated()
+    }
 
     // ── 专注记录 ────────────────────────────────────────────────────────
 
@@ -156,14 +172,19 @@ class FocusRepository(private val db: AppDatabase) {
                 completed = completed,
             ),
         )
+        onDataMutated()
     }
 
     suspend fun updateNote(id: Long, note: String) {
         val row = sessionDao.byId(id) ?: return
         sessionDao.update(row.copy(note = note))
+        onDataMutated()
     }
 
-    suspend fun deleteSession(id: Long) = sessionDao.delete(id)
+    suspend fun deleteSession(id: Long) {
+        sessionDao.delete(id)
+        onDataMutated()
+    }
 
     /** 手动补录（忘了开计时器时用）：直接写一条已完成的记录 */
     suspend fun addManualSession(
@@ -228,6 +249,7 @@ class FocusRepository(private val db: AppDatabase) {
             )
             n++
         }
+        if (n > 0) onDataMutated()
         return n
     }
 

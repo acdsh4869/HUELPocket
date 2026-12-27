@@ -171,6 +171,23 @@ object AppGraph {
         com.huelpocket.app.data.ecard.CardCredentialVault(appContext)
     }
 
+    /** 端到端加密自动云同步：本机加密配置、客户端与后台防抖调度 */
+    val cloudSyncVault: com.huelpocket.app.data.backup.CloudSyncVault by lazy {
+        com.huelpocket.app.data.backup.CloudSyncVault(appContext)
+    }
+
+    val cloudSyncClient: com.huelpocket.app.data.backup.CloudSyncClient by lazy {
+        com.huelpocket.app.data.backup.CloudSyncClient(HttpClients.base)
+    }
+
+    val cloudSyncManager: com.huelpocket.app.data.backup.CloudSyncManager by lazy {
+        com.huelpocket.app.data.backup.CloudSyncManager(
+            vault = cloudSyncVault,
+            client = cloudSyncClient,
+            focusRepositoryProvider = { focusRepository },
+        )
+    }
+
     val scheduleRepository: ScheduleRepository by lazy {
         ScheduleRepository(
             db = db,
@@ -181,7 +198,11 @@ object AppGraph {
         )
     }
 
-    val focusRepository: FocusRepository by lazy { FocusRepository(db) }
+    val focusRepository: FocusRepository by lazy {
+        FocusRepository(db) {
+            cloudSyncManager.scheduleAutoSync()
+        }
+    }
 
     val focusPrefsStore: FocusPrefsStore by lazy { FocusPrefsStore(appContext, json) }
 

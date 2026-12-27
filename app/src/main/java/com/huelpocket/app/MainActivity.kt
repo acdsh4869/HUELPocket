@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // 长期驻留后台切回前台时，距上次检查超过 2 小时则静默重查一次更新
         runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilentlyIfStale() }
+        // 若此前在断网期间有待补传的学习记录，切回前台时在 IO 线程静默补传
+        runCatching { AppGraph.cloudSyncManager.syncIfPending() }
     }
 
     /**

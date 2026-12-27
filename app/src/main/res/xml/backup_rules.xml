@@ -7,4 +7,5 @@
     <exclude domain="sharedpref" path="card_credentials.xml" />
     <exclude domain="sharedpref" path="campus_credentials.xml" />
     <exclude domain="sharedpref" path="pangguai_auth.xml" />
+    <exclude domain="sharedpref" path="cloud_sync_credentials.xml" />
 </full-backup-content>

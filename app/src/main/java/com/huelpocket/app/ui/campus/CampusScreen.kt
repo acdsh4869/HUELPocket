@@ -171,6 +171,7 @@ fun CampusScreen(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch { AppGraph.authRepository.isLoggedInAsync() }
+        AppGraph.cloudSyncManager.syncIfPending()
     }
 
     // 个人信息卡（只读）：学号/姓名/学院/专业/年级/宿舍；手机号/证件号默认打码
@@ -373,11 +374,11 @@ fun CampusScreen(
                 badge = showDot,
             )
             EntryDivider()
-            // 专注记录只在本机：给用户一个“换机/重装也不丢”的出口
+            // 专注记录：支持端到端加密自动云同步与本地 JSON 离线备份恢复
             Entry(
                 Icons.Filled.ImportExport,
                 "学习记录备份",
-                "导出或恢复本地专注记录（更新与换机不丢）",
+                "自动云同步与本地导出（更新与换机不丢）",
                 { showBackupDialog = true },
             )
             EntryDivider()
@@ -500,34 +501,13 @@ fun CampusScreen(
     }
 
     if (showBackupDialog) {
-        AlertDialog(
-            onDismissRequest = { showBackupDialog = false },
-            title = { Text("学习记录备份") },
-            text = {
-                Text(
-                    "学习记录仅保存在本机，常规覆盖更新不会删除。" +
-                        "可随时导出 JSON 备份，换机或重装后无损合并恢复（不会覆盖已有记录）。",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
+        FocusBackupSheet(
+            onDismiss = { showBackupDialog = false },
+            onExportLocal = {
+                exportLauncher.launch("huelpocket-focus-backup-${LocalDate.now()}.json")
             },
-            confirmButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
-                        onClick = {
-                            showBackupDialog = false
-                            exportLauncher.launch("huelpocket-focus-backup-${LocalDate.now()}.json")
-                        },
-                    ) { Text("导出备份") }
-                    TextButton(
-                        onClick = {
-                            showBackupDialog = false
-                            importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
-                        },
-                    ) { Text("恢复备份") }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showBackupDialog = false }) { Text("关闭") }
+            onImportLocal = {
+                importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
             },
         )
     }
