@@ -520,10 +520,6 @@ fun PromptStandaloneScreen(
                 }
             }
 
-            // ══════════ 区块三：原理与使用方法 ══════════
-            // 单独一个 item：它在首屏之外，LazyColumn 不会提前组合它
-            item(key = "help") { PromptHelpCard() }
-
             item(key = "tail") { Spacer(Modifier.height(32.dp)) }
         }
     }

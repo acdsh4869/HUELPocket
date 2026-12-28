@@ -82,14 +82,30 @@ class MainActivity : ComponentActivity() {
                         com.huelpocket.app.ui.about.FirstRunNoticePrefs.acknowledged(this),
                     )
                 }
+                // 仅全新安装生效：同意用户须知后紧接着自动播放一次 4 页新手引导；
+                // 老用户覆盖升级（firstRunAck 已为 true）不打扰，随时可在「设置 → 使用指南」重看。
+                var showFirstRunTutorial by remember { mutableStateOf(false) }
+
                 if (!firstRunAck) {
                     com.huelpocket.app.ui.about.FirstRunNotice(
                         viewOnly = false,
                         onAcknowledge = {
                             com.huelpocket.app.ui.about.FirstRunNoticePrefs.setAcknowledged(this)
                             firstRunAck = true
+                            if (!com.huelpocket.app.ui.onboarding.OnboardingPrefs.isCompleted(this)) {
+                                showFirstRunTutorial = true
+                            }
                         },
                         onDismiss = {},
+                    )
+                } else if (showFirstRunTutorial) {
+                    com.huelpocket.app.ui.onboarding.OnboardingTutorialScreen(
+                        initialPage = 0,
+                        isReplay = false,
+                        onFinish = {
+                            com.huelpocket.app.ui.onboarding.OnboardingPrefs.markCompleted(this)
+                            showFirstRunTutorial = false
+                        },
                     )
                 } else {
                     AppNav(
@@ -125,8 +141,8 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // 长期驻留后台切回前台时，距上次检查超过 2 小时则静默重查一次更新
         runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilentlyIfStale() }
-        // 若此前在断网期间有待补传的学习记录，切回前台时在 IO 线程静默补传
-        runCatching { AppGraph.cloudSyncManager.syncIfPending() }
+        // 若此前在断网期间有待补传的学习记录，或距上次拉取超过 5 分钟，切回前台时在 IO 线程静默同步
+        runCatching { AppGraph.webDavSyncManager.syncOnForeground() }
     }
 
     /**

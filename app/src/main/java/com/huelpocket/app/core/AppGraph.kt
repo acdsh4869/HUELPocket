@@ -171,19 +171,19 @@ object AppGraph {
         com.huelpocket.app.data.ecard.CardCredentialVault(appContext)
     }
 
-    /** 端到端加密自动云同步：本机加密配置、客户端与后台防抖调度 */
-    val cloudSyncVault: com.huelpocket.app.data.backup.CloudSyncVault by lazy {
-        com.huelpocket.app.data.backup.CloudSyncVault(appContext)
+    /** 标准 WebDAV 全自动云同步（直连用户个人网盘，仅在本机加密保存配置） */
+    val webDavSyncVault: com.huelpocket.app.data.backup.WebDavSyncVault by lazy {
+        com.huelpocket.app.data.backup.WebDavSyncVault(appContext)
     }
 
-    val cloudSyncClient: com.huelpocket.app.data.backup.CloudSyncClient by lazy {
-        com.huelpocket.app.data.backup.CloudSyncClient(HttpClients.base)
+    val webDavSyncClient: com.huelpocket.app.data.backup.WebDavSyncClient by lazy {
+        com.huelpocket.app.data.backup.WebDavSyncClient(HttpClients.base)
     }
 
-    val cloudSyncManager: com.huelpocket.app.data.backup.CloudSyncManager by lazy {
-        com.huelpocket.app.data.backup.CloudSyncManager(
-            vault = cloudSyncVault,
-            client = cloudSyncClient,
+    val webDavSyncManager: com.huelpocket.app.data.backup.WebDavSyncManager by lazy {
+        com.huelpocket.app.data.backup.WebDavSyncManager(
+            vault = webDavSyncVault,
+            client = webDavSyncClient,
             focusRepositoryProvider = { focusRepository },
         )
     }
@@ -200,7 +200,7 @@ object AppGraph {
 
     val focusRepository: FocusRepository by lazy {
         FocusRepository(db) {
-            cloudSyncManager.scheduleAutoSync()
+            webDavSyncManager.scheduleAutoSync()
         }
     }
 

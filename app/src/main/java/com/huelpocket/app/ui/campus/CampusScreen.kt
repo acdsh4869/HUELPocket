@@ -40,6 +40,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.ImportExport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -161,6 +162,7 @@ fun CampusScreen(
     onOpenAbout: () -> Unit = {},
     onOpenAppearance: () -> Unit = {},
     onOpenDisplaySettings: () -> Unit = {},
+    onOpenOnboarding: (Int) -> Unit = {},
 ) {
     val scope = rememberCoroutineScope()
     // 加密存储读取在 IO 线程完成，UI 直接订阅内存 StateFlow，避免切到设置页卡顿
@@ -171,7 +173,7 @@ fun CampusScreen(
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch { AppGraph.authRepository.isLoggedInAsync() }
-        AppGraph.cloudSyncManager.syncIfPending()
+        AppGraph.webDavSyncManager.syncOnForeground()
     }
 
     // 个人信息卡（只读）：学号/姓名/学院/专业/年级/宿舍；手机号/证件号默认打码
@@ -214,7 +216,7 @@ fun CampusScreen(
     val uiPrefs by AppGraph.uiPrefsStore.flow
         .collectAsStateWithLifecycle(initialValue = UiPrefs())
 
-    // ── 学习记录本地备份：导出/恢复都走 SAF，数据仅在本机流转（无网络、无登录）──
+    // ── 学习记录备份弹窗 ──
     var showBackupDialog by remember { mutableStateOf(false) }
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -346,7 +348,7 @@ fun CampusScreen(
             )
         }
 
-        // ── 系统与通用：三个入口共用一张卡，避免孤立单行卡片 ──
+        // ── 系统与通用：按「个性化 → 数据安全 → 使用帮助 → 系统维护 → 反馈 → 关于」成熟顺序排列 ──
         SectionGroupTitle("系统与通用", Modifier.padding(horizontal = UiTokens.Spacing.Lg))
         EntryCard {
             Entry(
@@ -360,8 +362,22 @@ fun CampusScreen(
                 { showHomeLayoutSheet = true },
             )
             EntryDivider()
+            // 专注记录：标准 WebDAV 全自动云同步与本地 JSON 离线备份恢复
+            Entry(
+                Icons.Filled.ImportExport,
+                "学习记录备份",
+                "WebDAV 自动同步与本地导出",
+                { showBackupDialog = true },
+            )
+            EntryDivider()
+            Entry(
+                Icons.AutoMirrored.Filled.MenuBook,
+                "使用指南",
+                "重看课表、专注、提醒与同步引导",
+                { onOpenOnboarding(0) },
+            )
+            EntryDivider()
             // 有新 release 时副标题直接给出结论 + 图标红点；否则留一句“手动检查”的引导。
-            // 不再写「当前 vX.Y.Z」—— 右上角版本胶囊已经在说同一件事。
             Entry(
                 Icons.Filled.SystemUpdate,
                 "检测更新",
@@ -372,14 +388,6 @@ fun CampusScreen(
                 },
                 { showUpdateDialog = true },
                 badge = showDot,
-            )
-            EntryDivider()
-            // 专注记录：支持端到端加密自动云同步与本地 JSON 离线备份恢复
-            Entry(
-                Icons.Filled.ImportExport,
-                "学习记录备份",
-                "自动云同步与本地导出（更新与换机不丢）",
-                { showBackupDialog = true },
             )
             EntryDivider()
             // 意见反馈：点整行优先拉起邮件客户端（无邮件应用自动兜底复制），右侧提供一键复制邮箱胶囊
@@ -508,6 +516,9 @@ fun CampusScreen(
             },
             onImportLocal = {
                 importLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+            },
+            onOpenGuide = {
+                onOpenOnboarding(3)
             },
         )
     }

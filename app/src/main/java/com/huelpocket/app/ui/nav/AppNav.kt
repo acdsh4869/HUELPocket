@@ -174,6 +174,7 @@ private const val ROUTE_DISPLAY = "display_settings"
 private const val ROUTE_FOCUS_BOARD = "focus_board"
 private const val ROUTE_ABOUT = "about"
 private const val ROUTE_APPEARANCE = "appearance"
+private const val ROUTE_ONBOARDING = "onboarding"
 private const val ROUTE_FOCUS = AppRoutes.FOCUS
 private const val ROUTE_PROMPT = AppRoutes.PROMPT
 private const val ROUTE_PROMPT_RUN = AppRoutes.PROMPT_RUN
@@ -335,6 +336,9 @@ fun AppNav(
                                     onOpenAbout = { navController.navigate(ROUTE_ABOUT) },
                                     onOpenAppearance = { navController.navigate(ROUTE_APPEARANCE) },
                                     onOpenDisplaySettings = { navController.navigate(ROUTE_DISPLAY) },
+                                    onOpenOnboarding = { startPage ->
+                                        navController.navigate("$ROUTE_ONBOARDING/$startPage")
+                                    },
                                 )
                             }
                             composable(ROUTE_FOCUS) {
@@ -361,6 +365,17 @@ fun AppNav(
                             }
                             composable(ROUTE_ABOUT) {
                                 AboutScreen(onBack = { navController.popBackStack() })
+                            }
+                            composable(
+                                route = "$ROUTE_ONBOARDING/{initialPage}",
+                                arguments = listOf(navArgument("initialPage") { type = NavType.IntType }),
+                            ) { entry ->
+                                val startPage = entry.arguments?.getInt("initialPage") ?: 0
+                                com.huelpocket.app.ui.onboarding.OnboardingTutorialScreen(
+                                    initialPage = startPage,
+                                    isReplay = true,
+                                    onFinish = { navController.popBackStack() },
+                                )
                             }
                             composable(
                                 route = "$ROUTE_OVERVIEW/{semesterId}",
