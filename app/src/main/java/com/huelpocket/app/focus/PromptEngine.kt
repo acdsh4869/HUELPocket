@@ -228,6 +228,33 @@ class PromptEngine(
         publishStandaloneUi()
     }
 
+    /** 实时切换「触感轻震强度」（0..100，步进 10）：无需重启音频服务即刻生效 */
+    fun setHapticIntensity(intensity: Int) {
+        val clean = PromptHaptics.normalizeIntensity(intensity)
+        PromptRuntime.updateHapticIntensity(clean)
+        val enabled = clean > 0
+        val curStandalone = standalone
+        if (curStandalone != null && !curStandalone.idle) {
+            val updated = curStandalone.copy(config = curStandalone.config.copy(vibrateOnPrompt = enabled))
+            standalone = updated
+            persistStandalone(updated)
+        }
+        val curPlan = plan
+        if (curPlan != null && curPlan.sessionId > 0L) {
+            val updatedPlan = curPlan.copy(config = curPlan.config.copy(vibrateOnPrompt = enabled))
+            plan = updatedPlan
+            scope.launch { plans.save(updatedPlan) }
+        }
+        if (standalone?.idle == false) {
+            publishStandaloneUi()
+        }
+    }
+
+    /** 实时切换「提示时轻震」：无需重启音频服务即可立即对下一次提示生效 */
+    fun setVibrateOnPrompt(enabled: Boolean) {
+        setHapticIntensity(if (enabled) PromptHaptics.DEFAULT_HAPTIC_INTENSITY else 0)
+    }
+
     fun stopStandalone() {
         // 用户点了停止就该立刻从界面上消失，同时通过 sessionLock 串行化清理，避免冲掉随后新建的会话
         val s = standalone
@@ -481,6 +508,9 @@ class PromptEngine(
             return false
         }
         val clipDurations = LongArray(p.offsetsSeconds.size) { if (it % 2 == 0) firstMs else secondMs }
+        val resolvedIntensity = runCatching { prefs.current().hapticIntensity }
+            .getOrDefault(if (p.config.vibrateOnPrompt) PromptRuntime.hapticIntensity else 0)
+        PromptRuntime.updateHapticIntensity(resolvedIntensity)
         _state.value = PromptGuard.PREPARING
         val intent = Intent(context, FocusMediaService::class.java)
             .setAction(FocusMediaService.ACTION_START)
@@ -492,6 +522,8 @@ class PromptEngine(
             .putExtra(FocusMediaService.EXTRA_START_CLIP_MS, startClipMs)
             .putExtra(FocusMediaService.EXTRA_ELAPSED_MS, elapsedMs)
             .putExtra(FocusMediaService.EXTRA_PLAY, play)
+            .putExtra(FocusMediaService.EXTRA_VIBRATE, resolvedIntensity > 0)
+            .putExtra(FocusMediaService.EXTRA_HAPTIC_INTENSITY, resolvedIntensity)
         pendingBootSessionId = p.sessionId
         runCatching { plans.markMediaBootPending(p.sessionId) }
         return try {
@@ -560,7 +592,21 @@ class PromptEngine(
         if (outcome.plan.nextPromptIndex != p.nextPromptIndex) {
             plan = outcome.plan
             plans.save(outcome.plan)
-            if (outcome.soundNow) notifier.postFallbackChime()
+            if (outcome.soundNow) {
+                notifier.postFallbackChime()
+                // 兜底触发时直接用 SoundPool 补播用户选定的真实提示音，防止通知渠道静音/勿扰下无声
+                val toneId = if (promptIndex % 2 == 0) p.soundId else p.soundIdSecond
+                runCatching { preview(toneId) }
+                val intensity = runCatching { prefs.current().hapticIntensity }
+                    .getOrDefault(if (p.config.vibrateOnPrompt) PromptRuntime.hapticIntensity else 0)
+                if (intensity > 0) {
+                    PromptHaptics.vibratePrompt(
+                        context = context,
+                        isFirstChime = promptIndex % 2 == 0,
+                        intensityPercent = intensity,
+                    )
+                }
+            }
             if (outcome.skipped > 0) notifier.noteSkippedPrompts(outcome.skipped)
         } else if (p.nextPromptIndex == promptIndex && mediaPlaying()) {
             // 闹钟比媒体慢一步：校正播放位置，免得整体偏移
@@ -644,6 +690,7 @@ class PromptEngine(
         }
         // 暂停态恢复：绝不强制 EXTRA_PLAY=true 开播，也不排闹钟，保留暂停态等用户点继续
         if (isPlanPaused(p)) {
+            PromptRuntime.vibrateOnPrompt = p.config.vibrateOnPrompt
             alarms().cancelNext()
             _state.value = PromptGuard.PAUSED
             publishStandaloneUi()

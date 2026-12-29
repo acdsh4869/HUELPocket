@@ -1,13 +1,21 @@
 package com.huelpocket.app.ui.focus
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,20 +37,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.Insights
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,13 +50,8 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.SingleWheelPickerSheet
 import com.huelpocket.app.ui.components.WheelValueTile
 import com.huelpocket.app.ui.components.rememberAlarmPermissionGate
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -79,7 +73,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -90,10 +85,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
+import com.huelpocket.app.data.prefs.PomodoroClockStyle
 import com.huelpocket.app.data.prefs.TimerPreset
-import com.huelpocket.app.focus.PROMPT_PRINCIPLES
-import com.huelpocket.app.focus.PROMPT_USAGE_TEXT
-import com.huelpocket.app.focus.FocusPromptSound
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.domain.FocusRecord
@@ -128,6 +121,11 @@ fun FocusScreen(
             TopAppBar(
                 title = { Text("专注") },
                 actions = {
+                    ClockStyleSwitchPill(
+                        label = ui.prefs.pomodoroClockStyle.label,
+                        onClick = { vm.setPomodoroClockStyle(ui.prefs.pomodoroClockStyle.toggle()) },
+                        modifier = Modifier.padding(end = UiTokens.Spacing.Xs),
+                    )
                     IconButton(onClick = onOpenStats) {
                         Icon(Icons.Filled.Insights, contentDescription = "专注数据")
                     }
@@ -181,6 +179,7 @@ fun FocusScreen(
             onPreset = vm::applyPreset,
             onFollowPomodoro = vm::setPromptFollowPomodoro,
             onRandomPrompts = vm::saveRandomPrompts,
+            onHapticIntensity = vm::setHapticIntensity,
             onNoticeSeen = vm::markRandomPromptsNoticeSeen,
             onSave = { f, s, l, e, ab, af ->
                 vm.saveDurations(f, s, l, e)
@@ -254,16 +253,37 @@ private fun TimerDial(ui: FocusUiState) {
         formatEstimatedEndTime(nowMs, remaining, ui.timer.paused)
     }
 
-    TempoTimerDial(
-        timeText = PomodoroClock.format(remaining),
-        statusLabel = statusLabel,
-        progress = progress,
-        idle = ui.timer.idle,
-        paused = ui.timer.paused,
-        accentColor = accentColor,
-        endTimeLabel = endTimeLabel,
-        subtitle = "$tagPart$roundPart",
-    )
+    val timeText = PomodoroClock.format(remaining)
+    val subtitleText = "$tagPart$roundPart"
+
+    AnimatedContent(
+        targetState = ui.prefs.pomodoroClockStyle,
+        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+        label = "pomodoroClockStyle",
+    ) { style ->
+        when (style) {
+            PomodoroClockStyle.PIXEL_PETAL -> PixelPetalTimerDial(
+                timeText = timeText,
+                statusLabel = statusLabel,
+                progress = progress,
+                idle = ui.timer.idle,
+                paused = ui.timer.paused,
+                accentColor = accentColor,
+                endTimeLabel = endTimeLabel,
+                subtitle = subtitleText,
+            )
+            PomodoroClockStyle.FLIP_DECK -> FlipDeckTimerDial(
+                timeText = timeText,
+                statusLabel = statusLabel,
+                progress = progress,
+                idle = ui.timer.idle,
+                paused = ui.timer.paused,
+                accentColor = accentColor,
+                endTimeLabel = endTimeLabel,
+                subtitle = subtitleText,
+            )
+        }
+    }
 }
 
 // ── 控制按钮（左 × 结束 / 中大圆 ▶·⏸ / 右 +5m，运行中底部轻量跳过） ────────
@@ -355,7 +375,7 @@ private fun Controls(
     }
 }
 
-// ── 标签 ──────────────────────────────────────────────────────────────────
+// ── 标签（紧凑单行横向柔角条，与随机提示音选科抽屉同源） ───────────────────
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -365,81 +385,110 @@ private fun TagSection(
     onNew: () -> Unit,
     onManage: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val tags = ui.tags.map { it.name }
-    // 课名候选默认收起：一次性铺 30 个芯片只会让人找不到重点
     var showCourseNames by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        // 顶行极简分组头：左「科目」+ 右轻量「课表 / 管理」入口，零冗长说明文字
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = UiTokens.Spacing.Xs),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Text(
-                text = "标签",
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
+                text = if (ui.tagName.isNotBlank()) "科目 · ${ui.tagName}" else "科目",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (ui.tagName.isNotBlank()) cs.primary else cs.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onManage) { Text("管理") }
+            if (ui.courseCandidates.isNotEmpty()) {
+                Text(
+                    text = if (showCourseNames) "收起课表" else "从课表选",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (showCourseNames) cs.primary else cs.onSurfaceVariant,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(role = Role.Button) { showCourseNames = !showCourseNames }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                text = "管理",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurfaceVariant,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(role = Role.Button, onClick = onManage)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
-        FlowRow(
+
+        // 单行横向柔角标签条（10dp 无描边），不占垂直空间
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
-            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             tags.forEach { name ->
-                FilterChip(
+                TonalChip(
+                    label = name,
                     selected = ui.tagName == name,
                     onClick = { onToggle(name) },
-                    label = { Text(name) },
                 )
             }
-            // 选中的是课名（不在标签表里）时也画出来，否则看不出自己选了什么
+            // 当前选中的是课表课名时也露出在常用栏里
             if (ui.tagName.isNotBlank() && ui.tagName !in tags) {
-                FilterChip(
+                TonalChip(
+                    label = ui.tagName,
                     selected = true,
                     onClick = { onToggle(ui.tagName) },
-                    label = { Text(ui.tagName) },
                 )
             }
-            FilterChip(
+            TonalChip(
+                label = "新建",
                 selected = false,
                 onClick = onNew,
-                label = { Text("＋ 新建") },
-                leadingIcon = {
-                    Icon(Icons.Filled.Add, contentDescription = null, Modifier.size(16.dp))
+                leading = {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = cs.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
                 },
             )
-            if (ui.courseCandidates.isNotEmpty()) {
-                FilterChip(
-                    selected = showCourseNames,
-                    onClick = { showCourseNames = !showCourseNames },
-                    label = { Text(if (showCourseNames) "收起课名" else "从课表选") },
-                )
-            }
         }
-        if (showCourseNames) {
+
+        AnimatedVisibility(
+            visible = showCourseNames && ui.courseCandidates.isNotEmpty(),
+            enter = expandVertically(tween(200)) + fadeIn(tween(160)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
+        ) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
                 ui.courseCandidates.forEach { name ->
-                    FilterChip(
+                    TonalChip(
+                        label = name,
                         selected = ui.tagName == name,
-                        onClick = { onToggle(name) },
-                        label = { Text(name) },
+                        onClick = {
+                            onToggle(name)
+                            showCourseNames = false
+                        },
                     )
                 }
             }
-        }
-        if (ui.tagName.isNotBlank()) {
-            Text(
-                text = "本次记录会记到「${ui.tagName}」",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } else {
-            Text(
-                text = "不选就记到「${FocusStats.DEFAULT_SUBJECT}」",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -679,11 +728,10 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
 
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(UiTokens.Radius.Pill))
-                        .background(cs.primary.copy(alpha = 0.10f))
-                        .border(1.dp, cs.primary.copy(alpha = 0.18f), RoundedCornerShape(UiTokens.Radius.Pill))
-                        .clickable(onClick = onManual)
-                        .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(cs.surfaceContainerLow)
+                        .clickable(role = Role.Button, onClick = onManual)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                 ) {
@@ -691,7 +739,7 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                         imageVector = Icons.Filled.Add,
                         contentDescription = null,
                         tint = cs.primary,
-                        modifier = Modifier.size(UiTokens.Size.IconSm),
+                        modifier = Modifier.size(15.dp),
                     )
                     Text(
                         text = "补录",
@@ -795,9 +843,9 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                             fontWeight = FontWeight.SemiBold,
                             color = cs.primary,
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(6.dp))
                                 .background(cs.primary.copy(alpha = 0.12f))
-                                .padding(horizontal = 7.dp, vertical = 1.5.dp),
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
                         )
                     }
 
@@ -1019,8 +1067,8 @@ private fun SummaryMiniTile(
     val cs = MaterialTheme.colorScheme
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(UiTokens.Radius.CardInner))
-            .background(cs.primary.copy(alpha = 0.065f))
+            .clip(RoundedCornerShape(UiTokens.Radius.CardInnerCompact))
+            .background(cs.surfaceContainerLow)
             .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Sm),
         verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
     ) {
@@ -1056,66 +1104,137 @@ private fun SummaryMiniTile(
     }
 }
 
-// ── 今天的记录 ────────────────────────────────────────────────────────────
+// ── 今天的记录（默认收起在单行 GlassCard 内，绝不把页面无限拖长） ────────────
 
 @Composable
 private fun TodayRecords(records: List<FocusRecord>, onDelete: (Long) -> Unit) {
-    val focusRecords = records.filter { it.phase == Phase.FOCUS }
-    if (focusRecords.isEmpty()) {
-        Text(
-            text = "今天还没有专注记录。",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        return
+    val cs = MaterialTheme.colorScheme
+    val focusRecords = remember(records) {
+        records.filter { it.phase == Phase.FOCUS }.sortedByDescending { it.startedAt }
     }
+    val totalSeconds = remember(focusRecords) { focusRecords.sumOf { it.actualSeconds } }
+    var expanded by remember { mutableStateOf(false) }
+
+    val chevronRot by animateFloatAsState(
+        targetValue = if (expanded && focusRecords.isNotEmpty()) 180f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium,
+        ),
+        label = "todayRecordsChevron",
+    )
 
     val fmt = remember { DateTimeFormatter.ofPattern("HH:mm") }
     val zone = remember { ZoneId.systemDefault() }
 
-    Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs)) {
-        Text(
-            text = "今天的记录",
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        focusRecords.sortedByDescending { it.startedAt }.forEach { r ->
-            // 稳定 key：删除/新增记录时只动受影响的行。
-            // 父级是同向 verticalScroll，这里不能直接嵌 LazyColumn（会因无界高度崩），
-            // 整屏 lazy 化留待阶段二评估。
-            key(r.id) {
-                Row(
-                    Modifier.fillMaxWidth().padding(vertical = UiTokens.Spacing.Sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+    GlassCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(horizontal = UiTokens.Spacing.Lg)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(
+                        enabled = focusRecords.isNotEmpty(),
+                        role = Role.Button,
+                    ) { expanded = !expanded }
+                    .padding(vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "今日记录",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurface,
+                )
+
+                if (focusRecords.isEmpty()) {
                     Text(
-                        text = Instant.ofEpochMilli(r.startedAt).atZone(zone).format(fmt),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(48.dp),
+                        text = "暂无",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant,
                     )
-                    Column(Modifier.weight(1f)) {
+                } else {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Text(
-                            text = r.tagName.ifBlank { FocusStats.UNTAGGED },
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "${focusRecords.size} 条 · ${compactFocusDuration(totalSeconds)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.primary,
                         )
-                        Text(
-                            text = FocusStats.humanDuration(r.actualSeconds) +
-                                if (r.completed) "" else " · 中断",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    IconButton(onClick = { onDelete(r.id) }) {
                         Icon(
-                            Icons.Filled.Delete,
-                            contentDescription = "删除这条记录",
-                            Modifier.size(UiTokens.Size.IconSm),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = if (expanded) "收起今日记录" else "展开今日记录",
+                            tint = cs.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .graphicsLayer { rotationZ = chevronRot },
                         )
                     }
                 }
-                HorizontalDivider()
+            }
+
+            AnimatedVisibility(
+                visible = expanded && focusRecords.isNotEmpty(),
+                enter = expandVertically(tween(220)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(140)),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = UiTokens.Spacing.Sm),
+                ) {
+                    focusRecords.forEachIndexed { idx, r ->
+                        key(r.id) {
+                            HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.35f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = Instant.ofEpochMilli(r.startedAt).atZone(zone).format(fmt),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(46.dp),
+                                )
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = r.tagName.ifBlank { FocusStats.UNTAGGED },
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = FocusStats.humanDuration(r.actualSeconds) +
+                                            if (r.completed) "" else " · 中断",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onDelete(r.id) },
+                                    modifier = Modifier.size(34.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = "删除这条记录",
+                                        modifier = Modifier.size(UiTokens.Size.IconSm),
+                                        tint = cs.onSurfaceVariant.copy(alpha = 0.78f),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1133,6 +1252,7 @@ private fun TimerSettingsDialog(
     onPreset: (TimerPreset) -> Unit,
     onFollowPomodoro: (Boolean) -> Unit,
     onRandomPrompts: (RandomPromptConfig) -> Unit,
+    onHapticIntensity: (Int) -> Unit,
     onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
 ) {
@@ -1148,13 +1268,9 @@ private fun TimerSettingsDialog(
     var followPomodoro by remember(ui.prefs.promptFollowPomodoro) {
         mutableStateOf(ui.prefs.promptFollowPomodoro)
     }
-    var helpOpen by remember { mutableStateOf(false) }
-    val uriHandler = LocalUriHandler.current
 
-    // 首次开启时主动展开一次注意事项，之后可以手动再看
     LaunchedEffect(followPomodoro) {
         if (followPomodoro && !ui.prefs.randomPromptsNoticeSeen) {
-            helpOpen = true
             onNoticeSeen()
         }
     }
@@ -1165,18 +1281,15 @@ private fun TimerSettingsDialog(
         text = {
             Column(
                 Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                Text("预设", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    TimerPreset.entries.forEachIndexed { index, preset ->
-                        SegmentedButton(
-                            selected = ui.prefs.preset == preset,
-                            onClick = { onPreset(preset) },
-                            shape = SegmentedButtonDefaults.itemShape(index, TimerPreset.entries.size),
-                        ) { Text(preset.label.substringBefore(' '), style = MaterialTheme.typography.labelSmall) }
-                    }
-                }
+                TonalSegmentedBar(
+                    labels = TimerPreset.entries.map { it.label.substringBefore(' ') },
+                    selectedIndex = TimerPreset.entries.indexOf(ui.prefs.preset),
+                    onSelect = { idx -> onPreset(TimerPreset.entries[idx]) },
+                    fillWidth = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     WheelValueTile(
@@ -1211,73 +1324,33 @@ private fun TimerSettingsDialog(
                     )
                 }
 
-                SwitchRow("专注结束自动开始休息", autoBreak) { autoBreak = it }
-                SwitchRow("休息结束自动开始专注", autoFocus) { autoFocus = it }
+                Column(Modifier.fillMaxWidth()) {
+                    SwitchRow("专注结束自动休息", autoBreak) { autoBreak = it }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
+                    SwitchRow("休息结束自动专注", autoFocus) { autoFocus = it }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
+                    SwitchRow("随机提示音跟随专注", followPomodoro) { followPomodoro = it }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.36f))
 
-                // ── 随机提示音：跟随模式（音源、间隔、试听都在独立页配）──
-                Text(
-                    "随机提示音 · 跟随番茄钟",
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                SwitchRow("跟随番茄钟响（仅专注段）", followPomodoro) { followPomodoro = it }
-                Text(
-                    "专注期间随机提示微休息，可到总览配置。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-
-                // 保障状态只说真话：出错了就写原因
-                Text(
-                    text = when (guard) {
-                        PromptGuard.PREPARING -> "状态：${guard.label}"
-                        PromptGuard.RUNNING -> "状态：${guard.label}"
-                        PromptGuard.PAUSED -> "状态：${guard.label}"
-                        PromptGuard.DEGRADED -> "状态：${guard.label}，可能延迟几分钟"
-                        PromptGuard.ERROR -> "状态：${guard.label}"
-                        else -> "状态：${guard.label}"
-                    },
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (guard) {
-                        PromptGuard.DEGRADED, PromptGuard.ERROR -> MaterialTheme.colorScheme.error
-                        PromptGuard.RUNNING -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-
-                TextButton(onClick = { helpOpen = !helpOpen }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (helpOpen) "收起使用说明与原理" else "使用说明与原理")
+                    // 默认收起的 H2 10 格步进触感轻震行（与随机提示音实时同步）
+                    CollapsibleHapticRow(
+                        intensity = ui.prefs.hapticIntensity,
+                        onIntensityChange = onHapticIntensity,
+                    )
                 }
-                AnimatedVisibility(visible = helpOpen) {
-                    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            "原理",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        PROMPT_PRINCIPLES.forEach { p ->
-                            Text(
-                                text = buildAnnotatedString {
-                                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) {
-                                        append("· ${p.name}：")
-                                    }
-                                    append(p.detail)
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Text(
-                            "使用方法",
-                            style = MaterialTheme.typography.titleSmall,
-                        )
-                        PROMPT_USAGE_TEXT.forEachIndexed { i, line ->
-                            Text(
-                                "${i + 1}. $line",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+
+                if (guard == PromptGuard.RUNNING || guard == PromptGuard.DEGRADED || guard == PromptGuard.ERROR) {
+                    Text(
+                        text = when (guard) {
+                            PromptGuard.DEGRADED -> "${guard.label}，可能延迟几分钟"
+                            else -> guard.label
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = when (guard) {
+                            PromptGuard.DEGRADED, PromptGuard.ERROR -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.primary
+                        },
+                    )
                 }
             }
         },
@@ -1416,23 +1489,24 @@ private fun ManualRecordDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("哪一天", style = MaterialTheme.typography.labelLarge)
-                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                    dayLabels.forEachIndexed { index, label ->
-                        SegmentedButton(
-                            selected = daysBack == index,
-                            onClick = { daysBack = index },
-                            shape = SegmentedButtonDefaults.itemShape(index, dayLabels.size),
-                        ) { Text(label) }
-                    }
-                }
+                TonalSegmentedBar(
+                    labels = dayLabels,
+                    selectedIndex = daysBack,
+                    onSelect = { daysBack = it },
+                    fillWidth = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
                 Text("多久（分钟）", style = MaterialTheme.typography.labelLarge)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+                    verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+                ) {
                     presets.forEach { m ->
-                        FilterChip(
+                        TonalChip(
+                            label = "$m 分",
                             selected = minutes == m,
                             onClick = { minutes = m },
-                            label = { Text("$m") },
                         )
                     }
                 }

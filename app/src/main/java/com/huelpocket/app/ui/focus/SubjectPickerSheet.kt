@@ -9,13 +9,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -33,20 +38,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.domain.FocusStats
+import com.huelpocket.app.ui.theme.UiTokens
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
- * 「这次学什么」科目选择抽屉。
- *
- * 只给随机提示音用 —— 番茄钟页的 TagSection 已经是内联科目选择器，
- * 再套一层弹窗只是重复交互。
+ * 「这次学什么」科目选择抽屉（与番茄钟标签栏共用无描边 10dp TonalChip 与 14dp 柔角主按钮）。
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -57,18 +61,15 @@ fun SubjectPickerSheet(
     onDismiss: () -> Unit,
     onConfirm: (tagId: Long?, tagName: String) -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
 
-    // 数据自己取：FocusViewModel 是番茄钟的 VM，塞进去会互相干扰
-    // stateIn 必须也在 remember 里：只记住 flow 会让每次重组都新建一个 StateFlow，
-    // 旧的收集器泄漏着不停跑（lint: FlowOperatorInvokedInComposition）
     val tags by remember(scope) {
         AppGraph.focusRepository.observeTags()
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), emptyList())
     }.collectAsStateWithLifecycle()
 
-    // 预选中：优先按 id 命中，退一步按名字命中（id 可能来自别的设备的旧记录）
     var selectedId by remember(initialTagId, initialTagName) { mutableLongStateOf(initialTagId ?: 0L) }
     var selectedName by remember(initialTagId, initialTagName) { mutableStateOf(initialTagName) }
 
@@ -80,25 +81,33 @@ fun SubjectPickerSheet(
         sheetState = sheetState,
     ) {
         Column(
-            Modifier
+            modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
-            Text("这次学什么", style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = "不选则记为「${FocusStats.DEFAULT_SUBJECT}」",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "这次学什么",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "不选则记为「${FocusStats.DEFAULT_SUBJECT}」",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant,
+                )
+            }
 
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+                verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
                 tags.filter { !it.archived }.forEach { tag ->
-                    FilterChip(
+                    TonalChip(
+                        label = tag.name,
                         selected = selectedId == tag.id,
                         onClick = {
                             if (selectedId == tag.id) {
@@ -109,14 +118,21 @@ fun SubjectPickerSheet(
                                 selectedName = tag.name
                             }
                         },
-                        label = { Text(tag.name) },
-                        leadingIcon = { TagDot(tag) },
+                        leading = { TagDot(tag) },
                     )
                 }
-                FilterChip(
+                TonalChip(
+                    label = "新建科目",
                     selected = creating,
                     onClick = { creating = !creating },
-                    label = { Text("＋ 新建科目") },
+                    leading = {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = if (creating) cs.onPrimaryContainer else cs.onSurfaceVariant,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    },
                 )
             }
 
@@ -124,14 +140,17 @@ fun SubjectPickerSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(
                         value = newName,
-                        onValueChange = { newName = it },
+                        onValueChange = { newName = it.take(16) },
                         label = { Text("科目名") },
                         singleLine = true,
+                        shape = RoundedCornerShape(UiTokens.Radius.CardInnerCompact),
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(UiTokens.Spacing.Sm))
                     Button(
                         enabled = newName.trim().isNotEmpty(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.height(50.dp),
                         onClick = {
                             val clean = newName.trim()
                             scope.launch {
@@ -151,9 +170,11 @@ fun SubjectPickerSheet(
             }
 
             Row(
-                Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = UiTokens.Spacing.Xs),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
                 TextButton(
                     onClick = {
@@ -161,16 +182,29 @@ fun SubjectPickerSheet(
                         selectedName = ""
                         onConfirm(null, "")
                     },
-                ) { Text("不选，记到「${FocusStats.DEFAULT_SUBJECT}」") }
+                ) {
+                    Text(
+                        text = "不选，直接开始",
+                        color = cs.onSurfaceVariant,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 Button(
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.height(46.dp),
                     onClick = {
                         onConfirm(
                             selectedId.takeIf { it > 0L },
                             selectedName.trim(),
                         )
                     },
-                ) { Text("开始") }
+                ) {
+                    Text(
+                        text = "开始",
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = UiTokens.Spacing.Sm),
+                    )
+                }
             }
         }
     }
@@ -182,7 +216,7 @@ private fun TagDot(tag: FocusTagEntity) {
     val color = if (tag.colorArgb != 0) Color(tag.colorArgb) else MaterialTheme.colorScheme.primary
     Box(
         Modifier
-            .size(10.dp)
+            .size(8.dp)
             .clip(CircleShape)
             .background(color),
     )

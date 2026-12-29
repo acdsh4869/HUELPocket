@@ -21,6 +21,20 @@ data class StandaloneUi(
     val nextPromptInSeconds: Int? = null,
     /** 当前会话用的提示音中文名 */
     val soundLabel: String = "",
+    /** 当前会话科目名（空串 = 自由专注） */
+    val subjectLabel: String = "",
+    /** 随机提示间隔上下限（分钟）与微休息时长（秒） */
+    val minMinutes: Int = 3,
+    val maxMinutes: Int = 8,
+    val restSeconds: Int = RandomPrompts.MICRO_BREAK_SECONDS,
+    /** 本轮已响过的微休息提示次数（按第一声计数） */
+    val firedChimeCount: Int = 0,
+    /** 正处于第一声→第二声微休息窗口时，剩余微休息秒数；否则 null */
+    val microBreakRemainingSeconds: Int? = null,
+    /** 第一声素材 stableId，用于播放页快速试听 */
+    val soundFirstId: String = PromptPairPreset.CLASSIC.first.stableId,
+    /** 提示音响起时是否叠加轻微震动 */
+    val vibrateOnPrompt: Boolean = true,
 ) {
     val idle: Boolean get() = !active
 }
@@ -35,17 +49,38 @@ object StandaloneUiFactory {
         if (snapshot == null || snapshot.idle) return StandaloneUi()
         val total = snapshot.plannedSeconds.coerceAtLeast(0)
         val elapsed = snapshot.elapsedMs(nowMs)
+        val elapsedSec = (elapsed / 1000L).toInt()
         val remaining = ((total * 1000L - elapsed) / 1000L).coerceAtLeast(0L).toInt()
         val progress = if (total <= 0) {
             0f
         } else {
             (elapsed.toFloat() / (total * 1000f)).coerceIn(0f, 1f)
         }
-        val next = plan
-            ?.takeIf { it.sessionId == snapshot.sessionId }
+        val matchingPlan = plan?.takeIf { it.sessionId == snapshot.sessionId }
+        val next = matchingPlan
             ?.nextOffsetSeconds
-            ?.let { (it - (elapsed / 1000L).toInt()) }
+            ?.let { (it - elapsedSec) }
             ?.coerceAtLeast(0)
+        val firedChimes = matchingPlan?.offsetsSeconds?.indices?.count { idx ->
+            idx % 2 == 0 && matchingPlan.offsetsSeconds[idx] <= elapsedSec
+        } ?: 0
+        val microBreakRemaining: Int? = matchingPlan?.let { p ->
+            var found: Int? = null
+            var i = 0
+            while (i + 1 < p.offsetsSeconds.size) {
+                val start = p.offsetsSeconds[i]
+                val end = p.offsetsSeconds[i + 1]
+                if (elapsedSec in start until end) {
+                    found = (end - elapsedSec).coerceAtLeast(1)
+                    break
+                }
+                i += 2
+            }
+            found
+        }
+        val cleanCfg = snapshot.config.sanitized()
+        val firstSound = FocusPromptSound.of(cleanCfg.soundId)
+        val secondSound = FocusPromptSound.of(cleanCfg.soundIdSecond)
         return StandaloneUi(
             active = true,
             paused = snapshot.pausedAt > 0L,
@@ -55,11 +90,15 @@ object StandaloneUiFactory {
             remainingSeconds = remaining,
             progress = progress,
             nextPromptInSeconds = next,
-            soundLabel = run {
-                val first = FocusPromptSound.of(snapshot.config.soundId).label
-                val second = FocusPromptSound.of(snapshot.config.soundIdSecond).label
-                "$first → $second"
-            },
+            soundLabel = "${firstSound.label} → ${secondSound.label}",
+            subjectLabel = cleanCfg.tagName.trim(),
+            minMinutes = cleanCfg.minMinutes,
+            maxMinutes = cleanCfg.maxMinutes,
+            restSeconds = cleanCfg.restSeconds,
+            firedChimeCount = firedChimes,
+            microBreakRemainingSeconds = microBreakRemaining,
+            soundFirstId = firstSound.stableId,
+            vibrateOnPrompt = cleanCfg.vibrateOnPrompt,
         )
     }
 

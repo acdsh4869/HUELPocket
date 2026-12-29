@@ -198,4 +198,42 @@ class StandaloneUiTest {
         )
         assertEquals("冒泡 → 冒泡叮", StandaloneUiFactory.of(s, null, now).soundLabel)
     }
+
+    @Test
+    fun `微休息窗口与已响次数准确推进`() {
+        val startedAt = 1_700_000_000_000L
+        val plan = PromptPlan(
+            sessionId = 1L,
+            config = cfg.copy(tagName = "高等数学", restSeconds = 10, vibrateOnPrompt = false),
+            focusSeconds = 90 * 60,
+            // 第 1 组：180s..190s；第 2 组：600s..610s
+            offsetsSeconds = listOf(180, 190, 600, 610),
+            nextPromptIndex = 0,
+        )
+        val snap = snapshot(plannedSeconds = 90 * 60, startedAt = startedAt).copy(
+            config = plan.config,
+        )
+
+        // 还没响第一声（175s）
+        val before = StandaloneUiFactory.of(snap, plan, nowMs = startedAt + 175_000L)
+        assertEquals("高等数学", before.subjectLabel)
+        assertFalse(before.vibrateOnPrompt)
+        assertEquals(0, before.firedChimeCount)
+        assertNull(before.microBreakRemainingSeconds)
+
+        // 正在第 1 组微休息窗口内（183s → 还剩 7s）
+        val inBreak = StandaloneUiFactory.of(snap, plan, nowMs = startedAt + 183_000L)
+        assertEquals(1, inBreak.firedChimeCount)
+        assertEquals(7, inBreak.microBreakRemainingSeconds)
+
+        // 走完第 1 组（195s），未到第 2 组
+        val afterFirst = StandaloneUiFactory.of(snap, plan, nowMs = startedAt + 195_000L)
+        assertEquals(1, afterFirst.firedChimeCount)
+        assertNull(afterFirst.microBreakRemainingSeconds)
+
+        // 进入第 2 组微休息（604s → 还剩 6s，已响 2 次）
+        val secondBreak = StandaloneUiFactory.of(snap, plan, nowMs = startedAt + 604_000L)
+        assertEquals(2, secondBreak.firedChimeCount)
+        assertEquals(6, secondBreak.microBreakRemainingSeconds)
+    }
 }

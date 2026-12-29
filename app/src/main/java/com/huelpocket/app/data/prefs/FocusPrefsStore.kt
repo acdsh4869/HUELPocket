@@ -12,6 +12,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.TimerSnapshot
 import com.huelpocket.app.focus.FocusPromptSound
+import com.huelpocket.app.focus.PromptHaptics
 import com.huelpocket.app.focus.PromptPairPreset
 import com.huelpocket.app.focus.PromptPlan
 import com.huelpocket.app.focus.RandomPromptConfig
@@ -48,6 +49,40 @@ enum class TimerPreset(
     }
 }
 
+/** 番茄钟表盘风格（支持一键切换并自动记忆）。 */
+enum class PomodoroClockStyle(val label: String) {
+    PIXEL_PETAL("有机花瓣"),
+    FLIP_DECK("机械翻页"),
+    ;
+
+    fun toggle(): PomodoroClockStyle = when (this) {
+        PIXEL_PETAL -> FLIP_DECK
+        FLIP_DECK -> PIXEL_PETAL
+    }
+
+    companion object {
+        fun of(name: String?): PomodoroClockStyle =
+            entries.firstOrNull { it.name == name } ?: PIXEL_PETAL
+    }
+}
+
+/** 随机提示音播放页时钟风格（支持一键切换并自动记忆）。 */
+enum class PromptClockStyle(val label: String) {
+    ACOUSTIC_BLOOM("呼吸花环"),
+    PULSE_HORIZON("脉冲声波"),
+    ;
+
+    fun toggle(): PromptClockStyle = when (this) {
+        ACOUSTIC_BLOOM -> PULSE_HORIZON
+        PULSE_HORIZON -> ACOUSTIC_BLOOM
+    }
+
+    companion object {
+        fun of(name: String?): PromptClockStyle =
+            entries.firstOrNull { it.name == name } ?: ACOUSTIC_BLOOM
+    }
+}
+
 data class FocusPrefs(
     val preset: TimerPreset = TimerPreset.CLASSIC,
     val focusMinutes: Int = 25,
@@ -68,6 +103,14 @@ data class FocusPrefs(
     val randomPromptsNoticeSeen: Boolean = false,
     /** 跟随番茄钟：开着 = 提示引擎只在 FOCUS 段运行，跟随暂停/恢复/阶段切换 */
     val promptFollowPomodoro: Boolean = false,
+    /** 番茄钟表盘风格 */
+    val pomodoroClockStyle: PomodoroClockStyle = PomodoroClockStyle.PIXEL_PETAL,
+    /** 随机提示音表盘风格 */
+    val promptClockStyle: PromptClockStyle = PromptClockStyle.ACOUSTIC_BLOOM,
+    /** 番茄钟与随机提示音共用的触感轻震强度（0..100，步进 10；0 = 关闭） */
+    val hapticIntensity: Int = PromptHaptics.DEFAULT_HAPTIC_INTENSITY,
+    /** 记住上次非零轻震强度，方便播放页一键静音后再恢复原强度 */
+    val lastNonZeroHapticIntensity: Int = PromptHaptics.DEFAULT_HAPTIC_INTENSITY,
 ) {
     val focusSeconds: Int get() = focusMinutes * 60
     val shortBreakSeconds: Int get() = shortBreakMinutes * 60
@@ -91,6 +134,9 @@ data class PromptForm(
     val sessionMinutes: Int = DEFAULT_SESSION_MINUTES,
     val config: RandomPromptConfig = RandomPromptConfig(),
     val noticeSeen: Boolean = false,
+    val clockStyle: PromptClockStyle = PromptClockStyle.ACOUSTIC_BLOOM,
+    val hapticIntensity: Int = PromptHaptics.DEFAULT_HAPTIC_INTENSITY,
+    val lastNonZeroHapticIntensity: Int = PromptHaptics.DEFAULT_HAPTIC_INTENSITY,
 ) {
     companion object {
         /** 90 分钟：独立提示音最常用的单段时长，也是改动前写死的那个值 */
@@ -123,6 +169,10 @@ class FocusPrefsStore(context: Context, private val json: Json) {
             randomPrompts = p.toRandomPromptConfig(),
             randomPromptsNoticeSeen = p[KEY_RP_SEEN] ?: false,
             promptFollowPomodoro = p[KEY_RP_FOLLOW] ?: false,
+            pomodoroClockStyle = PomodoroClockStyle.of(p[KEY_POMO_CLOCK_STYLE]),
+            promptClockStyle = PromptClockStyle.of(p[KEY_PROMPT_CLOCK_STYLE]),
+            hapticIntensity = p.resolveHapticIntensity(),
+            lastNonZeroHapticIntensity = p.resolveLastNonZeroHapticIntensity(),
         )
     }
 
@@ -137,7 +187,26 @@ class FocusPrefsStore(context: Context, private val json: Json) {
             sessionMinutes = p[KEY_RP_SESSION_MINUTES] ?: PromptForm.DEFAULT_SESSION_MINUTES,
             config = p.toRandomPromptConfig(),
             noticeSeen = p[KEY_RP_SEEN] ?: false,
+            clockStyle = PromptClockStyle.of(p[KEY_PROMPT_CLOCK_STYLE]),
+            hapticIntensity = p.resolveHapticIntensity(),
+            lastNonZeroHapticIntensity = p.resolveLastNonZeroHapticIntensity(),
         )
+    }
+
+    private fun Preferences.resolveHapticIntensity(): Int {
+        val stored = this[KEY_HAPTIC_INTENSITY]
+        if (stored != null) return PromptHaptics.normalizeIntensity(stored)
+        // 兼容旧开关：曾手动关闭过轻震则映射为 0，否则默认 60%
+        return if (this[KEY_RP_VIBRATE] == false) 0 else PromptHaptics.DEFAULT_HAPTIC_INTENSITY
+    }
+
+    private fun Preferences.resolveLastNonZeroHapticIntensity(): Int {
+        val stored = this[KEY_HAPTIC_LAST_NON_ZERO]
+        return if (stored != null && stored > 0) {
+            PromptHaptics.normalizeIntensity(stored)
+        } else {
+            PromptHaptics.DEFAULT_HAPTIC_INTENSITY
+        }
     }
 
     /**
@@ -154,6 +223,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         restSeconds = this[KEY_RP_REST] ?: RandomPrompts.MICRO_BREAK_SECONDS,
         soundId = this[KEY_RP_SOUND] ?: PromptPairPreset.CLASSIC.first.stableId,
         soundIdSecond = this[KEY_RP_SOUND_2] ?: PromptPairPreset.CLASSIC.second.stableId,
+        vibrateOnPrompt = this.resolveHapticIntensity() > 0,
     )
 
     val snapshotFlow: Flow<TimerSnapshot> = store.data.map { p ->
@@ -215,6 +285,32 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         p[KEY_RP_REST] = clean.restSeconds
         p[KEY_RP_SOUND] = clean.soundId
         p[KEY_RP_SOUND_2] = clean.soundIdSecond
+        p[KEY_RP_VIBRATE] = clean.vibrateOnPrompt
+    }
+
+    suspend fun setPromptVibrate(enabled: Boolean) = store.edit { p ->
+        val fallback = p[KEY_HAPTIC_LAST_NON_ZERO]?.takeIf { it > 0 }
+            ?: PromptHaptics.DEFAULT_HAPTIC_INTENSITY
+        val nextIntensity = if (enabled) PromptHaptics.normalizeIntensity(fallback) else 0
+        p[KEY_RP_VIBRATE] = enabled
+        p[KEY_HAPTIC_INTENSITY] = nextIntensity
+    }
+
+    suspend fun setHapticIntensity(intensity: Int) = store.edit { p ->
+        val clean = PromptHaptics.normalizeIntensity(intensity)
+        p[KEY_HAPTIC_INTENSITY] = clean
+        p[KEY_RP_VIBRATE] = clean > 0
+        if (clean > 0) {
+            p[KEY_HAPTIC_LAST_NON_ZERO] = clean
+        }
+    }
+
+    suspend fun setPomodoroClockStyle(style: PomodoroClockStyle) = store.edit { p ->
+        p[KEY_POMO_CLOCK_STYLE] = style.name
+    }
+
+    suspend fun setPromptClockStyle(style: PromptClockStyle) = store.edit { p ->
+        p[KEY_PROMPT_CLOCK_STYLE] = style.name
     }
 
     /**
@@ -275,6 +371,11 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         val KEY_RP_SESSION_MINUTES = intPreferencesKey("rp_session_minutes")
         val KEY_RP_FOLLOW = booleanPreferencesKey("rp_follow_pomodoro")
         val KEY_RP_PLAN = stringPreferencesKey("rp_plan")
+        val KEY_RP_VIBRATE = booleanPreferencesKey("rp_vibrate")
+        val KEY_HAPTIC_INTENSITY = intPreferencesKey("focus_haptic_intensity")
+        val KEY_HAPTIC_LAST_NON_ZERO = intPreferencesKey("focus_haptic_last_nonzero")
+        val KEY_POMO_CLOCK_STYLE = stringPreferencesKey("pomodoro_clock_style")
+        val KEY_PROMPT_CLOCK_STYLE = stringPreferencesKey("prompt_clock_style")
     }
 }
 

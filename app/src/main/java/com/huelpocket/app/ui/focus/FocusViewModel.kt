@@ -6,6 +6,8 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.db.FocusTagEntity
 import com.huelpocket.app.data.prefs.FocusPrefs
 import com.huelpocket.app.data.prefs.FocusPrefsStore
+import com.huelpocket.app.data.prefs.PomodoroClockStyle
+import com.huelpocket.app.data.prefs.PromptClockStyle
 import com.huelpocket.app.data.prefs.PromptForm
 import com.huelpocket.app.data.prefs.TimerPreset
 import com.huelpocket.app.data.repo.FocusRepository
@@ -271,6 +273,14 @@ class FocusViewModel : ViewModel() {
         prefsStore.setAutoStart(breakAfterFocus, focusAfterBreak)
     }
 
+    fun setPomodoroClockStyle(style: PomodoroClockStyle) = viewModelScope.launch {
+        prefsStore.setPomodoroClockStyle(style)
+    }
+
+    fun setPromptClockStyle(style: PromptClockStyle) = viewModelScope.launch {
+        prefsStore.setPromptClockStyle(style)
+    }
+
     // ── 随机提示音 ──────────────────────────────────────────────────────
 
     private val promptEngine: PromptEngine = AppGraph.promptEngine
@@ -286,6 +296,30 @@ class FocusViewModel : ViewModel() {
 
     /** 试听单个提示音：传枚举，内部转成 stableId 再交给引擎 */
     fun previewPromptTone(sound: FocusPromptSound) = promptEngine.preview(sound.stableId)
+
+    /** 试听单个提示音（按 stableId，供播放页直接试听当前会话音色） */
+    fun previewPromptToneById(soundId: String) = promptEngine.preview(soundId)
+
+    /** 实时切换「触感轻震强度」（0..100，步进 10）：同步持久化到番茄钟与随机提示音 */
+    fun setHapticIntensity(intensity: Int) {
+        promptEngine.setHapticIntensity(intensity)
+        viewModelScope.launch { prefsStore.setHapticIntensity(intensity) }
+    }
+
+    /** 播放页一键静音/恢复轻震：保留用户调好的强度档位 */
+    fun toggleHapticMute(): Int {
+        val form = promptForm.value
+        val next = if (form.hapticIntensity > 0) 0 else form.lastNonZeroHapticIntensity.coerceAtLeast(10)
+        setHapticIntensity(next)
+        return next
+    }
+
+    /** 实时切换「提示时轻震」：同时写盘并即时同步给正在运行的随机提示会话 */
+    fun setPromptVibrate(enabled: Boolean) {
+        val form = promptForm.value
+        val next = if (enabled) form.lastNonZeroHapticIntensity.coerceAtLeast(10) else 0
+        setHapticIntensity(next)
+    }
 
     fun saveRandomPrompts(config: RandomPromptConfig) = viewModelScope.launch {
         prefsStore.setRandomPrompts(config)

@@ -1,9 +1,17 @@
 package com.huelpocket.app.ui.focus
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -111,6 +119,7 @@ fun TempoTimerDial(
     subtitle: String? = null,
     modifier: Modifier = Modifier,
     dialSize: Dp = 268.dp,
+    showPulseRing: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     val animatedProgress by animateFloatAsState(
@@ -119,15 +128,25 @@ fun TempoTimerDial(
         label = "tempoDialProgress",
     )
     val digitAlpha by animateFloatAsState(
-        targetValue = if (paused) 0.38f else 1f,
+        targetValue = if (paused) 0.42f else 1f,
         animationSpec = tween(durationMillis = 220),
         label = "tempoDigitAlpha",
     )
+    val inf = rememberInfiniteTransition(label = "tempoPulse")
+    val pulsePhase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(2600, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "tempoWave",
+    )
 
-    val inactiveDotColor = cs.onSurface.copy(alpha = 0.12f)
-    val trailDotBase = cs.onSurface
-    val dialSurface = cs.surfaceContainerLowest
-    val dialBorder = cs.outlineVariant.copy(alpha = 0.55f)
+    val inactiveDotColor = cs.outlineVariant.copy(alpha = 0.72f)
+    val outerTonalDisc = cs.surfaceContainerLow
+    val innerTonalDisc = cs.surfaceContainer
+    val dialBorder = cs.outlineVariant.copy(alpha = 0.35f)
 
     Box(
         modifier = modifier.fillMaxWidth(),
@@ -136,30 +155,50 @@ fun TempoTimerDial(
         Box(
             modifier = Modifier
                 .size(dialSize)
-                .shadow(
-                    elevation = 12.dp,
-                    shape = CircleShape,
-                    ambientColor = cs.onSurface.copy(alpha = 0.08f),
-                    spotColor = cs.onSurface.copy(alpha = 0.10f),
-                )
                 .clip(CircleShape)
-                .background(dialSurface)
+                .background(outerTonalDisc)
                 .border(1.dp, dialBorder, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
+            // M3 Tonal 内凹表盘层
+            Box(
+                modifier = Modifier
+                    .size(dialSize - 56.dp)
+                    .clip(CircleShape)
+                    .background(innerTonalDisc),
+            )
+
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val cx = size.width / 2f
                 val cy = size.height / 2f
-                val ringRadius = size.minDimension / 2f - 18.dp.toPx()
+
+                // 随机提示音运行态柔和声波涟漪
+                if (showPulseRing && !idle && !paused) {
+                    val w2 = (pulsePhase + 0.5f) % 1f
+                    drawCircle(
+                        color = accentColor.copy(alpha = (1f - pulsePhase) * 0.32f),
+                        radius = size.minDimension * (0.31f + pulsePhase * 0.16f),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.6.dp.toPx()),
+                    )
+                    drawCircle(
+                        color = accentColor.copy(alpha = (1f - w2) * 0.22f),
+                        radius = size.minDimension * (0.31f + w2 * 0.16f),
+                        center = Offset(cx, cy),
+                        style = Stroke(width = 1.2.dp.toPx()),
+                    )
+                }
+
+                val ringRadius = size.minDimension / 2f - 16.dp.toPx()
                 val dotCount = 60
                 val activeFloat = (animatedProgress * dotCount).coerceIn(0f, dotCount.toFloat())
                 val headIdx = floor(activeFloat).toInt().coerceIn(0, dotCount - 1)
 
-                val majorR = 1.9.dp.toPx()
-                val minorR = 1.4.dp.toPx()
-                val anchorR = 2.8.dp.toPx()
-                val headCoreR = 3.6.dp.toPx()
-                val headHaloR = 7.2.dp.toPx()
+                val majorR = 2.4.dp.toPx()
+                val minorR = 1.5.dp.toPx()
+                val anchorR = 3.0.dp.toPx()
+                val headCoreR = 3.8.dp.toPx()
+                val headHaloR = (7.2f + if (!idle && !paused) 1.6f * kotlin.math.sin(pulsePhase * PI).toFloat() else 0f).dp.toPx()
 
                 for (i in 0 until dotCount) {
                     val angle = -PI / 2.0 + (i.toDouble() / dotCount) * PI * 2.0
@@ -172,7 +211,7 @@ fun TempoTimerDial(
                             if (i == 0) {
                                 drawCircle(
                                     color = accentColor.copy(alpha = 0.22f),
-                                    radius = headHaloR * 0.8f,
+                                    radius = headHaloR * 0.85f,
                                     center = center,
                                 )
                                 drawCircle(
@@ -191,18 +230,18 @@ fun TempoTimerDial(
                         i < headIdx -> {
                             val distFromHead = headIdx - i
                             val tailSpan = max(18, headIdx).toFloat()
-                            val tailRatio = (1f - distFromHead / tailSpan).coerceIn(0.14f, 1f)
-                            val alpha = (if (paused) 0.35f else 0.86f) * (0.22f + 0.78f * tailRatio)
-                            val r = (1.4f + 1.1f * tailRatio).dp.toPx()
+                            val tailRatio = (1f - distFromHead / tailSpan).coerceIn(0.20f, 1f)
+                            val alpha = (if (paused) 0.42f else 0.92f) * (0.35f + 0.65f * tailRatio)
+                            val r = (if (i % 5 == 0) 2.5f else 1.7f + 0.7f * tailRatio).dp.toPx()
                             drawCircle(
-                                color = trailDotBase.copy(alpha = alpha),
+                                color = accentColor.copy(alpha = alpha),
                                 radius = r,
                                 center = center,
                             )
                         }
                         i == headIdx && activeFloat > 0.01f -> {
                             drawCircle(
-                                color = accentColor.copy(alpha = if (paused) 0.14f else 0.26f),
+                                color = accentColor.copy(alpha = if (paused) 0.16f else 0.28f),
                                 radius = headHaloR,
                                 center = center,
                             )
@@ -231,10 +270,10 @@ fun TempoTimerDial(
                 Text(
                     text = statusLabel,
                     style = MaterialTheme.typography.labelMedium.copy(
-                        letterSpacing = 1.2.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.sp,
+                        fontWeight = FontWeight.Bold,
                     ),
-                    color = if (paused) accentColor else cs.onSurfaceVariant,
+                    color = accentColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -248,20 +287,25 @@ fun TempoTimerDial(
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(UiTokens.Radius.Pill))
-                        .background(cs.surfaceVariant.copy(alpha = 0.62f))
-                        .padding(horizontal = UiTokens.Spacing.Md, vertical = UiTokens.Spacing.Xs),
+                        .background(cs.surfaceContainerHighest)
+                        .padding(horizontal = UiTokens.Spacing.Md, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Schedule,
-                        contentDescription = null,
-                        tint = cs.onSurfaceVariant,
-                        modifier = Modifier.size(14.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(
+                                accentColor.copy(
+                                    alpha = if (!idle && !paused) 0.35f + 0.65f * kotlin.math.abs(0.5f - pulsePhase) * 2f else 0.45f,
+                                ),
+                            ),
                     )
                     Text(
                         text = endTimeLabel,
                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
                         color = cs.onSurfaceVariant,
                         maxLines = 1,
                         softWrap = false,
@@ -346,7 +390,11 @@ fun DotMatrixClockText(
     }
 }
 
-/** 中央大号主色实体圆钮（开始 / 暂停 / 继续），带弹簧按压反馈。 */
+/**
+ * M3 Expressive 中央大号弹性形变主控钮（开始 / 暂停 / 继续）：
+ * - 运行态：饱满正圆（Full）+ `accentColor`；
+ * - 暂停/待机态：弹簧形变为 `22dp` 饱满方圆（Squircle）+ `primaryContainer`。
+ */
 @Composable
 fun TempoHeroPlayButton(
     running: Boolean,
@@ -356,6 +404,7 @@ fun TempoHeroPlayButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -363,19 +412,32 @@ fun TempoHeroPlayButton(
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "heroBtnScale",
     )
+    val cornerRadius by animateDpAsState(
+        targetValue = if (running) 37.dp else 22.dp,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "heroBtnCorner",
+    )
+    val bgColor by animateColorAsState(
+        targetValue = if (running) accentColor else cs.primaryContainer,
+        animationSpec = tween(240),
+        label = "heroBtnBg",
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (running) contentColor else cs.onPrimaryContainer,
+        animationSpec = tween(240),
+        label = "heroBtnFg",
+    )
+    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
             .scale(scale)
-            .size(68.dp)
-            .shadow(
-                elevation = 10.dp,
-                shape = CircleShape,
-                ambientColor = accentColor.copy(alpha = 0.35f),
-                spotColor = accentColor.copy(alpha = 0.45f),
-            )
-            .clip(CircleShape)
-            .background(accentColor)
+            .size(74.dp)
+            .clip(shape)
+            .background(bgColor)
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,
@@ -387,13 +449,13 @@ fun TempoHeroPlayButton(
         Icon(
             imageVector = if (running) Icons.Filled.Pause else Icons.Filled.PlayArrow,
             contentDescription = contentDescription,
-            tint = contentColor,
+            tint = fgColor,
             modifier = Modifier.size(30.dp),
         )
     }
 }
 
-/** 两侧实体圆形功能按钮（结束 `×` / 延长 `+5m`），带克制按压缩放。 */
+/** 两侧 M3 FilledTonal 圆形功能按钮（严格 48dp+ 触控热区），无生硬边框与死黑阴影。 */
 @Composable
 fun TempoSideCircleButton(
     enabled: Boolean,
@@ -413,17 +475,10 @@ fun TempoSideCircleButton(
     Box(
         modifier = modifier
             .scale(scale)
-            .size(52.dp)
+            .size(50.dp)
             .alpha(if (enabled) 1f else 0.38f)
-            .shadow(
-                elevation = if (enabled) 5.dp else 0.dp,
-                shape = CircleShape,
-                ambientColor = cs.onSurface.copy(alpha = 0.08f),
-                spotColor = cs.onSurface.copy(alpha = 0.10f),
-            )
             .clip(CircleShape)
-            .background(cs.surfaceContainerLowest)
-            .border(1.dp, cs.outlineVariant.copy(alpha = 0.55f), CircleShape)
+            .background(cs.secondaryContainer)
             .clickable(
                 enabled = enabled,
                 interactionSource = interactionSource,

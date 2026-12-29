@@ -29,6 +29,8 @@ data class RandomPromptConfig(
     /** 本次学习科目（对应 focus_tags）；0 = 还没选，落记录时用 [FocusStats.DEFAULT_SUBJECT] */
     val tagId: Long = 0L,
     val tagName: String = "",
+    /** 提示音响起时叠加轻微震动：看网课/静音混音场景下不易漏听，且绝不暂停视频 */
+    val vibrateOnPrompt: Boolean = true,
 ) {
     /** 1 ≤ min ≤ max 才算合法配置；脏数据一律先 [sanitized] 再生成计划 */
     val valid: Boolean get() = minMinutes in 1..maxMinutes

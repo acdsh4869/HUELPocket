@@ -90,7 +90,10 @@ class PomodoroEngine(
 
     init {
         scope.launch {
-            prefs.flow.collect { cachedPrefs = it }
+            prefs.flow.collect {
+                cachedPrefs = it
+                PromptRuntime.updateHapticIntensity(it.hapticIntensity)
+            }
         }
     }
 
@@ -389,6 +392,8 @@ class PomodoroEngine(
             tagName = s.tagName,
             showNextAction = !autoNext,
         )
+        // 独立触感三连震：看网课/静音/横幅折叠时不打断视频、不漏过阶段结束
+        PromptHaptics.vibratePomodoroDone(context, cachedPrefs.hapticIntensity)
 
         if (autoNext) {
             beginPhase(

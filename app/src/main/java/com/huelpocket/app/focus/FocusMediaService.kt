@@ -60,6 +60,9 @@ class FocusMediaService : MediaSessionService() {
 
     /** 通知刷新的延后任务（微休息倒计时 + 恢复后回到走表） */
     private var notifTick: Runnable? = null
+    /** 意外暂停自恢复看门狗：防 ROM/系统非用户触发的静默暂停导致后续提示音全部哑火 */
+    private var autoResumeTick: Runnable? = null
+    private var unexpectedPauseRetries: Int = 0
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     override fun onCreate() {
@@ -89,44 +92,59 @@ class FocusMediaService : MediaSessionService() {
                     ),
                 )
             }
-            // 紧凑音频缓冲：默认 LoadControl 是为视频设计的（50s 上限 / ~13MB 缓冲池），
-            // 本服务只要「静音片段 + 提示音」无缝交替，2.5s~10s 已足够，
-            // 内存占用直接降一个数量级，且不影响提示点发声。
+            // 音频缓冲：预留 5s~20s / 512KB，避免长时间静音段切到短促提示音时音频硬件刚唤醒吞掉前 100ms
             val loadControl = androidx.media3.exoplayer.DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 2_500,
-                    /* maxBufferMs = */ 10_000,
+                    /* minBufferMs = */ 5_000,
+                    /* maxBufferMs = */ 20_000,
                     /* bufferForPlaybackMs = */ 500,
                     /* bufferForPlaybackAfterRebufferMs = */ 1_000,
                 )
-                .setTargetBufferBytes(256 * 1024)
+                .setTargetBufferBytes(512 * 1024)
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
+            // 不启用 setHandleAudioBecomingNoisy(true)：摘下/切换蓝牙耳机不应静默杀死后台学习提示计时器
             val exo = ExoPlayer.Builder(this, audioOnlyRenderers)
-                .setHandleAudioBecomingNoisy(true)
                 .setWakeMode(wakeMode)
                 .setLoadControl(loadControl)
                 .setMediaSourceFactory(defaultMediaSourceFactory())
                 .build()
             createdPlayer = exo
+            // handleAudioFocus = false：99% 时间播放静音、仅偶尔轻响 0.8s，
+            // 既不打断用户听歌/白噪音，也绝不因微信语音/短视频抢占音频焦点而被系统永久静默暂停。
             exo.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
                     .setContentType(C.AUDIO_CONTENT_TYPE_SONIFICATION)
                     .build(),
-                /* handleAudioFocus = */ true,
+                /* handleAudioFocus = */ false,
             )
             exo.addListener(
                 object : Player.Listener {
                     override fun onIsPlayingChanged(isPlaying: Boolean) {
                         android.util.Log.i("FocusMedia", "isPlaying=$isPlaying positionMs=${exo.currentPosition}")
                         PromptRuntime.mediaActive = isPlaying
-                        // 只有真的在播才叫 RUNNING；其他一律如实报
                         if (isPlaying) {
+                            unexpectedPauseRetries = 0
+                            cancelAutoResumeTick()
                             PromptEngineHolder.reportReady()
                             PromptRuntime.setGuard(
                                 if (playWhenReady) PromptGuard.RUNNING else PromptGuard.PAUSED,
                             )
+                        } else if (playWhenReady && exo.playbackState == Player.STATE_READY && timeline != null) {
+                            // 用户并未暂停，但播放器意外停播（ROM 策略/音频路由切换等）：自动尝试拉起
+                            if (unexpectedPauseRetries < MAX_AUTO_RESUME_RETRIES) {
+                                unexpectedPauseRetries++
+                                android.util.Log.w(
+                                    TAG,
+                                    "Unexpected pause while playWhenReady=true, scheduling auto-resume #$unexpectedPauseRetries",
+                                )
+                                scheduleAutoResume(exo)
+                            } else {
+                                android.util.Log.w(TAG, "Auto-resume exhausted, falling back to alarm guard")
+                                PromptRuntime.setGuard(PromptGuard.DEGRADED)
+                                PromptEngineHolder.reportFailure("媒体通道被系统暂停，已切换闹钟兜底")
+                            }
                         }
                     }
 
@@ -176,15 +194,29 @@ class FocusMediaService : MediaSessionService() {
                      * 是否落在素材上一起打出来，静音条目与素材条目一眼可辨。
                      */
                     override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                        val idx = exo.currentMediaItemIndex
+                        val playlistIdx = exo.currentMediaItemIndex
                         val tl = timeline
-                        val kind = tl?.itemKindAt(idx)?.name ?: "?"
+                        val tlIdx = tl?.timelineIndexAt(playlistIdx) ?: playlistIdx
+                        val kind = tl?.itemKindAt(tlIdx)
                         android.util.Log.i(
                             "FocusMedia",
-                            "transition → item=$idx/${
+                            "transition → playlistItem=$playlistIdx tlItem=$tlIdx/${
                                 (exo.mediaItemCount - 1).coerceAtLeast(0)
-                            } kind=$kind reason=$reason playing=${exo.isPlaying}",
+                            } kind=${kind?.name ?: "?"} reason=$reason playing=${exo.isPlaying}",
                         )
+                        // 计划内提示音到点：若触感轻震强度 > 0，叠加温和触感反馈（看网课混音更不易漏听）
+                        if (kind == PromptItemKind.CLIP &&
+                            exo.isPlaying &&
+                            PromptRuntime.hapticIntensity > 0 &&
+                            reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+                        ) {
+                            val isFirst = ((tl?.clipIndexAt(tlIdx) ?: 0) % 2) == 0
+                            PromptHaptics.vibratePrompt(
+                                context = this@FocusMediaService,
+                                isFirstChime = isFirst,
+                                intensityPercent = PromptRuntime.hapticIntensity,
+                            )
+                        }
                         // 条目一变就刷新常驻通知：它决定「已专注」还是「微休息中」
                         refreshPromptNotification()
                     }
@@ -242,6 +274,12 @@ class FocusMediaService : MediaSessionService() {
                 val totalSeconds = intent.getIntExtra(EXTRA_TOTAL_SECONDS, 0)
                 val startElapsedMs = intent.getLongExtra(EXTRA_ELAPSED_MS, 0L)
                 playWhenReady = intent.getBooleanExtra(EXTRA_PLAY, true)
+                val intensityExtra = intent.getIntExtra(EXTRA_HAPTIC_INTENSITY, -1)
+                if (intensityExtra >= 0) {
+                    PromptRuntime.updateHapticIntensity(intensityExtra)
+                } else {
+                    PromptRuntime.vibrateOnPrompt = intent.getBooleanExtra(EXTRA_VIBRATE, true)
+                }
                 // 第二声缺失不兜底成第一声：那会把配置错误藏成静默的单声
                 if (resId <= 0 || resIdSecond <= 0 || totalSeconds <= 0 || offsets.size != clipDurations.size) {
                     failAndStop("启动参数不完整")
@@ -424,9 +462,29 @@ class FocusMediaService : MediaSessionService() {
 
     private fun stopForegroundSafely() {
         cancelNotifTick()
+        cancelAutoResumeTick()
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         foregroundPromoted = false
         stopSelf()
+    }
+
+    private fun scheduleAutoResume(exo: ExoPlayer) {
+        cancelAutoResumeTick()
+        val r = Runnable {
+            if (playWhenReady && timeline != null && !exo.isPlaying && exo.playbackState == Player.STATE_READY) {
+                runCatching {
+                    exo.playWhenReady = true
+                    exo.play()
+                }
+            }
+        }
+        autoResumeTick = r
+        mainHandler.postDelayed(r, 1_000L)
+    }
+
+    private fun cancelAutoResumeTick() {
+        autoResumeTick?.let { mainHandler.removeCallbacks(it) }
+        autoResumeTick = null
     }
 
     override fun onDestroy() {
@@ -641,6 +699,7 @@ class FocusMediaService : MediaSessionService() {
 
     companion object {
         private const val TAG = "FocusMedia"
+        private const val MAX_AUTO_RESUME_RETRIES = 3
 
         /** 播放列表逐条日志只打前几条，避免 58 行刷屏 */
         private const val LOG_SOURCE_DETAIL_LIMIT = 4
@@ -657,6 +716,8 @@ class FocusMediaService : MediaSessionService() {
         const val EXTRA_TOTAL_SECONDS = "total_seconds"
         const val EXTRA_ELAPSED_MS = "elapsed_ms"
         const val EXTRA_PLAY = "play"
+        const val EXTRA_VIBRATE = "vibrate"
+        const val EXTRA_HAPTIC_INTENSITY = "haptic_intensity"
 
         /** 进程活着的标记：进程一旦被杀，重启后自然为 false，兜底链路据此接管 */
         @Volatile
