@@ -8,11 +8,14 @@ import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import com.huelpocket.app.R
+import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.nav.AppRoutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * 「今明课表」桌面组件（4×2，**左列今天、右列明天**）。
@@ -63,22 +66,37 @@ class TodayClassesWidget : AppWidgetProvider() {
     }
 
     override fun onDisabled(context: Context) {
-        Widgets.onProviderDisabled(context, TodayClassesWidget::class.java)
+        val appContext = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    Widgets.onProviderDisabledSuspend(appContext, TodayClassesWidget::class.java)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "清理「今明课表」组件闹钟失败", t)
+            } finally {
+                runCatching { pending.finish() }
+            }
+        }
     }
 
     private fun refresh(context: Context, mgr: AppWidgetManager, ids: IntArray) {
         if (ids.isEmpty()) return
+        val appContext = context.applicationContext
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val ctx = context.applicationContext
-                val schedule = WidgetData.loadSchedule()
-                render(ctx, mgr, ids, schedule, WidgetData.prefs())
-                Widgets.scheduleNextBoundary(ctx, schedule.nextBoundaryMillis)
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    AppGraph.init(appContext)
+                    val schedule = WidgetData.loadSchedule()
+                    render(appContext, mgr, ids, schedule, WidgetData.prefs())
+                    Widgets.scheduleNextBoundary(appContext, schedule.nextBoundaryMillis)
+                }
             } catch (t: Throwable) {
                 Log.w(TAG, "刷新「今明课表」失败", t)
             } finally {
-                pending.finish()
+                runCatching { pending.finish() }
             }
         }
     }
@@ -86,6 +104,7 @@ class TodayClassesWidget : AppWidgetProvider() {
     companion object {
 
         private const val TAG = "TodayClassesWidget"
+        private const val RECEIVER_TIMEOUT_MS = 8_500L
 
         fun render(
             context: Context,

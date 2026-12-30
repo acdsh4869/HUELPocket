@@ -3,7 +3,9 @@ package com.huelpocket.glassui
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Column
@@ -20,6 +22,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 
+private val ZERO_PRESS_PROGRESS: () -> Float = { 0f }
+
 /**
  * 玻璃卡片。
  *
@@ -27,7 +31,9 @@ import androidx.compose.ui.semantics.Role
  * @param shape 默认 24dp 卡片圆角；课程格子等紧凑场景用 `GlassTheme.shapes.compact`（12dp）。
  * @param tint 额外染色，需自带透明度（如课程色 25%）。
  * @param contentPadding 内边距，默认 16dp。
+ * @param onLongClick 非空时卡片支持长按交互，复用同一套按压弹簧缩放与提亮。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 public fun GlassCard(
     modifier: Modifier = Modifier,
@@ -37,25 +43,46 @@ public fun GlassCard(
     level: GlassLevel = GlassLevel.Regular,
     shadow: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(GlassSpacing.X2),
+    onLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val interaction = remember { MutableInteractionSource() }
-    val press = rememberPressProgress(interaction, enabled = onClick != null)
-    GlassContainer(
-        modifier = modifier
+    val interactive = onClick != null || onLongClick != null
+    val cardModifier: Modifier
+    val pressedProgress: () -> Float
+    if (interactive) {
+        val interaction = remember { MutableInteractionSource() }
+        val press = rememberPressProgress(interaction, enabled = true)
+        val clickModifier = if (onLongClick != null) {
+            Modifier.combinedClickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick ?: {},
+                onLongClick = onLongClick,
+            )
+        } else {
+            Modifier.clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick!!,
+            )
+        }
+        cardModifier = modifier
             .pressScale(press, PRESSED_SCALE_CARD)
-            .then(
-                if (onClick != null) {
-                    Modifier.clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
-                } else {
-                    Modifier
-                },
-            ),
+            .then(clickModifier)
+        pressedProgress = { press.value }
+    } else {
+        cardModifier = modifier
+        pressedProgress = ZERO_PRESS_PROGRESS
+    }
+    GlassContainer(
+        modifier = cardModifier,
         shape = shape,
         level = level,
         tint = tint,
         shadow = shadow,
-        pressedProgress = { press.value },
+        pressedProgress = pressedProgress,
     ) {
         Column(Modifier.padding(contentPadding), content = content)
     }

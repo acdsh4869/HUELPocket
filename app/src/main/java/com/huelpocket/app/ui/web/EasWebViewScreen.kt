@@ -1,10 +1,14 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
+import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -17,20 +21,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,9 +49,6 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.huelpocket.app.core.AppGraph
@@ -60,7 +56,7 @@ import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
-import com.huelpocket.glassui.GlassIconButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -151,6 +147,7 @@ private const val EAS_COOKIE_URL = "https://xk.huel.edu.cn/jwglxt"
  *
  * 实例来自 [EmbeddedWebViewPool]：切 Tab / 返回都不销毁，避免每次重建导致重新登录。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun EasWebViewScreen(
@@ -168,6 +165,11 @@ fun EasWebViewScreen(
     val surfaceColorArgb = surfaceColor.toArgb()
     var canGoBack by remember { mutableStateOf(false) }
     var mainFrameFailed by remember { mutableStateOf(false) }
+    var httpErrorStatus by remember { mutableStateOf<Int?>(null) }
+    var loadProgress by remember { mutableIntStateOf(0) }
+    var loadActive by remember { mutableStateOf(false) }
+    var loadAttempt by remember { mutableIntStateOf(0) }
+    var loadTimedOut by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableIntStateOf(0) }
     var sessionReloading by remember { mutableStateOf(false) }
     // 首帧/重载/自动重登不透明遮罩：页面真正画出内容前用主题底色盖住旧帧与白底
@@ -187,7 +189,13 @@ fun EasWebViewScreen(
     LaunchedEffect(autofillSite) {
         autofillDismissed = false
         autofillCreds = if (autofillSite != null) {
-            runCatching { loadAutofillCredentialsFor(autofillSite) }.getOrNull()
+            try {
+                loadAutofillCredentialsFor(autofillSite)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         } else {
             null
         }
@@ -195,13 +203,17 @@ fun EasWebViewScreen(
 
     /** 页面里是否已有用户输入（有就不能重载，否则输入会被冲掉）。 */
     suspend fun hasUserInput(view: WebView): Boolean {
-        val raw = runCatching {
-            suspendCancellableCoroutine { cont ->
+        val raw = try {
+            suspendCancellableCoroutine<String?> { cont ->
                 view.evaluateJavascript(USER_TYPING_JS) { r ->
                     if (cont.isActive) cont.resume(r)
                 }
             }
-        }.getOrNull()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            null
+        }
         return parseTypingResult(raw)
     }
 
@@ -246,12 +258,31 @@ fun EasWebViewScreen(
 
     // 已发起加载的 URL 去重表（[0]）；与 webView 同生命周期
     val lastDispatchedUrl = remember(url, poolGeneration) { arrayOfNulls<String>(1) }
+    val activeLoadingUrl = remember(url, poolGeneration) { arrayOfNulls<String>(1) }
+    val abandonedUrl = remember(url, poolGeneration) { arrayOfNulls<String>(1) }
+    val cacheMissRetried = remember(url, poolGeneration) { booleanArrayOf(false) }
+    val redirectLoopDetector = remember(url, poolGeneration) { RedirectLoopDetector() }
+
+    fun markEasLoadStarted() {
+        loadTimedOut = false
+        loadActive = true
+        loadAttempt++
+    }
+
+    fun clearEasErrorStates() {
+        httpErrorStatus = null
+        mainFrameFailed = false
+        loadTimedOut = false
+    }
 
     val webView = remember(url, poolGeneration) {
         EmbeddedWebViewPool.obtain(context, EAS_POOL_KEY, backgroundColorArgb = surfaceColorArgb).apply {
             // 池复用：已加载好的页面二次打开秒出，不闪遮罩（首开/换页则为 false）
+            loadProgress = if (this.url != null) this.progress else 0
             pageVisualReady = this.url != null && this.progress >= 80
+            canGoBack = hasNavigableWebBack(this)
             settings.javaScriptEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
             settings.domStorageEnabled = true
             settings.useWideViewPort = true
             settings.loadWithOverviewMode = true
@@ -259,11 +290,43 @@ fun EasWebViewScreen(
             settings.builtInZoomControls = true
             settings.displayZoomControls = false
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            setDownloadListener { dlUrl, userAgent, contentDisposition, mimeType, _ ->
+                enqueueWebDownload(context, dlUrl, userAgent, contentDisposition, mimeType)
+            }
             webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = false
+                override fun onPageStarted(view: WebView, startUrl: String?, favicon: Bitmap?) {
+                    canGoBack = hasNavigableWebBack(view)
+                    if (!startUrl.isNullOrBlank() && !startUrl.equals("about:blank", ignoreCase = true)) {
+                        if (abandonedUrl[0] != startUrl) {
+                            abandonedUrl[0] = null
+                        }
+                        activeLoadingUrl[0] = startUrl
+                        clearEasErrorStates()
+                        markEasLoadStarted()
+                    }
+                    super.onPageStarted(view, startUrl, favicon)
+                }
+
+                override fun shouldOverrideUrlLoading(
+                    view: WebView,
+                    request: WebResourceRequest,
+                ): Boolean = handleWebUrlAction(
+                    context = context,
+                    view = view,
+                    requestUrl = request.url,
+                    allowGenericExternalSchemes = false,
+                )
+
+                override fun doUpdateVisitedHistory(view: WebView, visitedUrl: String?, isReload: Boolean) {
+                    canGoBack = hasNavigableWebBack(view)
+                    if (!visitedUrl.isNullOrBlank()) currentPageUrl = visitedUrl
+                    activeLoadingUrl[0] = null
+                    super.doUpdateVisitedHistory(view, visitedUrl, isReload)
+                }
 
                 override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
                     if (!commitUrl.isNullOrBlank()) currentPageUrl = commitUrl
+                    activeLoadingUrl[0] = null
                     installTypingGuardIfLoginPage(view, commitUrl)
                     // 已画出首帧内容且不是在重登/换会话/登录页：立即撤遮罩，不等到 onPageFinished
                     if (!reloginInFlight[0] && !sessionReloading && !isEasLoginPage(commitUrl)) {
@@ -273,11 +336,32 @@ fun EasWebViewScreen(
                 }
 
                 override fun onPageFinished(view: WebView, newUrl: String?) {
-                    canGoBack = view.canGoBack()
+                    canGoBack = hasNavigableWebBack(view)
                     currentPageUrl = newUrl
-                    CookieManager.getInstance().flush()
-                    if (!isEasLoginPage(newUrl)) {
+                    activeLoadingUrl[0] = null
+                    abandonedUrl[0] = null
+                    loadActive = false
+                    loadTimedOut = false
+                    if (loadProgress < 100 && view.progress >= 100) {
+                        loadProgress = 100
+                    }
+                    if (!mainFrameFailed && newUrl != null && !newUrl.equals("about:blank", ignoreCase = true)) {
+                        cacheMissRetried[0] = false
+                    }
+                    if (!mainFrameFailed &&
+                        redirectLoopDetector.onPageFinished(newUrl, System.currentTimeMillis())
+                    ) {
+                        mainFrameFailed = true
+                        sessionReloading = false
+                        pageVisualReady = true
+                    }
+                    val persisted = if (!isEasLoginPage(newUrl)) {
                         WebCookiePersistence.persistForUrl(newUrl)
+                    } else {
+                        0
+                    }
+                    if (persisted == 0) {
+                        CookieManager.getInstance().flush()
                     }
                     installTypingGuardIfLoginPage(view, newUrl)
                     // 仅当没有异步 beginLogin 协程在途时，才解除重载守卫（防异步期间二次 onPageFinished 并发重入）
@@ -287,23 +371,35 @@ fun EasWebViewScreen(
                         pageVisualReady = true
                     }
 
-                    // ① WebView → App：用户直接在官方页登录成功后，把页面自己拿到的会话
-                    //    采纳回 TokenStore。不采纳的话数据表还在用旧会话（网页能看、卡片空）；
+                    // ① WebView → App：严格校验为 https://xk.huel.edu.cn/jwglxt 业务页（非登录页）后，
+                    //    将页面自己拿到的会话异步写入 TokenStore（Dispatchers.IO，避免主线程加密写盘）；
                     //    采纳后 lastInjectedSessionId 同步成新值，回前台时不会再被旧会话顶掉。
-                    val webSessionId = extractCookieValue(
-                        CookieManager.getInstance().getCookie(newUrl ?: EAS_COOKIE_URL),
-                        "JSESSIONID",
-                    )
-                    if (shouldAdoptWebSession(
-                            url = newUrl,
-                            webSessionId = webSessionId,
-                            storedSessionId = AppGraph.tokenStore.zfSessionId,
-                        ) && webSessionId != null
-                    ) {
-                        AppGraph.tokenStore.zfSessionId = webSessionId
-                        AppGraph.tokenStore.zfLastLoginAt = System.currentTimeMillis()
-                        EmbeddedWebViewPool.rememberInjectedSessionId(EAS_POOL_KEY, webSessionId)
-                        CookieManager.getInstance().flush()
+                    if (isEasJwglxtPage(newUrl) && !isEasLoginPage(newUrl)) {
+                        val webSessionId = extractCookieValue(
+                            CookieManager.getInstance().getCookie(newUrl ?: EAS_COOKIE_URL),
+                            "JSESSIONID",
+                        )
+                        if (!webSessionId.isNullOrBlank()) {
+                            scope.launch {
+                                val adopted = withContext(Dispatchers.IO) {
+                                    if (shouldAdoptWebSession(
+                                            url = newUrl,
+                                            webSessionId = webSessionId,
+                                            storedSessionId = AppGraph.tokenStore.zfSessionId,
+                                        )
+                                    ) {
+                                        AppGraph.tokenStore.zfSessionId = webSessionId
+                                        AppGraph.tokenStore.zfLastLoginAt = System.currentTimeMillis()
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                                if (adopted) {
+                                    EmbeddedWebViewPool.rememberInjectedSessionId(EAS_POOL_KEY, webSessionId)
+                                }
+                            }
+                        }
                     }
 
                     // 已经离开登录页落到业务页 = 免登成功：解除「本屏只试一次」的锁，
@@ -336,10 +432,14 @@ fun EasWebViewScreen(
                                     ) && vault != null
                                 ) {
                                     autoReloginTried = true
-                                    val ok = runCatching {
-                                        AppGraph.authRepository.beginLogin(vault.first, vault.second)
-                                    }.map { it is com.huelpocket.app.data.auth.AuthRepository.LoginStep.Success }
-                                        .getOrDefault(false)
+                                    val ok = try {
+                                        AppGraph.authRepository.beginLogin(vault.first, vault.second) is
+                                            com.huelpocket.app.data.auth.AuthRepository.LoginStep.Success
+                                    } catch (ce: CancellationException) {
+                                        throw ce
+                                    } catch (_: Throwable) {
+                                        false
+                                    }
                                     if (ok) {
                                         injectSessionCookie(view)
                                         // 二次复核：重登往返期间用户可能已手动登录离开登录页，或已开始输入 → 放弃重载
@@ -372,6 +472,9 @@ fun EasWebViewScreen(
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail?): Boolean {
                     reloginInFlight[0] = false
                     sessionReloading = false
+                    httpErrorStatus = null
+                    loadActive = false
+                    loadTimedOut = false
                     EmbeddedWebViewPool.evict(EAS_POOL_KEY)
                     reloadKey = 0
                     poolGeneration++
@@ -384,11 +487,66 @@ fun EasWebViewScreen(
                     error: WebResourceError,
                 ) {
                     if (request.isForMainFrame) {
+                        when (
+                            classifyMainFrameError(
+                                errorCode = error.errorCode,
+                                description = error.description?.toString(),
+                                failingUrl = request.url?.toString(),
+                                currentActiveUrl = activeLoadingUrl[0] ?: view.url,
+                                alreadyRetriedCacheMiss = cacheMissRetried[0],
+                                isPageLoading = loadActive,
+                                abandonedUrl = abandonedUrl[0],
+                            )
+                        ) {
+                            WebMainFrameErrorAction.IGNORE -> Unit
+                            WebMainFrameErrorAction.RECOVER_BY_RELOAD -> {
+                                cacheMissRetried[0] = true
+                                clearEasErrorStates()
+                                view.reload()
+                            }
+                            WebMainFrameErrorAction.SHOW_FAILURE -> {
+                                httpErrorStatus = null
+                                mainFrameFailed = true
+                                loadActive = false
+                                sessionReloading = false
+                                pageVisualReady = true
+                            }
+                        }
+                    }
+                    super.onReceivedError(view, request, error)
+                }
+
+                override fun onReceivedHttpError(
+                    view: WebView,
+                    request: WebResourceRequest,
+                    errorResponse: WebResourceResponse,
+                ) {
+                    if (request.isForMainFrame &&
+                        shouldTreatHttpErrorAsFailure(
+                            statusCode = errorResponse.statusCode,
+                            failingUrl = request.url?.toString(),
+                            currentActiveUrl = activeLoadingUrl[0] ?: view.url,
+                            isPageLoading = loadActive,
+                            abandonedUrl = abandonedUrl[0],
+                        )
+                    ) {
+                        httpErrorStatus = errorResponse.statusCode
                         mainFrameFailed = true
+                        loadActive = false
+                        loadTimedOut = false
                         sessionReloading = false
                         pageVisualReady = true
                     }
-                    super.onReceivedError(view, request, error)
+                    super.onReceivedHttpError(view, request, errorResponse)
+                }
+            }
+            webChromeClient = object : WebChromeClient() {
+                override fun onProgressChanged(view: WebView, newProgress: Int) {
+                    loadProgress = newProgress
+                    if (newProgress >= 100) {
+                        loadActive = false
+                    }
+                    super.onProgressChanged(view, newProgress)
                 }
             }
         }
@@ -414,8 +572,13 @@ fun EasWebViewScreen(
                 sessionChanged = changed,
             )
         ) {
+            redirectLoopDetector.reset()
+            cacheMissRetried[0] = false
+            clearEasErrorStates()
             pageVisualReady = false
             lastDispatchedUrl[0] = url
+            activeLoadingUrl[0] = url
+            markEasLoadStarted()
             webView.loadUrl(url)
         }
     }
@@ -424,16 +587,32 @@ fun EasWebViewScreen(
 
     LaunchedEffect(url, reloadKey, poolGeneration) {
         if (reloadKey > 0) {
-            mainFrameFailed = false
+            redirectLoopDetector.reset()
+            cacheMissRetried[0] = false
+            clearEasErrorStates()
             pageVisualReady = false
             if (webView.url == null) {
                 ensureSessionThenLoad()
             } else {
                 lastDispatchedUrl[0] = webView.url
+                activeLoadingUrl[0] = webView.url
+                markEasLoadStarted()
                 webView.reload()
             }
         } else {
             ensureSessionThenLoad()
+        }
+    }
+
+    // 加载超时兜底：仅在页面首帧尚未画出且进度停滞在 80% 以下持续 20 秒时触发
+    LaunchedEffect(poolGeneration, loadActive, loadAttempt) {
+        if (!loadActive) return@LaunchedEffect
+        delay(20_000L)
+        if (!pageVisualReady && loadActive && loadProgress < 80 && !mainFrameFailed) {
+            loadTimedOut = true
+            loadActive = false
+            sessionReloading = false
+            pageVisualReady = true
         }
     }
 
@@ -449,60 +628,64 @@ fun EasWebViewScreen(
         pageVisualReady = true
     }
 
-    // 返回优先级：网页历史 → 关闭二级页回所属 tab；绝不直接跳回总览
-    BackHandler(enabled = true) {
-        if (webView.canGoBack()) webView.goBack() else onBack?.invoke()
-    }
-
-    // 卸载前落盘 Cookie，并通过 detach 归还池（复位 applicationContext + 轻量防崩 Client）
-    DisposableEffect(url, webView) {
-        onDispose {
-            CookieManager.getInstance().flush()
-            WebCookiePersistence.persistForUrl(webView.url)
-            EmbeddedWebViewPool.detach(
-                key = EAS_POOL_KEY,
-                appContext = context.applicationContext,
-                expectedView = webView,
-            )
+    /** 教务页智能后退：跳过 login_slogin.html 与失效中转页，避免回退后触发自动重登弹回死循环 */
+    fun navigateBackInEas() {
+        val steps = computeWebBackSteps(webView)
+        if (steps < 0) {
+            abandonedUrl[0] = webView.url
+            activeLoadingUrl[0] = null
+            loadActive = false
+            redirectLoopDetector.reset()
+            cacheMissRetried[0] = false
+            clearEasErrorStates()
+            pageVisualReady = true
+            webView.goBackOrForward(steps)
+            canGoBack = hasNavigableWebBack(webView)
+        } else {
+            onBack?.invoke()
         }
     }
 
-    // 底部留白取 max(imeBottom, navigationBarsBottom)；本页始终隐藏悬浮 Dock，无需再叠加 dock 余量
-    val bottomInsets = WindowInsets.ime
-        .union(WindowInsets.navigationBars)
-        .only(WindowInsetsSides.Bottom)
+    fun openEasInBrowser() {
+        openWebUrlInExternalBrowser(
+            context = context,
+            currentUrl = webView.url,
+            fallbackUrl = url,
+        )
+    }
+
+    // 返回优先级：网页历史 → 关闭二级页回所属 tab；绝不直接跳回总览
+    BackHandler(enabled = true) { navigateBackInEas() }
+
+    // 卸载前落盘 Cookie，失败态直接淘汰坏实例避免下次复用错误页，正常态通过 detach 归还池
+    DisposableEffect(url, webView) {
+        onDispose {
+            if (mainFrameFailed || loadTimedOut || httpErrorStatus != null) {
+                CookieManager.getInstance().flush()
+                EmbeddedWebViewPool.evictIfMatches(EAS_POOL_KEY, webView)
+            } else {
+                if (WebCookiePersistence.persistForUrl(webView.url) == 0) {
+                    CookieManager.getInstance().flush()
+                }
+                EmbeddedWebViewPool.detach(
+                    key = EAS_POOL_KEY,
+                    appContext = context.applicationContext,
+                    expectedView = webView,
+                )
+            }
+        }
+    }
 
     Box(
         Modifier
             .fillMaxSize()
+            .background(surfaceColor)
             .statusBarsPadding()
-            .windowInsetsPadding(bottomInsets),
+            .imePadding(),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    onBack?.let { back ->
-                        GlassIconButton(onClick = back) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    }
-                    Column(Modifier.weight(1f).padding(horizontal = 8.dp, vertical = 6.dp)) {
-                        Text(title, style = MaterialTheme.typography.titleMedium)
-                        if (!subtitle.isNullOrBlank()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-
+        Column(Modifier.fillMaxSize()) {
             WebAutofillBanner(
-                visible = !autofillDismissed && !sessionReloading && !mainFrameFailed,
+                visible = !autofillDismissed && !sessionReloading && !mainFrameFailed && !loadTimedOut,
                 site = autofillSite,
                 account = autofillCreds?.first,
                 onFillClick = {
@@ -530,29 +713,85 @@ fun EasWebViewScreen(
 
                 // 不透明主题色加载遮罩：首帧/重载/自动重登期间盖住旧帧与白底（入场无动画，退场 180ms 淡出）
                 EasLoadingOverlay(
-                    visible = (!pageVisualReady || sessionReloading) && !mainFrameFailed,
+                    visible = (!pageVisualReady || sessionReloading) && !mainFrameFailed && !loadTimedOut,
                     surfaceColor = surfaceColor,
                     message = if (sessionReloading) "正在同步登录状态…" else "正在加载教务页面…",
                 )
 
-                if (mainFrameFailed) {
-                    Box(Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                // 页内切换加载进度条
+                if (loadProgress in 1..99) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { loadProgress / 100f },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+
+                if (mainFrameFailed || loadTimedOut) {
+                    val (resolvedTitle, resolvedHint) = resolveWebFailureCopy(
+                        httpErrorStatus = httpErrorStatus,
+                        defaultTitle = "页面加载失败",
+                        defaultHint = "请检查校园网或网络状态后重试，也可在系统浏览器中打开。",
+                    )
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(surfaceColor)
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
                         GlassCard(Modifier.fillMaxWidth()) {
                             Column(
                                 Modifier.padding(20.dp).fillMaxWidth(),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
-                                Text("页面加载失败", style = MaterialTheme.typography.titleMedium)
-                                GlassButton(
-                                    onClick = { reloadKey++ },
-                                    style = GlassButtonStyle.Prominent,
-                                ) { Text("重试") }
+                                Text(resolvedTitle, style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    resolvedHint,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    if (canGoBack) {
+                                        GlassButton(onClick = { navigateBackInEas() }) {
+                                            Text("返回上一页")
+                                        }
+                                    }
+                                    GlassButton(
+                                        onClick = {
+                                            cacheMissRetried[0] = false
+                                            clearEasErrorStates()
+                                            reloadKey++
+                                        },
+                                        style = GlassButtonStyle.Prominent,
+                                    ) { Text("重试") }
+                                    GlassButton(onClick = { openEasInBrowser() }) {
+                                        Text("用浏览器打开")
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+
+            // 底部单手悬浮操作条（键盘弹起自动收起，最大化教务表格可视面积）
+            WebBottomControlBar(
+                title = title,
+                subtitle = subtitle,
+                canGoBack = canGoBack,
+                onNavigateBack = { navigateBackInEas() },
+                onRefresh = {
+                    cacheMissRetried[0] = false
+                    clearEasErrorStates()
+                    reloadKey++
+                },
+                onOpenInBrowser = { openEasInBrowser() },
+                onClose = onBack,
+            )
         }
     }
 }
@@ -593,9 +832,41 @@ private fun EasLoadingOverlay(
     }
 }
 
+private const val EAS_TRUSTED_HOST = "xk.huel.edu.cn"
+
+/**
+ * 严格解析教务 HTTPS URL（优先 Android `Uri.parse`，JVM 单测安全回退 `java.net.URI`）。
+ * 强制校验 `scheme == https`、无 `userInfo`/`@`/`\` 混淆且 `host` 精确等于 [EAS_TRUSTED_HOST]。
+ */
+private fun parseStrictEasHttpsPath(rawUrl: String?): String? {
+    val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val androidUri = try {
+        Uri.parse(trimmed)
+    } catch (_: RuntimeException) {
+        null
+    }
+    if (androidUri != null) {
+        if (!androidUri.scheme.equals("https", ignoreCase = true)) return null
+        if (!androidUri.userInfo.isNullOrEmpty()) return null
+        val authority = androidUri.encodedAuthority.orEmpty()
+        if (authority.contains('\\') || authority.contains('@')) return null
+        if (!androidUri.host.equals(EAS_TRUSTED_HOST, ignoreCase = true)) return null
+        return androidUri.path.orEmpty()
+    }
+    val jvmUri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+    if (!jvmUri.scheme.equals("https", ignoreCase = true)) return null
+    if (!jvmUri.userInfo.isNullOrEmpty()) return null
+    val rawAuthority = jvmUri.rawAuthority.orEmpty()
+    if (rawAuthority.contains('\\') || rawAuthority.contains('@')) return null
+    if (!jvmUri.host.equals(EAS_TRUSTED_HOST, ignoreCase = true)) return null
+    return jvmUri.path.orEmpty()
+}
+
 /** 教务登录页（会话失效时会被踢到这里） */
-internal fun isEasLoginPage(url: String?): Boolean =
-    url?.contains("login_slogin.html") == true
+internal fun isEasLoginPage(url: String?): Boolean {
+    val path = parseStrictEasHttpsPath(url) ?: return false
+    return path.contains("login_slogin.html", ignoreCase = true)
+}
 
 /**
  * 是否应该发起一次教务 `loadUrl(targetUrl)`（纯函数，便于单测锁定口径）。
@@ -619,10 +890,10 @@ internal fun shouldDispatchEasLoad(
     return sessionChanged && isEasLoginPage(currentWebViewUrl)
 }
 
-/** 是否落在教务（xk.huel.edu.cn/jwglxt）页面 —— 业务页与登录页都算 */
+/** 是否落在教务（https://xk.huel.edu.cn/jwglxt）页面 —— 业务页与登录页都算 */
 internal fun isEasJwglxtPage(url: String?): Boolean {
-    if (url == null) return false
-    return url.contains("xk.huel.edu.cn") && url.contains("/jwglxt")
+    val path = parseStrictEasHttpsPath(url) ?: return false
+    return path.startsWith("/jwglxt", ignoreCase = true)
 }
 
 /**

@@ -91,10 +91,10 @@ fun PlanEditDialog(
     var name by remember(initial) { mutableStateOf(initial?.name.orEmpty()) }
     var kind by remember(initial, defaultKind) { mutableStateOf(initial?.kind ?: defaultKind) }
     var teacher by remember(initial) { mutableStateOf(initial?.teacherName.orEmpty()) }
-    var weekday by remember(initial, defaultWeekday) { mutableStateOf(initial?.weekday ?: defaultWeekday) }
-    var startUnit by remember(initial, defaultStartUnit) { mutableStateOf(initial?.startUnit ?: defaultStartUnit) }
+    var weekday by remember(initial, defaultWeekday) { mutableIntStateOf(initial?.weekday ?: defaultWeekday) }
+    var startUnit by remember(initial, defaultStartUnit) { mutableIntStateOf(initial?.startUnit ?: defaultStartUnit) }
     var endUnit by remember(initial, defaultStartUnit, defaultEndUnit) {
-        mutableStateOf(initial?.endUnit ?: defaultEndUnit.coerceAtLeast(defaultStartUnit))
+        mutableIntStateOf(initial?.endUnit ?: defaultEndUnit.coerceAtLeast(defaultStartUnit))
     }
     // 新建时默认「临时单次（仅当前周）」：调一次课 / 补一节临时课是最高频的操作，
     // 其余场景点一下「长期多周」就恢复成整学期。

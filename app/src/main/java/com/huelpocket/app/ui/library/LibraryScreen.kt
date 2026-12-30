@@ -4,36 +4,21 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
-import androidx.camera.core.CameraSelector
-import androidx.camera.core.ImageAnalysis
-import androidx.camera.core.ImageProxy
-import androidx.camera.core.Preview
-import androidx.camera.lifecycle.ProcessCameraProvider
-import androidx.camera.view.PreviewView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.EventSeat
-import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -41,14 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.ContextCompat
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.components.QrScannerScreen
 import com.huelpocket.app.ui.web.EmbeddedWebViewScreen
@@ -56,10 +34,10 @@ import com.huelpocket.app.ui.web.WebCookiePersistence
 import com.huelpocket.app.ui.web.resolveLibraryStartUrl
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
-import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
 
 private const val XUEXITONG_PACKAGE = "com.chaoxing.mobile"
 
@@ -88,11 +66,116 @@ private val PERSONAL_CENTER_MARKERS =
 private fun isWechatOAuth(url: String?): Boolean =
     url != null && (url.contains("open.weixin.qq.com", true) || url.contains("/oauth2", true))
 
+/** 判断 host 是否属于学校图书馆/超星受信任域（精确匹配主域或子域，防止子串伪造） */
+private fun isTrustedLibraryHost(host: String?): Boolean {
+    val h = host?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return false
+    return h == "chaoxing.com" || h.endsWith(".chaoxing.com") ||
+        h == "5read.com" || h.endsWith(".5read.com") ||
+        h == "libsou.com" || h.endsWith(".libsou.com")
+}
+
+private data class ParsedHttpUrl(
+    val scheme: String,
+    val host: String,
+    val path: String,
+    val rawQuery: String?,
+)
+
+/** 解析 http/https URL（Android Uri 优先，JVM 单测回退 java.net.URI；拒绝 `@` 与 `\` 权威段混淆） */
+private fun parseLibraryHttpUrl(rawUrl: String?): ParsedHttpUrl? {
+    val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val androidUri = try {
+        Uri.parse(trimmed)
+    } catch (_: RuntimeException) {
+        null
+    }
+    if (androidUri != null) {
+        val scheme = androidUri.scheme?.lowercase() ?: return null
+        if (scheme != "https" && scheme != "http") return null
+        if (!androidUri.userInfo.isNullOrEmpty()) return null
+        val authority = androidUri.encodedAuthority.orEmpty()
+        if (authority.contains('@') || authority.contains('\\')) return null
+        val host = androidUri.host?.takeIf { it.isNotBlank() } ?: return null
+        return ParsedHttpUrl(scheme, host, androidUri.path.orEmpty(), androidUri.encodedQuery)
+    }
+    val jvmUri = runCatching { URI(trimmed) }.getOrNull() ?: return null
+    val scheme = jvmUri.scheme?.lowercase() ?: return null
+    if (scheme != "https" && scheme != "http") return null
+    if (!jvmUri.userInfo.isNullOrEmpty()) return null
+    val authority = jvmUri.rawAuthority.orEmpty()
+    if (authority.contains('@') || authority.contains('\\')) return null
+    val host = jvmUri.host?.takeIf { it.isNotBlank() } ?: return null
+    return ParsedHttpUrl(scheme, host, jvmUri.path.orEmpty(), jvmUri.rawQuery)
+}
+
+private fun extractQueryParam(rawQuery: String?, key: String): String? {
+    if (rawQuery.isNullOrBlank()) return null
+    for (pair in rawQuery.split('&')) {
+        val idx = pair.indexOf('=')
+        if (idx <= 0) continue
+        val name = runCatching { URLDecoder.decode(pair.substring(0, idx), "UTF-8") }.getOrNull()
+        if (name == key) {
+            return runCatching { URLDecoder.decode(pair.substring(idx + 1), "UTF-8") }.getOrNull()
+        }
+    }
+    return null
+}
+
+/** 是否为图书馆/超星系 URL（用于扫码占座页决定是否自动走 CAS 登录保活链路） */
+internal fun isLibrarySystemUrl(url: String?): Boolean {
+    val parsed = parseLibraryHttpUrl(url) ?: return false
+    return isTrustedLibraryHost(parsed.host)
+}
+
+/**
+ * 识别并提取超星座位「扫码签到/扫码」微信中转页的 `redirect_uri`。
+ *
+ * 真机实测链路：用户在 `office.chaoxing.com/front/third/apps/seat/index` 点「签到」会跳往
+ * `https://office.chaoxing.com/api/wx/front/apps/reserve/scanner?redirect_uri=...`，
+ * 该页 `scancode.js` 只会调用微信 `wx.scanQRCode()`，在非微信 WebView 内永不回调导致白屏失败。
+ * 拦截该地址并严格校验 host 与回跳目标均为超星/图书馆受信任域后，即可用原生离线扫码器无缝接管。
+ */
+internal fun extractChaoxingScannerRedirectUri(url: String?): String? {
+    val parsed = parseLibraryHttpUrl(url) ?: return null
+    val host = parsed.host.lowercase()
+    if (host != "chaoxing.com" && !host.endsWith(".chaoxing.com")) return null
+    if (!parsed.path.contains("/apps/reserve/scanner", ignoreCase = true)) return null
+
+    var redirect = extractQueryParam(parsed.rawQuery, "redirect_uri")?.trim()
+        ?.takeIf { it.isNotEmpty() } ?: return null
+    // 兼容偶发二次 URL 编码（如 https%3A%2F%2F...）
+    if (redirect.startsWith("http%3A", ignoreCase = true) ||
+        redirect.startsWith("https%3A", ignoreCase = true)
+    ) {
+        redirect = runCatching { URLDecoder.decode(redirect, "UTF-8") }.getOrNull()
+            ?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    }
+    val redirectParsed = parseLibraryHttpUrl(redirect) ?: return null
+    if (!isTrustedLibraryHost(redirectParsed.host)) return null
+    return redirect
+}
+
+/**
+ * 按超星 `scancode.js` 官方协议拼出扫码签到回跳地址：
+ * `redirect_uri + "&qrresult=" + encodeURIComponent(qrResult)`（无 `?` 时改用 `?`）。
+ */
+internal fun buildChaoxingScannerCallbackUrl(redirectUri: String, qrResult: String): String {
+    val separator = if (redirectUri.contains('?')) '&' else '?'
+    val encoded = URLEncoder.encode(qrResult, "UTF-8")
+        .replace("+", "%20")
+        .replace("%21", "!")
+        .replace("%27", "'")
+        .replace("%28", "(")
+        .replace("%29", ")")
+        .replace("%7E", "~")
+    return "${redirectUri}${separator}qrresult=$encoded"
+}
+
 /** 直入式图书馆子页（重构后不再有独立 tab 与菜单页） */
 enum class LibraryTabView { Appointment, Scan, ScannedUrl }
 
 /**
- * 图书馆子页：只从学习 tab 的两张卡**直入**（预约座位 / 扫码入馆），
+ * 图书馆子页：只从学习 tab 的两张卡**直入**（扫码占座 / 预约座位），
  * 没有「菜单页」这一层 —— 重构前的独立 tab 与菜单页已彻底删除。
  *
  * 返回语义（缺陷修复）：本组件的所有内部返回（系统返回键/手势、页内返回按钮）
@@ -118,111 +201,42 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
 
     when {
         view == LibraryTabView.Appointment.name -> {
-            var seatRestartKey by remember { mutableStateOf(0) }
-            var authExpired by remember { mutableStateOf(false) }
-            // 优先复用持久化的超星会话直达预约页；若服务端已踢过期（跳微信 OAuth），
-            // 自动静默回落一次 CAS 登录链（持久化 CAS TGC 或顶部一键填入可秒恢复）。
-            var entryUrl by remember {
-                mutableStateOf(
-                    resolveLibraryStartUrl(
-                        hasChaoxingSession = WebCookiePersistence.hasChaoxingSession(),
-                        seatEntryUrl = SEAT_ENTRY_URL,
-                        casLoginUrl = LIBRARY_CAS_URL,
-                    ),
-                )
-            }
-            var casFallbackUsed by remember { mutableStateOf(entryUrl == LIBRARY_CAS_URL) }
-
-            Box(Modifier.fillMaxSize()) {
-                EmbeddedWebViewScreen(
-                    title = "预约座位",
-                    url = entryUrl,
-                    poolKey = "library_seat",
-                    targetUrlAfterLogin = if (entryUrl == LIBRARY_CAS_URL) SEAT_ENTRY_URL else null,
-                    landingUrlMarkers = LIBRARY_LANDING_MARKERS,
-                    rejumpUrlMarkers = listOf("i.mooc.chaoxing.com/space", "passport"),
-                    externalRestartKey = seatRestartKey,
-                    onPageFinished = { _, url ->
-                        when {
-                            // 微信 OAuth = 超星会话失效：若此前走的是直达快捷路，先自动回落 CAS 认证链
-                            isWechatOAuth(url) -> {
-                                if (!casFallbackUsed) {
-                                    casFallbackUsed = true
-                                    entryUrl = LIBRARY_CAS_URL
-                                    authExpired = false
-                                    seatRestartKey++
-                                } else {
-                                    authExpired = true
-                                }
-                            }
-                            // 个人中心/登录页：target 机制会自动再跳一次预约入口
-                            url != null && PERSONAL_CENTER_MARKERS.any { url.contains(it, true) } -> {
-                                authExpired = false
-                            }
-                            url != null && url.contains("zhstsg-jx.5read.com", true) -> {
-                                authExpired = false
-                            }
-                        }
-                    },
-                    onBack = exitToParent,
-                )
-
-                if (authExpired) {
-                    GlassCard(
-                        Modifier
-                            .align(Alignment.Center)
-                            .fillMaxWidth()
-                            .padding(24.dp),
-                    ) {
-                        Column(
-                            Modifier.padding(20.dp).fillMaxWidth(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Text("登录态失效，请重新进入", style = MaterialTheme.typography.titleMedium)
-                            Text(
-                                "图书馆会话未建立成功，需要重新完成统一身份认证。",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = GlassTheme.colors.textSecondary,
-                            )
-                            GlassButton(
-                                onClick = {
-                                    authExpired = false
-                                    entryUrl = LIBRARY_CAS_URL
-                                    casFallbackUsed = true
-                                    seatRestartKey++
-                                },
-                                style = GlassButtonStyle.Prominent,
-                            ) { Text("重新进入") }
-                        }
-                    }
-                }
-            }
+            LibrarySeatWebViewHost(
+                title = "预约座位",
+                poolKey = "library_seat",
+                targetSeatUrl = SEAT_ENTRY_URL,
+                alwaysRequireChaoxingSession = true,
+                failureTitle = "页面加载失败",
+                failureHint = "请检查网络后重试，或点击底部按钮在系统浏览器中打开。",
+                onBack = exitToParent,
+            )
         }
 
         view == LibraryTabView.Scan.name -> {
             QrScannerScreen(
-                title = "扫码进图书馆",
-                hint = "对准图书馆闸机 / 座位上的二维码",
+                title = "扫码占座",
+                hint = "对准图书馆桌面上的座位二维码",
                 onBack = exitToParent,
                 onScanned = { raw ->
                     scannedUrl = raw
                     view = LibraryTabView.ScannedUrl.name
                 },
                 acceptFilter = { it.startsWith("http://", true) || it.startsWith("https://", true) },
-                onRejected = { /* 非入馆码：留在扫码页继续扫 */ },
+                onRejected = { /* 非座位二维码：留在扫码页继续扫 */ },
             )
         }
 
         view == LibraryTabView.ScannedUrl.name && scannedUrl != null -> {
-            EmbeddedWebViewScreen(
-                title = "扫码入馆",
-                url = scannedUrl.orEmpty(),
+            val targetUrl = scannedUrl.orEmpty()
+            LibrarySeatWebViewHost(
+                title = "扫码占座 / 签到",
                 // 固定 poolKey 复用同一个扫码 WebView，避免每次扫新 URL 无限涨池泄漏内存
                 poolKey = "library_scan",
-                // 扫到的任意 URL 打不开时：不展示裸错误页，给明确提示 + 兜底按钮
-                failureTitle = "链接打开失败，可能不是入馆码",
-                failureHint = "请扫描图书馆闸机 / 座位上的二维码，或用学习通原版扫一扫。",
+                targetSeatUrl = targetUrl,
+                alwaysRequireChaoxingSession = isLibrarySystemUrl(targetUrl),
+                alwaysReloadOnEnter = true,
+                failureTitle = "链接打开失败，可能不是座位码",
+                failureHint = "请扫描图书馆桌面上的座位二维码，或用学习通原版扫一扫。",
                 failureExtraActionLabel = "打开学习通扫一扫",
                 onFailureExtraAction = {
                     openXuexitong(context)
@@ -236,6 +250,155 @@ fun LibraryScreen(startView: LibraryTabView, onExit: () -> Unit) {
             // 防御分支：ScannedUrl 但还没有扫码结果（理论上不可达）——立即退出，不渲染旧页面
             LaunchedEffect(Unit) { exitToParent() }
             Spacer(Modifier.size(1.dp))
+        }
+    }
+}
+
+/**
+ * 图书馆座位 WebView 宿主（预约座位 & 扫码占座共用）：
+ * 1. 自动复用持久超星会话，遇微信 OAuth 跳走时静默回落一次 CAS 登录链并跳回 [targetSeatUrl]；
+ * 2. 原生拦截超星 `/api/wx/front/apps/reserve/scanner?redirect_uri=...`：
+ *    预约完点击页内「签到」时直接叠起原生离线扫码器，扫桌面码后把 `qrresult` 回写同一 WebView 完成签到，
+ *    不再卡死在微信 `wx.scanQRCode` 空白转圈页。
+ */
+@Composable
+private fun LibrarySeatWebViewHost(
+    title: String,
+    poolKey: String,
+    targetSeatUrl: String,
+    alwaysRequireChaoxingSession: Boolean,
+    alwaysReloadOnEnter: Boolean = false,
+    failureTitle: String,
+    failureHint: String,
+    failureExtraActionLabel: String? = null,
+    onFailureExtraAction: (() -> Unit)? = null,
+    onBack: () -> Unit,
+) {
+    var seatRestartKey by remember(targetSeatUrl) { mutableIntStateOf(0) }
+    var authExpired by remember(targetSeatUrl) { mutableStateOf(false) }
+    var entryUrl by remember(targetSeatUrl) {
+        mutableStateOf(
+            if (alwaysRequireChaoxingSession) {
+                resolveLibraryStartUrl(
+                    hasChaoxingSession = WebCookiePersistence.hasChaoxingSession(),
+                    seatEntryUrl = targetSeatUrl,
+                    casLoginUrl = LIBRARY_CAS_URL,
+                )
+            } else {
+                targetSeatUrl
+            },
+        )
+    }
+    var casFallbackUsed by remember(targetSeatUrl) { mutableStateOf(entryUrl == LIBRARY_CAS_URL) }
+
+    // 页内「扫码签到」浮层状态：WebView 保持挂载不卸载，扫码完把 qrresult 直接 loadUrl 回同一实例
+    var pendingCheckInRedirect by remember(targetSeatUrl) { mutableStateOf<String?>(null) }
+    var pendingCheckInLoader by remember(targetSeatUrl) { mutableStateOf<((String) -> Unit)?>(null) }
+
+    Box(Modifier.fillMaxSize()) {
+        EmbeddedWebViewScreen(
+            title = title,
+            url = entryUrl,
+            poolKey = poolKey,
+            targetUrlAfterLogin = if (entryUrl == LIBRARY_CAS_URL) targetSeatUrl else null,
+            landingUrlMarkers = LIBRARY_LANDING_MARKERS,
+            rejumpUrlMarkers = listOf("i.mooc.chaoxing.com/space", "passport"),
+            externalRestartKey = seatRestartKey,
+            alwaysReloadOnEnter = alwaysReloadOnEnter,
+            failureTitle = failureTitle,
+            failureHint = failureHint,
+            failureExtraActionLabel = failureExtraActionLabel,
+            onFailureExtraAction = onFailureExtraAction,
+            onInterceptUrl = { reqUrl, loadUrl ->
+                val redirectUri = extractChaoxingScannerRedirectUri(reqUrl)
+                if (redirectUri != null) {
+                    pendingCheckInRedirect = redirectUri
+                    pendingCheckInLoader = loadUrl
+                    true
+                } else {
+                    false
+                }
+            },
+            onPageFinished = { _, url ->
+                when {
+                    // 微信 OAuth = 超星会话失效：若此前走的是直达快捷路，先自动回落 CAS 认证链
+                    isWechatOAuth(url) -> {
+                        if (!casFallbackUsed) {
+                            casFallbackUsed = true
+                            entryUrl = LIBRARY_CAS_URL
+                            authExpired = false
+                            seatRestartKey++
+                        } else {
+                            authExpired = true
+                        }
+                    }
+                    // 个人中心/登录页：target 机制会自动再跳一次目标入口
+                    url != null && PERSONAL_CENTER_MARKERS.any { url.contains(it, true) } -> {
+                        authExpired = false
+                    }
+                    url != null && isLibrarySystemUrl(url) -> {
+                        authExpired = false
+                    }
+                }
+            },
+            onBack = onBack,
+        )
+
+        val checkInRedirect = pendingCheckInRedirect
+        if (checkInRedirect != null) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.surface),
+            ) {
+                QrScannerScreen(
+                    title = "扫码签到",
+                    hint = "对准预约座位的桌面二维码完成签到",
+                    onBack = {
+                        pendingCheckInRedirect = null
+                        pendingCheckInLoader = null
+                    },
+                    onScanned = { raw ->
+                        val callbackUrl = buildChaoxingScannerCallbackUrl(checkInRedirect, raw)
+                        val loader = pendingCheckInLoader
+                        pendingCheckInRedirect = null
+                        pendingCheckInLoader = null
+                        loader?.invoke(callbackUrl)
+                    },
+                    acceptFilter = { it.isNotBlank() },
+                )
+            }
+        }
+
+        if (authExpired && checkInRedirect == null) {
+            GlassCard(
+                Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(24.dp),
+            ) {
+                Column(
+                    Modifier.padding(20.dp).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text("登录态失效，请重新进入", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "图书馆会话未建立成功，需要重新完成统一身份认证。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = GlassTheme.colors.textSecondary,
+                    )
+                    GlassButton(
+                        onClick = {
+                            authExpired = false
+                            entryUrl = LIBRARY_CAS_URL
+                            casFallbackUsed = true
+                            seatRestartKey++
+                        },
+                        style = GlassButtonStyle.Prominent,
+                    ) { Text("重新进入") }
+                }
+            }
         }
     }
 }
@@ -265,4 +428,3 @@ private fun openXuexitong(context: Context) {
         // 无法拉起学习通：静默返回（用户仍可自行打开学习通）
     }
 }
-

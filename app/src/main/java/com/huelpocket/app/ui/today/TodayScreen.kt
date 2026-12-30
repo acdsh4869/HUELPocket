@@ -89,8 +89,7 @@ fun TodayScreen(
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
     val timeline by timelineVm.state.collectAsStateWithLifecycle()
-    val boardRecords by boardVm.records.collectAsStateWithLifecycle()
-    val boardTags by boardVm.tags.collectAsStateWithLifecycle()
+    val boardState by boardVm.state.collectAsStateWithLifecycle()
     val courseNotes by AppGraph.courseNoteStore.notesState
         .collectAsStateWithLifecycle()
     // 首页布局（模块顺序 + 显示/隐藏）：跟着 DataStore 实时生效
@@ -139,7 +138,10 @@ fun TodayScreen(
     // 必须用 `by` 解包成 LocalDate：直接拿 State 对象当 key 永远不相等（同一实例），
     // effect 只会跑一次，跨零点依旧不会刷新。
     val today by rememberToday()
-    LaunchedEffect(today) { timelineVm.reload() }
+    LaunchedEffect(today) {
+        timelineVm.reload()
+        boardVm.refreshDay()
+    }
 
     val dockClearance = LocalDockClearance.current
     // 按用户自定义的顺序渲染；隐藏项与「拿不到入口」的模块直接跳过。
@@ -234,8 +236,7 @@ fun TodayScreen(
 
                     // 学情热力图：默认紧跟专注卡下方 —— 刚专注完就能看到今日格子变深
                     HomeModule.STUDY_HEATMAP -> StudyHeatmapCard(
-                        records = boardRecords,
-                        tags = boardTags,
+                        state = boardState,
                         onClick = onOpenStudyBoard,
                     )
 

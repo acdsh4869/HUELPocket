@@ -4,25 +4,32 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontLoadingStrategy
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.huelpocket.app.R
 import com.huelpocket.glassui.GlassTypography
 
 /**
- * HarmonyOS Sans：**只打包 Regular 一份字形**。
+ * HarmonyOS Sans：**只打包 Regular 一份字形**，并采用 [FontLoadingStrategy.Async] 异步加载。
  *
- * 以前 Regular / Medium / Bold 三份 TTF 各约 8 MB，一共 24 MB 全进 APK；
- * 而 Compose 的 [androidx.compose.ui.text.font.FontSynthesis] 本来就会用
- * `synthetic bold`（描边加粗）合成 Medium / SemiBold / Bold 三档字重，
- * 视觉上足够区分、也不会把标题掉回系统字体。
+ * - 以前 Regular / Medium / Bold 三份 TTF 各约 8 MB，一共 24 MB 全进 APK；
+ *   单 Regular 8.07 MB 若以默认 Blocking 方式加载会在首帧阻塞主线程解析整套字库，
+ *   改为 [FontLoadingStrategy.Async] 后首帧先用系统字体立刻出图，字形解码完成后无感切换。
+ * - Android 的合成粗体（`synthetic bold`）只在 `weight >= 600`（[FontWeight.SemiBold] 及以上）触发，
+ *   `FontWeight.Medium (500)` 会塌缩回 `Normal (400)`；因此所有标题/标签槽位统一升档到
+ *   [FontWeight.SemiBold]，确保标题与正文有真实字重层级。
  *
  * ⚠️ 千万不要把 Regular 再显式映射到 [FontWeight.Bold] 之类的高字重上：
  * 一旦某个字重有了"真实字形"，Compose 就不再为它做假粗体合成，
  * 标题会变成和正文一样粗细，层级直接塌掉。
  */
 val HarmonySans: FontFamily = FontFamily(
-    Font(R.font.harmonyos_sans_regular, FontWeight.Normal),
+    Font(
+        resId = R.font.harmonyos_sans_regular,
+        weight = FontWeight.Normal,
+        loadingStrategy = FontLoadingStrategy.Async,
+    ),
 )
 
 /** 等宽数字：倒计时跳秒时数字不会左右晃。 */
@@ -54,7 +61,7 @@ val AppTypography: Typography = Typography(
         lineHeight = 62.sp, letterSpacing = (-0.6).sp, fontFeatureSettings = TABULAR,
     ),
     headlineLarge = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 28.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 28.sp,
         lineHeight = 38.sp, letterSpacing = (-0.3).sp,
     ),
     headlineMedium = TextStyle(
@@ -66,15 +73,15 @@ val AppTypography: Typography = Typography(
         lineHeight = 38.sp, letterSpacing = (-0.4).sp, fontFeatureSettings = TABULAR,
     ),
     titleLarge = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 24.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 24.sp,
         lineHeight = 32.sp, letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 17.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
         lineHeight = 23.sp, letterSpacing = (-0.1).sp,
     ),
     titleSmall = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
         lineHeight = 21.sp,
     ),
     bodyLarge = TextStyle(
@@ -90,11 +97,11 @@ val AppTypography: Typography = Typography(
         lineHeight = 19.sp,
     ),
     labelLarge = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 15.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
         lineHeight = 20.sp, letterSpacing = 0.1.sp,
     ),
     labelMedium = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 13.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 13.sp,
         lineHeight = 18.sp, letterSpacing = 0.1.sp,
     ),
     labelSmall = TextStyle(
@@ -109,11 +116,11 @@ val AppTypography: Typography = Typography(
  */
 val AppGlassTypography: GlassTypography = GlassTypography(
     largeTitle = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 24.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 24.sp,
         lineHeight = 32.sp, letterSpacing = (-0.2).sp,
     ),
     title = TextStyle(
-        fontFamily = HarmonySans, fontWeight = FontWeight.Medium, fontSize = 17.sp,
+        fontFamily = HarmonySans, fontWeight = FontWeight.SemiBold, fontSize = 17.sp,
         lineHeight = 23.sp, letterSpacing = (-0.1).sp,
     ),
     body = TextStyle(

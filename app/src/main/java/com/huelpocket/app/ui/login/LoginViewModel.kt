@@ -6,6 +6,7 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.core.LoginInput
 import com.huelpocket.app.core.toUserMessage
 import com.huelpocket.app.data.auth.AuthRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +102,9 @@ class LoginViewModel : ViewModel() {
                         _state.update { it.copy(busy = false, error = step.message) }
                     }
                 }
-            } catch (e: Throwable) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
                 _state.update { it.copy(busy = false, error = e.toUserMessage()) }
             }
         }
@@ -147,7 +150,9 @@ class LoginViewModel : ViewModel() {
                         }
                     }
                 }
-            } catch (e: Throwable) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
                 _state.update { it.copy(busy = false, error = e.toUserMessage(), captcha = "") }
             }
         }
@@ -185,7 +190,9 @@ class LoginViewModel : ViewModel() {
                         captcha = "",
                     )
                 }
-            } catch (e: Throwable) {
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
                 _state.update { it.copy(busy = false, error = e.toUserMessage()) }
             }
         }

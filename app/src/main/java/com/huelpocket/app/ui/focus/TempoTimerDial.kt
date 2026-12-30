@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -38,16 +39,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -100,6 +102,10 @@ internal fun formatEstimatedEndTime(
     return if (paused) "暂停中 · 原定 $endClock" else "预计 $endClock 结束"
 }
 
+private val TempoZeroFloat: State<Float> = object : State<Float> {
+    override val value: Float = 0f
+}
+
 /**
  * 番茄钟与随机提示音共用的「实体感 60 点阵圆盘」。
  *
@@ -122,26 +128,31 @@ fun TempoTimerDial(
     showPulseRing: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
-    val animatedProgress by animateFloatAsState(
+    val isRunning = !idle && !paused
+    val animatedProgressState = animateFloatAsState(
         targetValue = if (idle) 0f else progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "tempoDialProgress",
     )
-    val digitAlpha by animateFloatAsState(
+    val digitAlphaState = animateFloatAsState(
         targetValue = if (paused) 0.42f else 1f,
         animationSpec = tween(durationMillis = 220),
         label = "tempoDigitAlpha",
     )
-    val inf = rememberInfiniteTransition(label = "tempoPulse")
-    val pulsePhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(2600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "tempoWave",
-    )
+    val pulsePhaseState: State<Float> = if (isRunning) {
+        val inf = rememberInfiniteTransition(label = "tempoPulse")
+        inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "tempoWave",
+        )
+    } else {
+        TempoZeroFloat
+    }
 
     val inactiveDotColor = cs.outlineVariant.copy(alpha = 0.72f)
     val outerTonalDisc = cs.surfaceContainerLow
@@ -168,99 +179,119 @@ fun TempoTimerDial(
                     .background(innerTonalDisc),
             )
 
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val centerPt = Offset(cx, cy)
+                        val minDim = size.minDimension
+                        val pulseStroke1 = Stroke(width = 1.6.dp.toPx())
+                        val pulseStroke2 = Stroke(width = 1.2.dp.toPx())
+                        val ringRadius = minDim / 2f - 16.dp.toPx()
+                        val dotCount = 60
+                        val dotCenters = Array(dotCount) { i ->
+                            val angle = -PI / 2.0 + (i.toDouble() / dotCount) * PI * 2.0
+                            Offset(
+                                cx + (cos(angle) * ringRadius).toFloat(),
+                                cy + (sin(angle) * ringRadius).toFloat(),
+                            )
+                        }
+                        val majorR = 2.4.dp.toPx()
+                        val minorR = 1.5.dp.toPx()
+                        val anchorR = 3.0.dp.toPx()
+                        val headCoreR = 3.8.dp.toPx()
+                        val baseHaloR = 7.2.dp.toPx()
+                        val haloAmpR = 1.6.dp.toPx()
+                        val activeMajorR = 2.5.dp.toPx()
+                        val activeBaseR = 1.7.dp.toPx()
+                        val activeTailR = 0.7.dp.toPx()
 
-                // 随机提示音运行态柔和声波涟漪
-                if (showPulseRing && !idle && !paused) {
-                    val w2 = (pulsePhase + 0.5f) % 1f
-                    drawCircle(
-                        color = accentColor.copy(alpha = (1f - pulsePhase) * 0.32f),
-                        radius = size.minDimension * (0.31f + pulsePhase * 0.16f),
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.6.dp.toPx()),
-                    )
-                    drawCircle(
-                        color = accentColor.copy(alpha = (1f - w2) * 0.22f),
-                        radius = size.minDimension * (0.31f + w2 * 0.16f),
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.2.dp.toPx()),
-                    )
-                }
+                        onDrawBehind {
+                            val pulsePhase = pulsePhaseState.value
+                            val animatedProgress = animatedProgressState.value
 
-                val ringRadius = size.minDimension / 2f - 16.dp.toPx()
-                val dotCount = 60
-                val activeFloat = (animatedProgress * dotCount).coerceIn(0f, dotCount.toFloat())
-                val headIdx = floor(activeFloat).toInt().coerceIn(0, dotCount - 1)
-
-                val majorR = 2.4.dp.toPx()
-                val minorR = 1.5.dp.toPx()
-                val anchorR = 3.0.dp.toPx()
-                val headCoreR = 3.8.dp.toPx()
-                val headHaloR = (7.2f + if (!idle && !paused) 1.6f * kotlin.math.sin(pulsePhase * PI).toFloat() else 0f).dp.toPx()
-
-                for (i in 0 until dotCount) {
-                    val angle = -PI / 2.0 + (i.toDouble() / dotCount) * PI * 2.0
-                    val x = cx + (cos(angle) * ringRadius).toFloat()
-                    val y = cy + (sin(angle) * ringRadius).toFloat()
-                    val center = Offset(x, y)
-
-                    when {
-                        idle -> {
-                            if (i == 0) {
+                            // 随机提示音运行态柔和声波涟漪
+                            if (showPulseRing && isRunning) {
+                                val w2 = (pulsePhase + 0.5f) % 1f
                                 drawCircle(
-                                    color = accentColor.copy(alpha = 0.22f),
-                                    radius = headHaloR * 0.85f,
-                                    center = center,
+                                    color = accentColor.copy(alpha = (1f - pulsePhase) * 0.32f),
+                                    radius = minDim * (0.31f + pulsePhase * 0.16f),
+                                    center = centerPt,
+                                    style = pulseStroke1,
                                 )
                                 drawCircle(
-                                    color = accentColor,
-                                    radius = anchorR,
-                                    center = center,
-                                )
-                            } else {
-                                drawCircle(
-                                    color = inactiveDotColor,
-                                    radius = if (i % 5 == 0) majorR else minorR,
-                                    center = center,
+                                    color = accentColor.copy(alpha = (1f - w2) * 0.22f),
+                                    radius = minDim * (0.31f + w2 * 0.16f),
+                                    center = centerPt,
+                                    style = pulseStroke2,
                                 )
                             }
+
+                            val activeFloat = (animatedProgress * dotCount).coerceIn(0f, dotCount.toFloat())
+                            val headIdx = floor(activeFloat).toInt().coerceIn(0, dotCount - 1)
+                            val headHaloR = baseHaloR + if (isRunning) haloAmpR * kotlin.math.sin(pulsePhase * PI).toFloat() else 0f
+
+                            for (i in 0 until dotCount) {
+                                val center = dotCenters[i]
+                                when {
+                                    idle -> {
+                                        if (i == 0) {
+                                            drawCircle(
+                                                color = accentColor.copy(alpha = 0.22f),
+                                                radius = headHaloR * 0.85f,
+                                                center = center,
+                                            )
+                                            drawCircle(
+                                                color = accentColor,
+                                                radius = anchorR,
+                                                center = center,
+                                            )
+                                        } else {
+                                            drawCircle(
+                                                color = inactiveDotColor,
+                                                radius = if (i % 5 == 0) majorR else minorR,
+                                                center = center,
+                                            )
+                                        }
+                                    }
+                                    i < headIdx -> {
+                                        val distFromHead = headIdx - i
+                                        val tailSpan = max(18, headIdx).toFloat()
+                                        val tailRatio = (1f - distFromHead / tailSpan).coerceIn(0.20f, 1f)
+                                        val alpha = (if (paused) 0.42f else 0.92f) * (0.35f + 0.65f * tailRatio)
+                                        val r = if (i % 5 == 0) activeMajorR else activeBaseR + activeTailR * tailRatio
+                                        drawCircle(
+                                            color = accentColor.copy(alpha = alpha),
+                                            radius = r,
+                                            center = center,
+                                        )
+                                    }
+                                    i == headIdx && activeFloat > 0.01f -> {
+                                        drawCircle(
+                                            color = accentColor.copy(alpha = if (paused) 0.16f else 0.28f),
+                                            radius = headHaloR,
+                                            center = center,
+                                        )
+                                        drawCircle(
+                                            color = accentColor,
+                                            radius = headCoreR,
+                                            center = center,
+                                        )
+                                    }
+                                    else -> {
+                                        drawCircle(
+                                            color = inactiveDotColor,
+                                            radius = if (i % 5 == 0) majorR else minorR,
+                                            center = center,
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        i < headIdx -> {
-                            val distFromHead = headIdx - i
-                            val tailSpan = max(18, headIdx).toFloat()
-                            val tailRatio = (1f - distFromHead / tailSpan).coerceIn(0.20f, 1f)
-                            val alpha = (if (paused) 0.42f else 0.92f) * (0.35f + 0.65f * tailRatio)
-                            val r = (if (i % 5 == 0) 2.5f else 1.7f + 0.7f * tailRatio).dp.toPx()
-                            drawCircle(
-                                color = accentColor.copy(alpha = alpha),
-                                radius = r,
-                                center = center,
-                            )
-                        }
-                        i == headIdx && activeFloat > 0.01f -> {
-                            drawCircle(
-                                color = accentColor.copy(alpha = if (paused) 0.16f else 0.28f),
-                                radius = headHaloR,
-                                center = center,
-                            )
-                            drawCircle(
-                                color = accentColor,
-                                radius = headCoreR,
-                                center = center,
-                            )
-                        }
-                        else -> {
-                            drawCircle(
-                                color = inactiveDotColor,
-                                radius = if (i % 5 == 0) majorR else minorR,
-                                center = center,
-                            )
-                        }
-                    }
-                }
-            }
+                    },
+            )
 
             Column(
                 modifier = Modifier.padding(horizontal = UiTokens.Spacing.Xl),
@@ -281,7 +312,7 @@ fun TempoTimerDial(
                 DotMatrixClockText(
                     text = timeText,
                     color = cs.onSurface,
-                    modifier = Modifier.alpha(digitAlpha),
+                    modifier = Modifier.graphicsLayer { alpha = digitAlphaState.value },
                 )
 
                 Row(
@@ -295,12 +326,15 @@ fun TempoTimerDial(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
+                            .graphicsLayer {
+                                alpha = if (isRunning) {
+                                    0.35f + 0.65f * kotlin.math.abs(0.5f - pulsePhaseState.value) * 2f
+                                } else {
+                                    0.45f
+                                }
+                            }
                             .clip(CircleShape)
-                            .background(
-                                accentColor.copy(
-                                    alpha = if (!idle && !paused) 0.35f + 0.65f * kotlin.math.abs(0.5f - pulsePhase) * 2f else 0.45f,
-                                ),
-                            ),
+                            .background(accentColor),
                     )
                     Text(
                         text = endTimeLabel,
@@ -407,7 +441,7 @@ fun TempoHeroPlayButton(
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed) 0.92f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "heroBtnScale",
@@ -434,7 +468,11 @@ fun TempoHeroPlayButton(
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .size(74.dp)
             .clip(shape)
             .background(bgColor)
@@ -466,7 +504,7 @@ fun TempoSideCircleButton(
     val cs = MaterialTheme.colorScheme
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val scale by animateFloatAsState(
+    val scaleState = animateFloatAsState(
         targetValue = if (pressed && enabled) 0.91f else 1f,
         animationSpec = spring(dampingRatio = 0.6f, stiffness = 500f),
         label = "sideBtnScale",
@@ -474,7 +512,11 @@ fun TempoSideCircleButton(
 
     Box(
         modifier = modifier
-            .scale(scale)
+            .graphicsLayer {
+                val s = scaleState.value
+                scaleX = s
+                scaleY = s
+            }
             .size(50.dp)
             .alpha(if (enabled) 1f else 0.38f)
             .clip(CircleShape)

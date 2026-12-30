@@ -3,6 +3,7 @@ package com.huelpocket.app.focus
 import android.content.Context
 import android.content.Intent
 import androidx.core.content.ContextCompat
+import com.huelpocket.app.HUELPocketApp
 import com.huelpocket.app.data.prefs.FocusPrefs
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.repo.FocusRepository
@@ -12,6 +13,7 @@ import com.huelpocket.app.domain.PhaseEvent
 import com.huelpocket.app.domain.PomodoroClock
 import com.huelpocket.app.domain.PomodoroFlow
 import com.huelpocket.app.domain.TimerSnapshot
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,7 +25,6 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -63,7 +64,10 @@ class PomodoroEngine(
     private val now: () -> Long = System::currentTimeMillis,
 ) {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e(TAG, "Uncaught coroutine exception in PomodoroEngine", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
 
     /**
      * 已结算过的段（按 sessionId 记）。
@@ -88,6 +92,9 @@ class PomodoroEngine(
     private var restored = false
     private val restoreMutex = Mutex()
 
+    /** 串行化 start / pause / resume / skip / stop / extend / onPhaseComplete，杜绝双击并发写重复会话或连跳两段 */
+    private val transitionMutex = Mutex()
+
     init {
         scope.launch {
             prefs.flow.collect {
@@ -110,8 +117,19 @@ class PomodoroEngine(
      * 上次进程被杀时，进行中的那条数据库记录 endedAt 还是 0；
      * 如果它还对应着快照里那一段，就留着继续用；对不上的残留记录直接收尾封存。
      */
-    suspend fun restore() = restoreMutex.withLock {
-        if (restored) return@withLock
+    suspend fun restore(canStartForeground: Boolean = true) = restoreMutex.withLock {
+        if (restored) {
+            if (canStartForeground) {
+                withContext(Dispatchers.Main.immediate) {
+                    transitionMutex.withLock {
+                        if (!_state.value.idle && !PomodoroService.isForegroundActive) {
+                            ensureService()
+                        }
+                    }
+                }
+            }
+            return@withLock
+        }
         cachedPrefs = prefs.current()
         val nowMs = now()
         val snapshot = prefs.snapshot()
@@ -135,12 +153,36 @@ class PomodoroEngine(
             return@withLock
         }
 
-        applySnapshot(snapshot)
-        startTicker()
-        ensureService()
+        withContext(Dispatchers.Main.immediate) {
+            transitionMutex.withLock {
+                applySnapshot(snapshot)
+                startTicker()
+                if (canStartForeground) {
+                    ensureService()
+                }
+            }
+        }
         // 进程被杀后重启：计划、音轨、闹钟都按持久化状态接回去，不重新随机
-        prompt?.restore()
+        prompt?.restore(canStartForeground = canStartForeground)
         restored = true
+    }
+
+    /**
+     * 应用进入前台时调用：若此前进程由后台广播/小组件冷启动而跳过 FGS 拉起，
+     * 或服务在后台被回收但计时仍在进行，在此安全补齐前台服务。
+     */
+    fun ensureForegroundServiceIfRunning() {
+        scope.launch {
+            if (!restored) {
+                restore(canStartForeground = true)
+            } else {
+                transitionMutex.withLock {
+                    if (!_state.value.idle && !PomodoroService.isForegroundActive) {
+                        ensureService()
+                    }
+                }
+            }
+        }
     }
 
     // ── 外部操作 ────────────────────────────────────────────────────────
@@ -151,105 +193,137 @@ class PomodoroEngine(
         tagName: String = "",
         contextRef: String = "",
     ) {
-        if (!_state.value.idle) return
         scope.launch {
-            beginPhase(
-                phase = phase,
-                tagId = tagId,
-                tagName = tagName,
-                contextRef = contextRef,
-                round = _state.value.snapshot.focusRound,
-            )
+            transitionMutex.withLock {
+                if (!_state.value.idle) return@withLock
+                beginPhaseLocked(
+                    phase = phase,
+                    tagId = tagId,
+                    tagName = tagName,
+                    contextRef = contextRef,
+                    round = _state.value.snapshot.focusRound,
+                )
+            }
         }
     }
 
     /** 从"刚刚结束一段"的提示里直接开始下一段 */
     fun startNext() {
-        if (!_state.value.idle) return
-        val s = _state.value.snapshot
-        start(phase = s.phase, tagId = s.tagId, tagName = s.tagName, contextRef = s.contextRef)
+        scope.launch {
+            transitionMutex.withLock {
+                if (!_state.value.idle) return@withLock
+                val s = _state.value.snapshot
+                beginPhaseLocked(
+                    phase = s.phase,
+                    tagId = s.tagId,
+                    tagName = s.tagName,
+                    contextRef = s.contextRef,
+                    round = s.focusRound,
+                )
+            }
+        }
     }
 
     fun pause() {
-        val s = _state.value.snapshot
-        if (s.idle || !s.running) return
-        val nowMs = now()
-        val updated = s.copy(running = false, pausedAt = nowMs)
-        applySnapshot(updated)
-        prompt?.onPomodoroPaused()
-        scope.launch { prefs.saveSnapshot(updated) }
+        scope.launch {
+            transitionMutex.withLock {
+                val s = _state.value.snapshot
+                if (s.idle || !s.running) return@withLock
+                val nowMs = now()
+                val updated = s.copy(running = false, pausedAt = nowMs)
+                applySnapshot(updated)
+                prompt?.onPomodoroPaused()
+                prefs.saveSnapshot(updated)
+            }
+        }
     }
 
     fun resume() {
-        val s = _state.value.snapshot
-        if (s.idle || s.running) return
-        val nowMs = now()
-        val extra = if (s.pausedAt > 0) (nowMs - s.pausedAt).coerceAtLeast(0L) else 0L
-        val updated = s.copy(
-            running = true,
-            pausedTotalMs = s.pausedTotalMs + extra,
-            pausedAt = 0L,
-        )
-        applySnapshot(updated)
-        prompt?.onPomodoroResumed(updated)
         scope.launch {
-            prefs.saveSnapshot(updated)
-            ensureService()
+            transitionMutex.withLock {
+                val s = _state.value.snapshot
+                if (s.idle || s.running) return@withLock
+                val nowMs = now()
+                val extra = if (s.pausedAt > 0) (nowMs - s.pausedAt).coerceAtLeast(0L) else 0L
+                val updated = s.copy(
+                    running = true,
+                    pausedTotalMs = s.pausedTotalMs + extra,
+                    pausedAt = 0L,
+                )
+                applySnapshot(updated)
+                prompt?.onPomodoroResumed(updated)
+                prefs.saveSnapshot(updated)
+                ensureService()
+                startTicker()
+            }
         }
-        startTicker()
     }
 
     /** 跳过当前这一段：记录成"没走完"，直接开始下一段 */
     fun skip() {
-        val s = _state.value.snapshot
-        if (s.idle) return
+        val targetSessionId = _state.value.snapshot.sessionId
         scope.launch {
-            val nowMs = now()
-            repo.finishSession(
-                id = s.sessionId,
-                endedAt = nowMs,
-                actualSeconds = PomodoroClock.elapsedSeconds(s, nowMs),
-                completed = false,
-            )
-            val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
-            beginPhase(plan.next, s.tagId, s.tagName, s.contextRef, plan.nextRound)
+            transitionMutex.withLock {
+                val s = _state.value.snapshot
+                if (s.idle) return@withLock
+                if (targetSessionId > 0L && s.sessionId != targetSessionId) return@withLock
+                val nowMs = now()
+                repo.finishSession(
+                    id = s.sessionId,
+                    endedAt = nowMs,
+                    actualSeconds = PomodoroClock.elapsedSeconds(s, nowMs),
+                    completed = false,
+                )
+                val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
+                beginPhaseLocked(plan.next, s.tagId, s.tagName, s.contextRef, plan.nextRound)
+            }
         }
     }
 
     /** 放弃当前这一段：记录成中断，回到空闲 */
     fun stop() {
-        val s = _state.value.snapshot
-        if (s.idle) return
+        val targetSessionId = _state.value.snapshot.sessionId
         scope.launch {
-            val nowMs = now()
-            val actual = PomodoroClock.elapsedSeconds(s, nowMs)
-            repo.finishSession(s.sessionId, nowMs, actual, completed = false)
-            _events.tryEmit(PhaseEvent(s.phase, completed = false, next = null))
-            val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
-            goIdle(plan.next, plan.nextRound, s.tagId, s.tagName, s.contextRef)
+            transitionMutex.withLock {
+                val s = _state.value.snapshot
+                if (s.idle) return@withLock
+                if (targetSessionId > 0L && s.sessionId != targetSessionId) return@withLock
+                val nowMs = now()
+                val actual = PomodoroClock.elapsedSeconds(s, nowMs)
+                repo.finishSession(s.sessionId, nowMs, actual, completed = false)
+                _events.tryEmit(PhaseEvent(s.phase, completed = false, next = null))
+                val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
+                goIdleLocked(plan.next, plan.nextRound, s.tagId, s.tagName, s.contextRef)
+            }
         }
     }
 
     /** 临时加时（"我再多写 5 分钟"） */
     fun extend(minutes: Int) {
-        val s = _state.value.snapshot
-        if (s.idle || minutes <= 0) return
-        val updated = s.copy(plannedSeconds = s.plannedSeconds + minutes * 60)
-        applySnapshot(updated)
-        // 加时让旧随机计划整条作废并重建：游标直接推到当前位置，所以不重播旧提示
-        scope.launch { prompt?.onPomodoroPlannedChanged(updated) }
-        scope.launch { prefs.saveSnapshot(updated) }
+        if (minutes <= 0) return
+        scope.launch {
+            transitionMutex.withLock {
+                val s = _state.value.snapshot
+                if (s.idle) return@withLock
+                val updated = s.copy(plannedSeconds = s.plannedSeconds + minutes * 60)
+                applySnapshot(updated)
+                prefs.saveSnapshot(updated)
+                // 加时让旧随机计划整条作废并重建：游标直接推到当前位置，所以不重播旧提示
+                prompt?.onPomodoroPlannedChanged(updated)
+            }
+        }
     }
 
     // ── 内部 ────────────────────────────────────────────────────────────
 
-    private suspend fun beginPhase(
+    private suspend fun beginPhaseLocked(
         phase: Phase,
         tagId: Long?,
         tagName: String,
         contextRef: String,
         round: Int,
         cancelAlarm: Boolean = true,
+        canStartForeground: Boolean = true,
     ) {
         val startedAt = now()
         val planned = cachedPrefs.plannedSeconds(phase)
@@ -290,7 +364,9 @@ class PomodoroEngine(
         }
         if (cancelAlarm) notifier.cancelAlarm()
         startTicker()
-        ensureService()
+        if (canStartForeground) {
+            ensureService()
+        }
     }
 
     private fun applySnapshot(snapshot: TimerSnapshot) {
@@ -328,7 +404,7 @@ class PomodoroEngine(
         )
     }
 
-    private suspend fun goIdle(
+    private suspend fun goIdleLocked(
         next: Phase,
         round: Int,
         tagId: Long?,
@@ -356,7 +432,7 @@ class PomodoroEngine(
                     prompt?.onTick(PomodoroClock.elapsedSeconds(ui.snapshot, now()))
                 }
                 if (fresh.running && fresh.reachedZero) {
-                    onPhaseComplete()
+                    onPhaseComplete(allowForegroundStart = HUELPocketApp.isAppInForeground || PomodoroService.isForegroundActive)
                 }
                 delay(TICK_MS)
             }
@@ -370,12 +446,12 @@ class PomodoroEngine(
      * 这里**按计划时长结算**（而不是按墙钟实际经过），因为走了 25 分钟就是走了 25 分钟，
      * 中途进程被杀过也不该多算。
      */
-    private suspend fun onPhaseComplete() {
+    private suspend fun onPhaseComplete(allowForegroundStart: Boolean = true) = transitionMutex.withLock {
         val s = _state.value.snapshot
-        if (s.idle) return
+        if (s.idle) return@withLock
         // 幂等：ticker、音轨播完、AlarmReceiver 都调进来，只有第一次真的结算
         val key = RandomPrompts.settlementKey(s.sessionId, SETTLE_DONE)
-        if (!RandomPrompts.shouldSettle(settled, key)) return
+        if (!RandomPrompts.shouldSettle(settled, key)) return@withLock
         if (settled.size > SETTLE_MEMORY) settled.clear()
         settled += key
 
@@ -385,7 +461,7 @@ class PomodoroEngine(
         val plan = PomodoroFlow.afterFinish(s.phase, s.focusRound, cachedPrefs.longBreakEvery)
         _events.tryEmit(PhaseEvent(s.phase, completed = true, next = plan.next))
         val autoNext = if (s.phase == Phase.FOCUS) cachedPrefs.autoStartBreak else cachedPrefs.autoStartFocus
-        // 自动进入下一段时不附带「开始下一段」操作按钮，且 beginPhase 不撤销刚发出的完成提醒通知
+        // 自动进入下一段时不附带「开始下一段」操作按钮，且 beginPhaseLocked 不撤销刚发出的完成提醒通知
         notifier.notifyPhaseDone(
             finishedPhase = s.phase,
             next = plan.next,
@@ -396,17 +472,18 @@ class PomodoroEngine(
         PromptHaptics.vibratePomodoroDone(context, cachedPrefs.hapticIntensity)
 
         if (autoNext) {
-            beginPhase(
+            beginPhaseLocked(
                 phase = plan.next,
                 tagId = s.tagId,
                 tagName = s.tagName,
                 contextRef = s.contextRef,
                 round = plan.nextRound,
                 cancelAlarm = false,
+                canStartForeground = allowForegroundStart,
             )
         } else {
             // 停下来等用户点一下，界面上的按钮会变成"开始休息"
-            goIdle(plan.next, plan.nextRound, s.tagId, s.tagName, s.contextRef)
+            goIdleLocked(plan.next, plan.nextRound, s.tagId, s.tagName, s.contextRef)
         }
     }
 
@@ -416,17 +493,17 @@ class PomodoroEngine(
      * 结算走的是同一个幂等入口，所以不会出现"闹钟和 ticker 各结算一次"。
      */
     suspend fun settleIfDueFromAlarm() = withContext(Dispatchers.Main.immediate) {
-        if (!restored) restore()
+        if (!restored) restore(canStartForeground = false)
         val current = _state.value
         if (current.idle || !current.running) return@withContext
         applySnapshot(current.snapshot)
         val fresh = _state.value
         if (fresh.idle || !fresh.running || !fresh.reachedZero) return@withContext
-        onPhaseComplete()
+        onPhaseComplete(allowForegroundStart = HUELPocketApp.isAppInForeground || PomodoroService.isForegroundActive)
     }
 
     private fun ensureService() {
-        if (_state.value.idle) return
+        if (_state.value.idle || PomodoroService.isForegroundActive) return
         val intent = Intent(context, PomodoroService::class.java).setAction(PomodoroService.ACTION_SYNC)
         runCatching { ContextCompat.startForegroundService(context, intent) }
     }
@@ -436,6 +513,7 @@ class PomodoroEngine(
     }
 
     private companion object {
+        const val TAG = "PomodoroEngine"
         const val TICK_MS = 500L
 
         /** 结算去重用的固定"代"：一段 = 一条 session 记录，sessionId 本身就够唯一 */

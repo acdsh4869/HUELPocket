@@ -29,15 +29,20 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.auth.AuthRepository
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private val FULL_FMT = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+private fun formatLoginTime(epochMs: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(epochMs))
 
 data class DiagState(
     val status: AuthRepository.TokenStatus? = null,
@@ -56,18 +61,26 @@ class DiagnosticsViewModel : ViewModel() {
     }
 
     fun refresh() {
-        _state.value = _state.value.copy(status = auth.status())
+        viewModelScope.launch {
+            val st = withContext(Dispatchers.IO) { auth.status() }
+            _state.update { it.copy(status = st) }
+        }
     }
 
     fun logout() {
-        auth.logout()
-        AppGraph.refreshCredentialVault.clear()
-        refresh()
+        viewModelScope.launch {
+            auth.logoutAsync()
+            val st = withContext(Dispatchers.IO) {
+                AppGraph.refreshCredentialVault.clear()
+                auth.status()
+            }
+            _state.update { it.copy(status = st) }
+        }
     }
 
     /** 只读侦察：拉教务菜单 HTML，列出全部 clickMenu（成绩/考试路径以证据为准，不猜） */
     fun probeMenu() {
-        _state.value = _state.value.copy(menuProbeRunning = true, menuProbeText = "侦察中…")
+        _state.update { it.copy(menuProbeRunning = true, menuProbeText = "侦察中…") }
         viewModelScope.launch {
             val probe = com.huelpocket.app.data.eas.EasMenuProbe(
                 com.huelpocket.app.core.net.HttpClients.zhengfang,
@@ -79,10 +92,12 @@ class DiagnosticsViewModel : ViewModel() {
                     append("共 ${items.size} 个菜单项（已全部写入 logcat）\n\n")
                     items.forEach { append("${it.gnmkdm} · ${it.name}\n${it.path}\n\n") }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 "侦察失败：${e.message}"
             }
-            _state.value = _state.value.copy(menuProbeRunning = false, menuProbeText = text)
+            _state.update { it.copy(menuProbeRunning = false, menuProbeText = text) }
         }
     }
 }
@@ -129,7 +144,7 @@ fun DiagnosticsScreen(
                             Text("账号：${status.account}")
                         }
                         if (status.lastLoginAt > 0) {
-                            Text("登录时间：${FULL_FMT.format(Date(status.lastLoginAt))}")
+                            Text("登录时间：${formatLoginTime(status.lastLoginAt)}")
                         }
                     }
                 }

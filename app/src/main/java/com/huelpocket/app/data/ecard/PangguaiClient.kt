@@ -413,9 +413,23 @@ class PangguaiClient(
             .build()
         client.newCall(request).execute().use { resp ->
             val textBody = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                if (com.huelpocket.app.BuildConfig.DEBUG) {
+                    Log.i(TAG, "胖乖签名接口 HTTP ${resp.code}: $path")
+                }
+                return Resp(null, "网络异常（HTTP ${resp.code}）", resp.code)
+            }
             val root = runCatching { json.parseToJsonElement(textBody).jsonObject }.getOrNull()
-            val code = root?.get("code")?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: -1
-            Resp(root, root?.let { text(it, "msg") }?.takeIf { it.isNotBlank() }, code)
+                ?: return Resp(null, "响应解析失败", -1)
+            val code = int(root, "code") ?: -1
+            if (code != 0) {
+                val msg = text(root, "msg")
+                if (com.huelpocket.app.BuildConfig.DEBUG) {
+                    Log.i(TAG, "胖乖签名接口 code=$code msg=$msg: $path")
+                }
+                return Resp(null, msg.ifBlank { "请求失败（code=$code）" }, code)
+            }
+            Resp(root, null, 0)
         }
     }.getOrElse { Resp(null, "网络异常：" + it.message, -1) }
 
@@ -475,7 +489,7 @@ class PangguaiClient(
         } ?: ""
 
     private fun int(o: JsonObject, key: String): Int? =
-        o[key]?.jsonPrimitive?.content?.toIntOrNull()
+        (o[key] as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
 
     companion object {
         private const val TAG = "Pangguai"

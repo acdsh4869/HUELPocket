@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.huelpocket.app.ui.life.WashTimerStore
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 自动洗衣（胖乖订单反推）的链式闹钟。
@@ -51,11 +53,13 @@ object LaundryReminderScheduler {
      *
      * 只做这两件事，所以 `HUELPocketApp` 与 `ReminderBootReceiver` 的调用点无需改动。
      */
-    suspend fun restoreOrPrune(context: Context, nowMillis: Long = System.currentTimeMillis()) {
-        val appContext = context.applicationContext
-        runCatching { cancelLegacyManualAlarm(appContext) }
-        runCatching { rescheduleAutoWashes(appContext, nowMillis) }
-    }
+    suspend fun restoreOrPrune(context: Context, nowMillis: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            runCatching { cancelLegacyManualAlarm(appContext) }
+            runCatching { rescheduleAutoWashes(appContext, nowMillis) }
+            Unit
+        }
 
     /** 取消旧版本手动倒计时的残留闹钟（找不到就是没有，静默返回） */
     private fun cancelLegacyManualAlarm(context: Context) {
@@ -70,6 +74,7 @@ object LaundryReminderScheduler {
             )
         }.getOrNull() ?: return
         runCatching { am.cancel(existing) }
+        runCatching { existing.cancel() }
     }
 
     /** 把本地自动计时列表转成纯逻辑模型（带已通知标记） */
@@ -93,12 +98,14 @@ object LaundryReminderScheduler {
      */
     fun rescheduleAutoWashes(context: Context, nowMillis: Long = System.currentTimeMillis()) {
         val appContext = context.applicationContext
-        cancelAutoWashAlarm(appContext)
-        val batch = LaundryTimerLogic.planNextAutoWashReminder(autoWashItems(appContext), nowMillis)
-            ?: return
-        val (title, body) = LaundryTimerLogic.formatAutoWashNotification(batch.items)
-        val pi = autoWashRequest(appContext, batch.triggerAtMillis, title, body)
-        ReminderNotifications.scheduleAlarmSafely(appContext, batch.triggerAtMillis, pi)
+        synchronized(autoWashLock) {
+            cancelAutoWashAlarm(appContext)
+            val batch = LaundryTimerLogic.planNextAutoWashReminder(autoWashItems(appContext), nowMillis)
+                ?: return
+            val (title, body) = LaundryTimerLogic.formatAutoWashNotification(batch.items)
+            val pi = autoWashRequest(appContext, batch.triggerAtMillis, title, body)
+            ReminderNotifications.scheduleAlarmSafely(appContext, batch.triggerAtMillis, pi)
+        }
     }
 
     /**
@@ -148,6 +155,7 @@ object LaundryReminderScheduler {
             )
         }.getOrNull() ?: return
         runCatching { am.cancel(existing) }
+        runCatching { existing.cancel() }
     }
 
     private fun autoWashRequest(

@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -156,7 +157,14 @@ private fun cardSessionBridge(vm: CardViewModel, targetUrl: String? = null) = We
 @Composable
 fun LifeScreen() {
     val context = LocalContext.current
-    var view by remember { mutableStateOf(LifeView.Menu) }
+    // rememberSaveable：切去微信/支付宝付款时若进程未死仅 Activity 重建，返回后仍留在当前缴费/一卡通页
+    var viewName by rememberSaveable { mutableStateOf(LifeView.Menu.name) }
+    val view = remember(viewName) {
+        runCatching { LifeView.valueOf(viewName) }.getOrDefault(LifeView.Menu)
+    }
+    fun setLifeView(target: LifeView) {
+        viewName = target.name
+    }
     // 「已同步 + 自动返回」只执行一次：token 回收是高频回调（路由每次切换都读），
     // 防止页面切换/dispose 过程中连环触发采纳链（重组风暴/闪退根因）
     var sessionHandled by remember { mutableStateOf(false) }
@@ -171,7 +179,7 @@ fun LifeScreen() {
 
     // 系统返回键：页面内返回上一级（子页），不再直接退出 App
     androidx.activity.compose.BackHandler(enabled = view != LifeView.Menu) {
-        view = LifeView.Menu
+        setLifeView(LifeView.Menu)
     }
     val mineState by mineVm.state.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -230,7 +238,7 @@ fun LifeScreen() {
     // 最近设备的真实名字（扫码解析成功后由设备页写入）；无名只显示「最近扫码设备」
     val lastDeviceName = remember(lastDeviceCode) { PangguaiStore.readName(context) }
     // 胖乖扫码先过相机权限闸门（扫码洗衣入口 + 设备页「再扫一次」共用）
-    val cameraGate = rememberCameraPermissionGate { view = LifeView.PangguaiScan }
+    val cameraGate = rememberCameraPermissionGate { setLifeView(LifeView.PangguaiScan) }
 
     when (view) {
         LifeView.CardWeb -> {
@@ -239,10 +247,10 @@ fun LifeScreen() {
                 subtitle = "支持余额同步与官方充值",
                 url = CARD_OFFICIAL_URL,
                 poolKey = "card_official",
-                onBack = { view = LifeView.Menu },
+                onBack = { setLifeView(LifeView.Menu) },
                 // 失败卡第二按钮：回到一卡通数据表（重试之外的去处）
                 failureExtraActionLabel = "回到一卡通",
-                onFailureExtraAction = { view = LifeView.Menu },
+                onFailureExtraAction = { setLifeView(LifeView.Menu) },
                 // 只有「采纳了新且未过期的 token」才提示并返回数据表；
                 // token 相同/过期（池化 WebView 首次路由就会读到旧 token）不动作，
                 // 用户继续留在官方页——杜绝「一进官方页就闪回」
@@ -252,7 +260,7 @@ fun LifeScreen() {
                         if (adopted) {
                             sessionHandled = true
                             context.safeToast("已同步登录")
-                            view = LifeView.Menu
+                            setLifeView(LifeView.Menu)
                         }
                     }
                 },
@@ -266,11 +274,11 @@ fun LifeScreen() {
                 subtitle = "欠费查询与在线缴费",
                 url = CAMPUS_PAY_URL,
                 poolKey = "campus_pay",
-                onBack = { view = LifeView.Menu },
+                onBack = { setLifeView(LifeView.Menu) },
                 // 收银台会下发微信/支付宝/云闪付等自定义 scheme，开放拉起
                 allowExternalPaymentSchemes = true,
                 showOpenInBrowserAction = true,
-                failureHint = "请检查网络连接后重试，或点击右上角在系统浏览器中打开。",
+                failureHint = "请检查网络连接后重试，或点击底部按钮在系统浏览器中打开。",
                 failureExtraActionLabel = "用浏览器打开",
                 onFailureExtraAction = {
                     try {
@@ -289,15 +297,15 @@ fun LifeScreen() {
         }
         LifeView.PangguaiLogin -> {
             PangguaiLoginScreen(
-                onBack = { view = LifeView.Menu },
-                onLoggedIn = { view = LifeView.Menu },
+                onBack = { setLifeView(LifeView.Menu) },
+                onLoggedIn = { setLifeView(LifeView.Menu) },
                 vm = mineVm,
             )
             return
         }
         LifeView.PangguaiDevice -> {
             PangguaiDeviceScreen(
-                onBack = { view = LifeView.Menu },
+                onBack = { setLifeView(LifeView.Menu) },
                 onScanAgain = { cameraGate.requestOrRun() },
                 onPaid = {
                     // 不切页：收银台盖在上面，用户返回时仍停在设备页；
@@ -314,7 +322,7 @@ fun LifeScreen() {
             QrScannerScreen(
                 title = "扫设备二维码",
                 hint = "对准洗衣机上的胖乖二维码",
-                onBack = { view = LifeView.Menu },
+                onBack = { setLifeView(LifeView.Menu) },
                 // 只接受官方域名链接或合法设备号；其他二维码留在扫码页提示
                 acceptFilter = { raw -> isOfficialScan(raw) },
                 onRejected = {
@@ -325,7 +333,7 @@ fun LifeScreen() {
                     PangguaiStore.saveLastCode(context, raw)
                     lastDeviceCode = raw
                     scannedRaw = raw
-                    view = LifeView.PangguaiDevice
+                    setLifeView(LifeView.PangguaiDevice)
                 },
             )
             return
@@ -414,7 +422,7 @@ fun LifeScreen() {
                             onOpenWeb = {
                                 // 每次进入官方页前复位 sessionHandled，避免退出后重登无法自动同步返回
                                 sessionHandled = false
-                                view = LifeView.CardWeb
+                                setLifeView(LifeView.CardWeb)
                             },
                         )
                     }
@@ -517,7 +525,7 @@ fun LifeScreen() {
             ) {
                 {
                     scannedRaw = null
-                    view = LifeView.PangguaiDevice
+                    setLifeView(LifeView.PangguaiDevice)
                 }
             } else {
                 null
@@ -824,7 +832,7 @@ fun LifeScreen() {
                                                     .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                                                     .clickable(role = Role.Button) {
                                                         scannedRaw = null
-                                                        view = LifeView.PangguaiDevice
+                                                        setLifeView(LifeView.PangguaiDevice)
                                                     }
                                                     .padding(vertical = UiTokens.Spacing.Sm),
                                                 contentAlignment = Alignment.Center,
@@ -870,7 +878,7 @@ fun LifeScreen() {
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(UiTokens.Radius.Pill))
                                                 .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
-                                                .clickable(role = Role.Button) { view = LifeView.PangguaiLogin }
+                                                .clickable(role = Role.Button) { setLifeView(LifeView.PangguaiLogin) }
                                                 .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                                             contentAlignment = Alignment.Center,
                                         ) {
@@ -893,7 +901,7 @@ fun LifeScreen() {
                                                 .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f))
                                                 .clickable(role = Role.Button) {
                                                     scannedRaw = null
-                                                    view = LifeView.PangguaiDevice
+                                                    setLifeView(LifeView.PangguaiDevice)
                                                 }
                                                 .padding(horizontal = UiTokens.Spacing.Sm, vertical = UiTokens.Spacing.Xs),
                                             contentAlignment = Alignment.Center,
@@ -1005,7 +1013,7 @@ fun LifeScreen() {
             SectionGroupTitle("财务服务", Modifier.padding(horizontal = UiTokens.Spacing.Lg))
             GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = UiTokens.Spacing.Lg),
-                onClick = { view = LifeView.CampusPayWeb },
+                onClick = { setLifeView(LifeView.CampusPayWeb) },
             ) {
                 Row(
                     modifier = Modifier

@@ -2,20 +2,27 @@ package com.huelpocket.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.core.HuelTimetable
 import com.huelpocket.app.domain.Period
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-private val Context.periodSettingsStore: DataStore<Preferences> by preferencesDataStore(name = "period_settings")
+private val Context.periodSettingsStore: DataStore<Preferences> by preferencesDataStore(
+    name = "period_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 @Serializable
 private data class StoredPeriod(
@@ -41,9 +48,13 @@ class PeriodSettingsStore(context: Context) {
         isLenient = true
     }
 
-    val periodsFlow: Flow<List<Period>> = store.data.map { prefs ->
-        decode(prefs[KEY_PERIODS])
-    }
+    val periodsFlow: Flow<List<Period>> = store.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs ->
+            decode(prefs[KEY_PERIODS])
+        }
 
     suspend fun periods(): List<Period> = periodsFlow.first()
 

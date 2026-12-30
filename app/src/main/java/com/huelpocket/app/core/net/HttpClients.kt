@@ -40,22 +40,43 @@ object HttpClients {
     }
 
     /**
-     * 每主机最小请求间隔。
+     * 每主机最小请求间隔（按 host 独立加锁且在锁外休眠，不同主机互不阻塞）。
      *
      * 有实证支撑：旧项目 1 分钟轮询 15 分钟，16 条读数完全相同 —— 高频轮询既无意义
      * 又增加被风控识别的风险。这里从架构上兜住下限。
      */
     private class RateLimitInterceptor(private val minIntervalMs: Long) : Interceptor {
-        private val lastCallAt = ConcurrentHashMap<String, Long>()
+        private class HostState(
+            var initialized: Boolean = false,
+            var nextAllowedNanos: Long = 0L,
+        )
+
+        private val hosts = ConcurrentHashMap<String, HostState>()
+        private val minIntervalNanos = TimeUnit.MILLISECONDS.toNanos(minIntervalMs)
 
         override fun intercept(chain: Interceptor.Chain): Response {
             val host = chain.request().url.host
-            synchronized(lastCallAt) {
-                val now = System.currentTimeMillis()
-                val last = lastCallAt[host] ?: 0L
-                val wait = minIntervalMs - (now - last)
-                if (wait > 0) Thread.sleep(wait)
-                lastCallAt[host] = System.currentTimeMillis()
+            val state = hosts.getOrPut(host) { HostState() }
+            val waitNanos = synchronized(state) {
+                val now = System.nanoTime()
+                val scheduled = if (!state.initialized || now - state.nextAllowedNanos >= 0L) {
+                    now
+                } else {
+                    state.nextAllowedNanos
+                }
+                state.initialized = true
+                state.nextAllowedNanos = scheduled + minIntervalNanos
+                scheduled - now
+            }
+            if (waitNanos > 0L) {
+                try {
+                    val millis = waitNanos / 1_000_000L
+                    val nanos = (waitNanos % 1_000_000L).toInt()
+                    Thread.sleep(millis, nanos)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw java.io.InterruptedIOException("请求限流等待被中断").apply { initCause(e) }
+                }
             }
             return chain.proceed(chain.request())
         }

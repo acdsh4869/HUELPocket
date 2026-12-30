@@ -5,10 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.os.PowerManager
 import com.huelpocket.app.core.AppGraph
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * 兜底闹钟的唯一入口。
@@ -18,7 +20,7 @@ import kotlinx.coroutines.launch
  * 否则媒体和闹钟各判各的，就会出现同一声响两次。
  *
  * 申请短暂 PARTIAL_WAKE_LOCK（最长 10 秒）并在 finally 释放，
- * 防止息屏 Doze 下异步协程尚未播完提示音/写盘就被系统重新挂起。
+ * 外层加 8.5 秒超时与异常兜底，防止息屏 Doze 下阻塞超时引发 ANR 或后台进程崩溃。
  */
 class PromptAlarmReceiver : BroadcastReceiver() {
 
@@ -38,22 +40,34 @@ class PromptAlarmReceiver : BroadcastReceiver() {
         }.getOrNull()
 
         val pending = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            android.util.Log.e(TAG, "Uncaught coroutine exception in PromptAlarmReceiver", throwable)
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + exceptionHandler)
         scope.launch {
             try {
-                if (kind == PromptAlarmScheduler.KIND_PHASE_END) {
-                    // 结束提醒：番茄钟与独立随机提示均走各自幂等结算入口，不自己发通知
-                    AppGraph.pomodoroEngine.settleIfDueFromAlarm()
-                    AppGraph.promptEngine.settleStandaloneIfDueFromAlarm(sessionId)
-                } else {
-                    AppGraph.promptEngine.deliverFromAlarm(sessionId, token, index)
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    if (kind == PromptAlarmScheduler.KIND_PHASE_END) {
+                        // 结束提醒：番茄钟与独立随机提示均走各自幂等结算入口，不自己发通知
+                        AppGraph.pomodoroEngine.settleIfDueFromAlarm()
+                        AppGraph.promptEngine.settleStandaloneIfDueFromAlarm(sessionId)
+                    } else {
+                        AppGraph.promptEngine.deliverFromAlarm(sessionId, token, index)
+                    }
                 }
+            } catch (t: Throwable) {
+                android.util.Log.e(TAG, "PromptAlarmReceiver failed (kind=$kind, sid=$sessionId)", t)
             } finally {
                 runCatching {
                     if (wakeLock?.isHeld == true) wakeLock.release()
                 }
-                pending.finish()
+                runCatching { pending.finish() }
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "PromptAlarmReceiver"
+        const val RECEIVER_TIMEOUT_MS = 8_500L
     }
 }

@@ -3,7 +3,9 @@ package com.huelpocket.app.ui.widget
 import com.huelpocket.app.core.ScheduleText
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Session
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import java.util.Locale
 
 /**
@@ -400,19 +402,33 @@ object WidgetSchedule {
     }
 
     /**
-     * 下一次「课表变化」的时刻（毫秒时间戳）：今天剩下的课里，最近的那个上课或下课时间点。
+     * 下一次「课表变化」的时刻（毫秒时间戳）：今天剩下的课里，最近的那个上课或下课时间点；
+     * 若今天已经没有剩余课程边界（今天没课或均已下课），返回次日 `00:00:05`，确保跨午夜准时翻页。
      *
      * 为什么需要它：系统对小组件的定时刷新下限是 30 分钟（`updatePeriodMillis`），
      * 光靠它，上课之后桌面上还会挂着旧的课表半小时 —— 显示错的比不显示更糟。
      * 所以在每次刷新后**顺手在下一个上下课时间点定一个（非精确）闹钟**。
      * 一天也就响几次，代价可以忽略。
-     *
-     * 已经上完今天的课就返回 null（交给系统的 30 分钟定时刷新）。
      */
-    fun nextBoundaryMillis(today: List<WidgetCourse>, nowMin: Int, nowMillis: Long): Long? {
+    fun nextBoundaryMillis(
+        today: List<WidgetCourse>,
+        nowMin: Int,
+        nowMillis: Long,
+        zoneId: ZoneId = ZoneId.systemDefault(),
+    ): Long? {
         val next = today.flatMap { listOf(it.startMin, it.endMin) }
             .filter { it > nowMin }
-            .minOrNull() ?: return null
+            .minOrNull()
+        if (next == null) {
+            return Instant.ofEpochMilli(nowMillis)
+                .atZone(zoneId)
+                .toLocalDate()
+                .plusDays(1)
+                .atTime(0, 0, 5)
+                .atZone(zoneId)
+                .toInstant()
+                .toEpochMilli()
+        }
         // 往后不超过 6 小时，避免作息表里有异常记录时定出一个很远的闹钟
         val deltaMin = (next - nowMin).coerceAtMost(6 * 60)
         return nowMillis + deltaMin * 60_000L

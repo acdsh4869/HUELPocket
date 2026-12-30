@@ -18,6 +18,7 @@ import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.reminder.ClassReminderScheduler
 import com.huelpocket.app.ui.widget.Widgets
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -113,6 +114,8 @@ class ScheduleViewModel : ViewModel() {
                 if (loggedIn) {
                     refreshInBackground()
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 _state.update { it.copy(loading = false, error = e.toUserMessage()) }
             }
@@ -190,12 +193,14 @@ class ScheduleViewModel : ViewModel() {
                 // 课表同步成功后立刻刷新桌面小组件，不等 30 分钟周期；
                 // 上课提醒依赖课表内容，同一处一并重排闹钟（失败静默，不影响课表刷新主链路）
                 AppGraph.appContextOrNull()?.let { ctx ->
-                    runCatching { Widgets.refreshAll(ctx) }
-                    runCatching { ClassReminderScheduler.reschedule(ctx) }
+                    runBestEffort { Widgets.refreshAll(ctx) }
+                    runBestEffort { ClassReminderScheduler.reschedule(ctx) }
                 }
             }
 
             _state.update { it.copy(refreshing = false, cacheNotice = null) }
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (e: Exception) {
             if (!retried && isSessionExpired(e)) {
                 if (silentRelogin()) {
@@ -244,12 +249,16 @@ class ScheduleViewModel : ViewModel() {
             AppGraph.refreshCredentialVault.read()
         } ?: return false
         val (account, password) = credentials
-        return runCatching {
+        return try {
             when (auth.beginLogin(account, password)) {
                 is AuthRepository.LoginStep.Success -> true
                 else -> false
             }
-        }.getOrElse { false }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /** P2-2：手动刷新频控（30 秒最小间隔，防连续下拉打接口） */
@@ -429,8 +438,17 @@ class ScheduleViewModel : ViewModel() {
     private suspend fun syncAfterWrite() {
         loadCachedData()
         AppGraph.appContextOrNull()?.let { ctx ->
-            runCatching { Widgets.refreshAll(ctx) }
-            runCatching { ClassReminderScheduler.reschedule(ctx) }
+            runBestEffort { Widgets.refreshAll(ctx) }
+            runBestEffort { ClassReminderScheduler.reschedule(ctx) }
+        }
+    }
+
+    private suspend fun runBestEffort(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Exception) {
         }
     }
 

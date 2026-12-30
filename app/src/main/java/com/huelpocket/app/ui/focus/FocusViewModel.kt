@@ -36,6 +36,23 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/**
+ * 不含高频 500ms `timer` tick 的专注页静态状态（偏好、标签、今日汇总与记录、课表候选）。
+ *
+ * 将 [FocusViewModel.timer] 与静态状态隔离后，计时运行期间 TopAppBar / TagSection /
+ * TodayCard / TodayRecords 零重组，只有表盘子组件响应 tick。
+ */
+@androidx.compose.runtime.Immutable
+data class FocusStaticUiState(
+    val prefs: FocusPrefs = FocusPrefs(),
+    val tags: List<FocusTagEntity> = emptyList(),
+    /** 本次要用的标签名；空串 = 未分类 */
+    val tagName: String = "",
+    val summary: FocusSummary = FocusSummary(),
+    val todayRecords: List<FocusRecord> = emptyList(),
+    val courseCandidates: List<String> = emptyList(),
+)
+
 data class FocusUiState(
     val timer: TimerUi = TimerUi(),
     val prefs: FocusPrefs = FocusPrefs(),
@@ -122,24 +139,38 @@ class FocusViewModel : ViewModel() {
         // 遍历全部历史记录是纯 CPU 活，不该占主线程。放在 Default，下游合成仍在 Main。
         .flowOn(Dispatchers.Default)
 
-    val state: StateFlow<FocusUiState> = combine(
-        engine.state,
+    val staticState: StateFlow<FocusStaticUiState> = combine(
         prefsStore.flow,
         repo.observeTags(),
         statsFlow,
         scheduleRepo.observeCourseNames(),
-    ) { timer, prefs, tags, stats, names ->
-        FocusUiState(
-            timer = timer,
+        semesterCourseNames,
+    ) { prefs, tags, stats, names, semNames ->
+        FocusStaticUiState(
             prefs = prefs,
             tags = tags.filter { !it.archived },
             summary = stats.summary,
             todayRecords = stats.todayRecords,
-            courseCandidates = semesterCourseNames.value +
-                names.filterNot { it in semesterCourseNames.value },
+            courseCandidates = semNames + names.filterNot { it in semNames },
         )
     }.combine(selectedTag) { ui, selected -> ui.copy(tagName = selected) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FocusUiState())
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FocusStaticUiState())
+
+    val state: StateFlow<FocusUiState> = combine(
+        engine.state,
+        staticState,
+    ) { timer, base ->
+        FocusUiState(
+            timer = timer,
+            prefs = base.prefs,
+            tags = base.tags,
+            tagName = base.tagName,
+            summary = base.summary,
+            todayRecords = base.todayRecords,
+            courseCandidates = base.courseCandidates,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), FocusUiState())
 
     init {
         viewModelScope.launch {
@@ -293,6 +324,26 @@ class FocusViewModel : ViewModel() {
      * 暂停、继续、停止都在引擎里，这里只做转发 —— 界面订阅这一个 Flow 就够。
      */
     val standalone: StateFlow<StandaloneUi> = promptEngine.standaloneUi
+
+    /** 仅暴露独立随机提示音的活跃态，避免配置表单页随 1Hz 倒计时重组 */
+    val standaloneActive: StateFlow<Boolean> = promptEngine.standaloneUi
+        .map { it.active }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            promptEngine.standaloneUi.value.active,
+        )
+
+    /** 仅暴露 active/idle 生命周期标记，隔离播放页顶层免受 1Hz 倒计时重组 */
+    val standaloneLifecycle: StateFlow<Pair<Boolean, Boolean>> = promptEngine.standaloneUi
+        .map { it.active to it.idle }
+        .distinctUntilChanged()
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5_000),
+            promptEngine.standaloneUi.value.let { it.active to it.idle },
+        )
 
     /** 试听单个提示音：传枚举，内部转成 stableId 再交给引擎 */
     fun previewPromptTone(sound: FocusPromptSound) = promptEngine.preview(sound.stableId)

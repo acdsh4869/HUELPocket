@@ -63,7 +63,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -99,10 +98,37 @@ import com.huelpocket.app.ui.settings.wheelLabel
 import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.today.HomeLayoutSheet
 import com.huelpocket.glassui.GlassTheme
+import java.io.BufferedInputStream
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.LocalDate
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+/** 手动导入学习记录备份 JSON 的大小上限（10 MB），防止恶意或误选大文件引发 OOM */
+private const val MAX_BACKUP_IMPORT_BYTES = 10 * 1024 * 1024
+
+private fun readLimitedUtf8(
+    input: InputStream,
+    maxBytes: Int = MAX_BACKUP_IMPORT_BYTES,
+): String {
+    val buffered = BufferedInputStream(input)
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(8 * 1024)
+    var total = 0
+    while (true) {
+        val read = buffered.read(chunk)
+        if (read == -1) break
+        total += read
+        if (total > maxBytes) {
+            error("备份文件超过 10 MB 上限")
+        }
+        out.write(chunk, 0, read)
+    }
+    return out.toString(Charsets.UTF_8.name())
+}
 
 /**
  * 意见反馈的收件邮箱。
@@ -181,10 +207,15 @@ fun CampusScreen(
     var showAccountDialog by remember { mutableStateOf(false) }
     var showAccountCenter by remember { mutableStateOf(false) }
     var accountSnapshot by remember { mutableStateOf(AccountCenterSnapshot()) }
+    var webCookiesLoaded by remember { mutableStateOf(false) }
     LaunchedEffect(loggedIn) {
         if (loggedIn) {
-            runCatching {
+            try {
                 profile = AppGraph.zhengFangEasClient.fetchPersonalInfo()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // 静默忽略，不阻断设置页展示
             }
         } else {
             profile = null
@@ -194,20 +225,28 @@ fun CampusScreen(
     // ── 检测更新：状态存放在 data.update.UpdateCenter（开屏已静默查过一次）──
     val context = LocalContext.current
     LaunchedEffect(loggedIn, showAccountCenter) {
-        runCatching { loadAccountCenterSnapshot(context) }
-            .getOrNull()
-            ?.let { accountSnapshot = it }
+        try {
+            accountSnapshot = loadAccountCenterSnapshot(context, includeWebCookies = webCookiesLoaded)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // 忽略摘要快照读取失败
+        }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         scope.launch {
-            runCatching { loadAccountCenterSnapshot(context) }
-                .getOrNull()
-                ?.let { accountSnapshot = it }
+            try {
+                accountSnapshot = loadAccountCenterSnapshot(context, includeWebCookies = webCookiesLoaded)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // 忽略摘要快照读取失败
+            }
         }
     }
     val currentVersion = remember { AppUpdate.localVersion(context) }
-    val remoteRelease by UpdateCenter.release.collectAsState(initial = null)
-    val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
+    val remoteRelease by UpdateCenter.release.collectAsStateWithLifecycle()
+    val mutedVersion by UpdateCenter.mutedVersion.collectAsStateWithLifecycle()
     val showDot = AppUpdate.shouldShowDot(currentVersion, remoteRelease?.version, mutedVersion)
     var showUpdateDialog by remember { mutableStateOf(false) }
 
@@ -223,14 +262,19 @@ fun CampusScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val ok = runCatching {
+                val ok = try {
                     val json = withContext(Dispatchers.IO) { AppGraph.focusRepository.exportBackupJson() }
                     withContext(Dispatchers.IO) {
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(json.toByteArray(Charsets.UTF_8))
                         } ?: error("无法写入文件")
                     }
-                }.isSuccess
+                    true
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    false
+                }
                 Toast.makeText(
                     context,
                     if (ok) "学习记录已备份" else "备份失败，换个位置再试",
@@ -244,17 +288,19 @@ fun CampusScreen(
     ) { uri ->
         if (uri != null) {
             scope.launch {
-                val message = runCatching {
+                val message = try {
                     val text = withContext(Dispatchers.IO) {
                         context.contentResolver.openInputStream(uri)?.use { input ->
-                            input.readBytes().toString(Charsets.UTF_8)
+                            readLimitedUtf8(input)
                         } ?: error("无法读取文件")
                     }
                     val result = withContext(Dispatchers.IO) {
                         AppGraph.focusRepository.importBackupJson(text)
                     }
                     "已恢复 ${result.importedSessions} 条记录（跳过重复 ${result.skippedDuplicates} 条）"
-                }.getOrElse { error ->
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (error: Throwable) {
                     "恢复失败：${error.message ?: "备份文件格式不对"}"
                 }
                 Toast.makeText(context, message, Toast.LENGTH_LONG).show()
@@ -437,6 +483,7 @@ fun CampusScreen(
             onManageEasAccount = { showAccountDialog = true },
             onOpenDiagnostics = if (com.huelpocket.app.BuildConfig.DEBUG) onOpenDiagnostics else null,
             onSnapshotChanged = { snap ->
+                webCookiesLoaded = true
                 accountSnapshot = snap
             },
         )
@@ -931,9 +978,9 @@ private fun UpdateCheckDialog(
     onMute: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val release by UpdateCenter.release.collectAsState(initial = null)
-    val phase by UpdateCenter.phase.collectAsState(initial = UpdateCenter.Phase.Idle)
-    val rawDownloadState by ApkUpdateDownloader.state.collectAsState()
+    val release by UpdateCenter.release.collectAsStateWithLifecycle()
+    val phase by UpdateCenter.phase.collectAsStateWithLifecycle()
+    val rawDownloadState by ApkUpdateDownloader.state.collectAsStateWithLifecycle()
     // 更新说明默认折叠：大段日志默认展开会把弹窗撑成阅读器，反而遮住了「下载」按钮。
     // 按 release 版本重置，切换查到的版本时自动回到折叠态。
     var notesExpanded by remember(release?.version) { mutableStateOf(false) }

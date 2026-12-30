@@ -171,6 +171,11 @@ object AppGraph {
         com.huelpocket.app.data.ecard.CardCredentialVault(appContext)
     }
 
+    /** 胖乖生活（洗衣机）令牌本机加密存储单例，避免设置页与生活页重复初始化 EncryptedSharedPreferences */
+    val pangguaiAuth: com.huelpocket.app.ui.life.PangguaiAuth by lazy {
+        com.huelpocket.app.ui.life.PangguaiAuth(appContext)
+    }
+
     /** 标准 WebDAV 全自动云同步（直连用户个人网盘，仅在本机加密保存配置） */
     val webDavSyncVault: com.huelpocket.app.data.backup.WebDavSyncVault by lazy {
         com.huelpocket.app.data.backup.WebDavSyncVault(appContext)

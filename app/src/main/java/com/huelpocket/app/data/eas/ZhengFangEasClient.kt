@@ -247,11 +247,11 @@ class ZhengFangEasClient(
         response.use {
             val text = it.body?.string().orEmpty()
             // 302 / 登录页重渲染都代表会话失效；上层会静默重登，不直接当业务错误展示
+            if (it.code in 300..399 && it.headers("Location").isNotEmpty()) {
+                throw AppError.Server(302, "HTTP 302")
+            }
             if (!it.isSuccessful) {
                 throw AppError.Server(it.code, "HTTP ${it.code}")
-            }
-            if (it.headers("Location").isNotEmpty() && it.code in 300..399) {
-                throw AppError.Server(302, "HTTP 302")
             }
             if (text.contains("id=\"csrftoken\"") && text.contains("login_slogin")) {
                 throw AppError.Server(302, "HTTP 302 登录页")

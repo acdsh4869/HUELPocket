@@ -22,7 +22,7 @@ class ScenePermissionDialogTest {
             permanentlyDenied = false,
         )
         assertEquals("相机首次申请标题错误", "需要相机权限", copy.title)
-        assertEquals("相机首次申请说明错误", "用于扫码入馆与快速扫码洗衣", copy.description)
+        assertEquals("相机首次申请说明错误", "用于图书馆扫码占座/签到与快速扫码洗衣", copy.description)
         assertEquals("相机首次申请取消文案错误", "暂不", copy.cancelLabel)
         assertEquals("相机首次申请确认文案错误", "去开启", copy.confirmLabel)
     }

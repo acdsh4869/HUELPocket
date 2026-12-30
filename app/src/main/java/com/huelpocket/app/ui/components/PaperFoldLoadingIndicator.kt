@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -102,7 +101,7 @@ fun PaperFoldLoadingIndicator(
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
     val transition = rememberInfiniteTransition(label = "paperFoldLoader")
-    val progress by transition.animateFloat(
+    val progress = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -122,7 +121,7 @@ fun PaperFoldLoadingIndicator(
         val leafHeight = size * 0.65f
 
         PaperFoldLeaf(
-            progress = progress,
+            progressProvider = { progress.value },
             phaseLead = 0.0125f,
             shift = 0.14f,
             inkAlpha = 0.20f,
@@ -132,7 +131,7 @@ fun PaperFoldLoadingIndicator(
             isFront = false,
         )
         PaperFoldLeaf(
-            progress = progress,
+            progressProvider = { progress.value },
             phaseLead = 0.065f,
             shift = 0f,
             inkAlpha = 0.37f,
@@ -142,7 +141,7 @@ fun PaperFoldLoadingIndicator(
             isFront = false,
         )
         PaperFoldLeaf(
-            progress = progress,
+            progressProvider = { progress.value },
             phaseLead = 0.13f,
             shift = -0.14f,
             inkAlpha = 0.67f,
@@ -156,7 +155,7 @@ fun PaperFoldLoadingIndicator(
 
 @Composable
 private fun PaperFoldLeaf(
-    progress: Float,
+    progressProvider: () -> Float,
     phaseLead: Float,
     shift: Float,
     inkAlpha: Float,
@@ -169,7 +168,7 @@ private fun PaperFoldLeaf(
         modifier = Modifier
             .size(width = leafWidth, height = leafHeight)
             .graphicsLayer {
-                val pose = evaluateLeafPose(progress + phaseLead, shift)
+                val pose = evaluateLeafPose(progressProvider() + phaseLead, shift)
                 transformOrigin = TransformOrigin(0.08f, 0.88f)
                 cameraDistance = 10f * density
                 translationX = size.width * pose.translateXFrac

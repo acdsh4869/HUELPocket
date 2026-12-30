@@ -36,11 +36,11 @@ android {
         applicationId = "com.huelpocket.app"
         minSdk = 31
         targetSdk = 36
-        versionCode = 106
+        versionCode = 107
         // 版本号从 0.1.0 重新起算（fork 残留的 0.33.x 与上游脱钩）；
         // ⚠️ 升级判断只认 versionCode（Android 的规则），versionName 是给人看的；
         // 每次发版 versionCode 必须 +1。versionCode 归零后旧包（97+）无法覆盖安装，需卸载重装。
-        versionName = "0.18.8"
+        versionName = "0.18.9"
 
         // 瘦身：本应用无 JNI 业务代码，minSdk = 31（Android 12+ 全是 64 位设备），
         // 只打 arm64-v8a 一份 so，直接省掉约一半的第三方 native 体积；中文资源全量保留。
@@ -135,10 +135,11 @@ kotlin {
 }
 
 // Compose 编译器报告：输出 unstable 类与不可跳过 composable 清单到 build/compose_compiler/。
-// 只影响构建产物，不进 APK，不改变运行时行为。
+// OptimizeNonSkippingGroups 裁剪无需跳过的重组分组字节码，减小 DEX 并降低组合开销。
 composeCompiler {
     reportsDestination = layout.buildDirectory.dir("compose_compiler")
     metricsDestination = layout.buildDirectory.dir("compose_compiler")
+    featureFlags.add(org.jetbrains.kotlin.compose.compiler.gradle.ComposeFeatureFlag.OptimizeNonSkippingGroups)
 }
 
 // Room 导出 schema，便于日后写迁移。ksp{} 是项目级扩展，必须放在 android{} 之外。
@@ -198,12 +199,12 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.security.crypto)
 
-    // 图书馆扫码：CameraX 取流 + ML Kit 解析二维码（不新增网络接口）
+    // 图书馆 / 胖乖扫码：CameraX 取流 + 纯离线轻量 ZXing QR 解码（零 native .so、零 GMS 依赖）
     implementation(libs.androidx.camera.core)
     implementation(libs.androidx.camera.camera2)
     implementation(libs.androidx.camera.lifecycle)
     implementation(libs.androidx.camera.view)
-    implementation(libs.mlkit.barcode)
+    implementation(libs.zxing.core)
 
     // 番茄钟随机提示音：以前台媒体播放为发声主链路（见 focus/FocusMediaService.kt）
     implementation(libs.androidx.media3.exoplayer)

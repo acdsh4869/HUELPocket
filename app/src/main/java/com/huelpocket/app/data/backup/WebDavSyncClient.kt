@@ -1,6 +1,7 @@
 package com.huelpocket.app.data.backup
 
 import com.huelpocket.app.core.net.HttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
@@ -23,6 +24,11 @@ class WebDavSyncClient(
         data class Error(val message: String, val httpCode: Int? = null) : Result<Nothing>
     }
 
+    data class DownloadedBackup(
+        val json: String,
+        val etag: String? = null,
+    )
+
     suspend fun testConnection(config: WebDavConfig): Result<Unit> = withContext(Dispatchers.IO) {
         val endpoints = runCatching { normalizeWebDavEndpoints(config) }
             .getOrElse { return@withContext Result.Error(it.message ?: "服务器地址或目录配置无效") }
@@ -35,7 +41,7 @@ class WebDavSyncClient(
             .method("PROPFIND", "".toRequestBody(XML_MEDIA_TYPE))
             .build()
 
-        execute(req) { code, _ ->
+        execute(req) { code, _, _ ->
             if (code in 200..299 || code == 207) {
                 Result.Ok(Unit)
             } else {
@@ -44,7 +50,11 @@ class WebDavSyncClient(
         }
     }
 
-    suspend fun uploadBackup(config: WebDavConfig, jsonContent: String): Result<Int> =
+    suspend fun uploadBackup(
+        config: WebDavConfig,
+        jsonContent: String,
+        ifMatchEtag: String? = null,
+    ): Result<Int> =
         withContext(Dispatchers.IO) {
             val endpoints = runCatching { normalizeWebDavEndpoints(config) }
                 .getOrElse { return@withContext Result.Error(it.message ?: "服务器地址或目录配置无效") }
@@ -58,7 +68,7 @@ class WebDavSyncClient(
                 .method("MKCOL", ByteArray(0).toRequestBody(null))
                 .build()
 
-            val mkcolRes = execute(mkcolReq) { code, _ ->
+            val mkcolRes = execute(mkcolReq) { code, _, _ ->
                 if (code in 200..299 || code == 405 || code == 301 || code == 302) {
                     Result.Ok(Unit)
                 } else {
@@ -67,15 +77,21 @@ class WebDavSyncClient(
             }
             if (mkcolRes is Result.Error) return@withContext mkcolRes
 
-            // 2. PUT 上传学习记录 JSON
+            // 2. PUT 上传学习记录 JSON（带可选 If-Match 乐观锁防多设备覆盖）
             val bytes = jsonContent.toByteArray(Charsets.UTF_8)
+            val cleanEtag = ifMatchEtag?.trim()?.takeIf { it.isNotEmpty() }
             val putReq = Request.Builder()
                 .url(endpoints.fileUrl)
                 .header("Authorization", auth)
+                .apply {
+                    if (cleanEtag != null) {
+                        header("If-Match", cleanEtag)
+                    }
+                }
                 .put(bytes.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            execute(putReq) { code, _ ->
+            execute(putReq) { code, _, _ ->
                 if (code in 200..299) {
                     Result.Ok(bytes.size)
                 } else {
@@ -84,38 +100,48 @@ class WebDavSyncClient(
             }
         }
 
-    suspend fun downloadBackup(config: WebDavConfig): Result<String> = withContext(Dispatchers.IO) {
-        val endpoints = runCatching { normalizeWebDavEndpoints(config) }
-            .getOrElse { return@withContext Result.Error(it.message ?: "服务器地址或目录配置无效") }
+    suspend fun downloadBackupWithMeta(config: WebDavConfig): Result<DownloadedBackup> =
+        withContext(Dispatchers.IO) {
+            val endpoints = runCatching { normalizeWebDavEndpoints(config) }
+                .getOrElse { return@withContext Result.Error(it.message ?: "服务器地址或目录配置无效") }
 
-        val auth = Credentials.basic(config.username.trim(), config.appPassword.trim(), Charsets.UTF_8)
-        val req = Request.Builder()
-            .url(endpoints.fileUrl)
-            .header("Authorization", auth)
-            .get()
-            .build()
+            val auth = Credentials.basic(config.username.trim(), config.appPassword.trim(), Charsets.UTF_8)
+            val req = Request.Builder()
+                .url(endpoints.fileUrl)
+                .header("Authorization", auth)
+                .get()
+                .build()
 
-        execute(req) { code, body ->
-            if (code in 200..299) {
-                if (body.isBlank()) {
-                    Result.Error("云端备份文件为空")
+            execute(req) { code, body, etag ->
+                if (code in 200..299) {
+                    if (body.isBlank()) {
+                        Result.Error("云端备份文件为空")
+                    } else {
+                        Result.Ok(DownloadedBackup(json = body, etag = etag))
+                    }
                 } else {
-                    Result.Ok(body)
+                    Result.Error(friendlyHttpError(code, "拉取云端备份"), code)
                 }
-            } else {
-                Result.Error(friendlyHttpError(code, "拉取云端备份"), code)
             }
         }
-    }
+
+    suspend fun downloadBackup(config: WebDavConfig): Result<String> =
+        when (val res = downloadBackupWithMeta(config)) {
+            is Result.Ok -> Result.Ok(res.value.json)
+            is Result.Error -> res
+        }
 
     private inline fun <T> execute(
         request: Request,
-        onResponse: (code: Int, body: String) -> Result<T>,
+        onResponse: (code: Int, body: String, etag: String?) -> Result<T>,
     ): Result<T> = try {
         client.newCall(request).execute().use { resp ->
             val body = resp.body?.string().orEmpty()
-            onResponse(resp.code, body)
+            val etag = resp.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+            onResponse(resp.code, body, etag)
         }
+    } catch (ce: CancellationException) {
+        throw ce
     } catch (e: IOException) {
         val detail = e.message?.takeIf { it.isNotBlank() }?.let { "（$it）" }.orEmpty()
         Result.Error("网络连接失败，请稍后重试$detail")
@@ -127,6 +153,7 @@ class WebDavSyncClient(
         401, 403 -> "账号或应用密码不正确（坚果云须填「第三方应用管理」生成的应用密码，勿填登录密码）"
         404 -> "云端还没有找到备份文件（请先在一台设备上完成上传）"
         409 -> "远程目录层级冲突，请检查目录名是否包含多层子路径"
+        412 -> "云端备份已被其他设备更新，请稍后重试同步"
         429, 503 -> "网盘访问过于频繁或服务繁忙，稍后会自动重试"
         507 -> "网盘可用空间不足，无法写入备份"
         else -> "${action}失败（HTTP $code）"

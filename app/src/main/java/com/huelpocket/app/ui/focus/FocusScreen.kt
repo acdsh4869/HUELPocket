@@ -12,7 +12,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -67,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -85,16 +85,22 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.data.db.FocusTagEntity
+import com.huelpocket.app.data.prefs.FocusPrefs
 import com.huelpocket.app.data.prefs.PomodoroClockStyle
 import com.huelpocket.app.data.prefs.TimerPreset
 import com.huelpocket.app.focus.PromptGuard
 import com.huelpocket.app.focus.RandomPromptConfig
+import com.huelpocket.app.focus.TimerUi
 import com.huelpocket.app.domain.FocusRecord
+import com.huelpocket.app.domain.FocusSummary
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PomodoroClock
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -105,8 +111,9 @@ fun FocusScreen(
     onOpenStats: () -> Unit = {},
     vm: FocusViewModel = viewModel(),
 ) {
-    val ui by vm.state.collectAsStateWithLifecycle()
-    val promptGuard by vm.promptGuard.collectAsStateWithLifecycle()
+    // 只订阅静态偏好/标签/今日汇总，把 500ms 高频 tick 严格隔离在 TimerDial 内，
+    // 避免 TopAppBar / Controls / TagSection / TodayCard / TodayRecords 每秒重组两次。
+    val ui by vm.staticState.collectAsStateWithLifecycle()
 
     var showSettings by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
@@ -148,22 +155,33 @@ fun FocusScreen(
         ) {
             Spacer(Modifier.height(UiTokens.Spacing.Xs))
 
-            TimerDial(ui)
+            TimerDial(
+                timerFlow = vm.timer,
+                prefs = ui.prefs,
+                tagName = ui.tagName,
+            )
 
             Controls(
-                ui = ui,
+                timerFlow = vm.timer,
                 vm = vm,
                 onStart = { alarmGate.runWithPermission { vm.start() } },
             )
 
             TagSection(
-                ui = ui,
+                tags = ui.tags,
+                tagName = ui.tagName,
+                courseCandidates = ui.courseCandidates,
                 onToggle = vm::toggleTag,
                 onNew = { showNewTag = true },
                 onManage = { showManageTags = true },
             )
 
-            TodayCard(ui, onManual = { showManual = true })
+            TodayCard(
+                longBreakEvery = ui.prefs.longBreakEvery,
+                summary = ui.summary,
+                todayRecords = ui.todayRecords,
+                onManual = { showManual = true },
+            )
 
             TodayRecords(ui.todayRecords, onDelete = vm::deleteRecord)
 
@@ -172,8 +190,9 @@ fun FocusScreen(
     }
 
     if (showSettings) {
+        val promptGuard by vm.promptGuard.collectAsStateWithLifecycle()
         TimerSettingsDialog(
-            ui = ui,
+            prefs = ui.prefs,
             guard = promptGuard,
             onDismiss = { showSettings = false },
             onPreset = vm::applyPreset,
@@ -191,7 +210,9 @@ fun FocusScreen(
 
     if (showNewTag) {
         NewTagDialog(
-            existing = ui.tags.map { it.name } + ui.courseCandidates,
+            existing = remember(ui.tags, ui.courseCandidates) {
+                ui.tags.map { it.name } + ui.courseCandidates
+            },
             onDismiss = { showNewTag = false },
             onConfirm = { name ->
                 vm.createTag(name)
@@ -222,15 +243,21 @@ fun FocusScreen(
     }
 }
 
-// ── 计时圆盘（实体感 60 点阵 + 5×7 点阵倒计时） ───────────────────────────
+// ── 计时圆盘（独立订阅 500ms timer 流，把高频跳秒重组隔离在圆盘内部） ────────
 
 @Composable
-private fun TimerDial(ui: FocusUiState) {
+private fun TimerDial(
+    timerFlow: StateFlow<TimerUi>,
+    prefs: FocusPrefs,
+    tagName: String,
+) {
+    val timer by timerFlow.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
-    val phase = ui.timer.phase
-    val total = ui.displayTotalSeconds.coerceAtLeast(1)
-    val remaining = if (ui.timer.idle) total else ui.timer.remainingSeconds
-    val progress = if (ui.timer.idle) 0f else ui.timer.progress
+    val phase = timer.phase
+    val total = (if (timer.idle) prefs.plannedSeconds(phase) else timer.snapshot.plannedSeconds)
+        .coerceAtLeast(1)
+    val remaining = if (timer.idle) total else timer.remainingSeconds
+    val progress = if (timer.idle) 0f else timer.progress
 
     val accentColor = when (phase) {
         Phase.FOCUS -> cs.primary
@@ -238,26 +265,26 @@ private fun TimerDial(ui: FocusUiState) {
         Phase.LONG_BREAK -> cs.secondary
     }
     val statusLabel = when {
-        ui.timer.idle -> "下一个 · ${phase.label}"
-        ui.timer.paused -> "${phase.label} · 已暂停"
+        timer.idle -> "下一个 · ${phase.label}"
+        timer.paused -> "${phase.label} · 已暂停"
         else -> "${phase.label}中"
     }
-    val tagPart = ui.tagName.ifBlank { "未分类" }
-    val roundPart = if (ui.timer.snapshot.focusRound > 0 && ui.prefs.longBreakEvery > 0) {
-        " · ${ui.timer.snapshot.focusRound % ui.prefs.longBreakEvery}/${ui.prefs.longBreakEvery}"
+    val tagPart = tagName.ifBlank { "未分类" }
+    val roundPart = if (timer.snapshot.focusRound > 0 && prefs.longBreakEvery > 0) {
+        " · ${timer.snapshot.focusRound % prefs.longBreakEvery}/${prefs.longBreakEvery}"
     } else {
         ""
     }
     val nowMs = System.currentTimeMillis()
-    val endTimeLabel = remember(nowMs / 15_000L, remaining, ui.timer.paused) {
-        formatEstimatedEndTime(nowMs, remaining, ui.timer.paused)
+    val endTimeLabel = remember(nowMs / 15_000L, remaining, timer.paused) {
+        formatEstimatedEndTime(nowMs, remaining, timer.paused)
     }
 
     val timeText = PomodoroClock.format(remaining)
     val subtitleText = "$tagPart$roundPart"
 
     AnimatedContent(
-        targetState = ui.prefs.pomodoroClockStyle,
+        targetState = prefs.pomodoroClockStyle,
         transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
         label = "pomodoroClockStyle",
     ) { style ->
@@ -266,8 +293,8 @@ private fun TimerDial(ui: FocusUiState) {
                 timeText = timeText,
                 statusLabel = statusLabel,
                 progress = progress,
-                idle = ui.timer.idle,
-                paused = ui.timer.paused,
+                idle = timer.idle,
+                paused = timer.paused,
                 accentColor = accentColor,
                 endTimeLabel = endTimeLabel,
                 subtitle = subtitleText,
@@ -276,8 +303,8 @@ private fun TimerDial(ui: FocusUiState) {
                 timeText = timeText,
                 statusLabel = statusLabel,
                 progress = progress,
-                idle = ui.timer.idle,
-                paused = ui.timer.paused,
+                idle = timer.idle,
+                paused = timer.paused,
                 accentColor = accentColor,
                 endTimeLabel = endTimeLabel,
                 subtitle = subtitleText,
@@ -286,30 +313,46 @@ private fun TimerDial(ui: FocusUiState) {
     }
 }
 
+private data class ControlsTimerState(
+    val idle: Boolean,
+    val running: Boolean,
+    val paused: Boolean,
+    val phase: Phase,
+)
+
 // ── 控制按钮（左 × 结束 / 中大圆 ▶·⏸ / 右 +5m，运行中底部轻量跳过） ────────
 
 @Composable
 private fun Controls(
-    ui: FocusUiState,
+    timerFlow: StateFlow<TimerUi>,
     vm: FocusViewModel,
     onStart: () -> Unit,
 ) {
+    // 仅订阅启停/阶段布尔态，彻底免疫 500ms 倒计时 tick 重组
+    val initial = remember(timerFlow) {
+        timerFlow.value.let { ControlsTimerState(it.idle, it.running, it.paused, it.phase) }
+    }
+    val ctl by remember(timerFlow) {
+        timerFlow.map { ControlsTimerState(it.idle, it.running, it.paused, it.phase) }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = initial)
+
     val cs = MaterialTheme.colorScheme
-    val idle = ui.timer.idle
-    val accentColor = when (ui.timer.phase) {
+    val idle = ctl.idle
+    val accentColor = when (ctl.phase) {
         Phase.FOCUS -> cs.primary
         Phase.SHORT_BREAK -> cs.tertiary
         Phase.LONG_BREAK -> cs.secondary
     }
-    val contentColor = when (ui.timer.phase) {
+    val contentColor = when (ctl.phase) {
         Phase.FOCUS -> cs.onPrimary
         Phase.SHORT_BREAK -> cs.onTertiary
         Phase.LONG_BREAK -> cs.onSecondary
     }
     val heroDesc = when {
-        idle && ui.timer.phase == Phase.FOCUS -> "开始专注"
-        idle -> "开始${ui.timer.phase.label}"
-        ui.timer.paused -> "继续"
+        idle && ctl.phase == Phase.FOCUS -> "开始专注"
+        idle -> "开始${ctl.phase.label}"
+        ctl.paused -> "继续"
         else -> "暂停"
     }
 
@@ -335,14 +378,14 @@ private fun Controls(
             }
 
             TempoHeroPlayButton(
-                running = ui.timer.running,
+                running = ctl.running,
                 accentColor = accentColor,
                 contentColor = contentColor,
                 contentDescription = heroDesc,
                 onClick = {
                     when {
                         idle -> onStart()
-                        ui.timer.paused -> vm.resume()
+                        ctl.paused -> vm.resume()
                         else -> vm.pause()
                     }
                 },
@@ -380,13 +423,15 @@ private fun Controls(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TagSection(
-    ui: FocusUiState,
+    tags: List<FocusTagEntity>,
+    tagName: String,
+    courseCandidates: List<String>,
     onToggle: (String) -> Unit,
     onNew: () -> Unit,
     onManage: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val tags = ui.tags.map { it.name }
+    val tagNames = remember(tags) { tags.map { it.name } }
     var showCourseNames by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
@@ -398,15 +443,15 @@ private fun TagSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = if (ui.tagName.isNotBlank()) "科目 · ${ui.tagName}" else "科目",
+                text = if (tagName.isNotBlank()) "科目 · $tagName" else "科目",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
-                color = if (ui.tagName.isNotBlank()) cs.primary else cs.onSurfaceVariant,
+                color = if (tagName.isNotBlank()) cs.primary else cs.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (ui.courseCandidates.isNotEmpty()) {
+            if (courseCandidates.isNotEmpty()) {
                 Text(
                     text = if (showCourseNames) "收起课表" else "从课表选",
                     style = MaterialTheme.typography.labelSmall,
@@ -438,19 +483,19 @@ private fun TagSection(
             horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            tags.forEach { name ->
+            tagNames.forEach { name ->
                 TonalChip(
                     label = name,
-                    selected = ui.tagName == name,
+                    selected = tagName == name,
                     onClick = { onToggle(name) },
                 )
             }
             // 当前选中的是课表课名时也露出在常用栏里
-            if (ui.tagName.isNotBlank() && ui.tagName !in tags) {
+            if (tagName.isNotBlank() && tagName !in tagNames) {
                 TonalChip(
-                    label = ui.tagName,
+                    label = tagName,
                     selected = true,
-                    onClick = { onToggle(ui.tagName) },
+                    onClick = { onToggle(tagName) },
                 )
             }
             TonalChip(
@@ -469,7 +514,7 @@ private fun TagSection(
         }
 
         AnimatedVisibility(
-            visible = showCourseNames && ui.courseCandidates.isNotEmpty(),
+            visible = showCourseNames && courseCandidates.isNotEmpty(),
             enter = expandVertically(tween(200)) + fadeIn(tween(160)),
             exit = shrinkVertically(tween(180)) + fadeOut(tween(120)),
         ) {
@@ -478,10 +523,10 @@ private fun TagSection(
                 horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
                 verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
             ) {
-                ui.courseCandidates.forEach { name ->
+                courseCandidates.forEach { name ->
                     TonalChip(
                         label = name,
-                        selected = ui.tagName == name,
+                        selected = tagName == name,
                         onClick = {
                             onToggle(name)
                             showCourseNames = false
@@ -645,17 +690,22 @@ internal fun compactFocusDuration(seconds: Int): String {
 }
 
 @Composable
-private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
+private fun TodayCard(
+    longBreakEvery: Int,
+    summary: FocusSummary,
+    todayRecords: List<FocusRecord>,
+    onManual: () -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     var showDayTip by remember { mutableStateOf(false) }
 
-    val cycleSize = ui.prefs.longBreakEvery.coerceAtLeast(1)
-    val todayPomos = ui.summary.today.sessions
-    val todaySeconds = ui.summary.today.seconds
+    val cycleSize = longBreakEvery.coerceAtLeast(1)
+    val todayPomos = summary.today.sessions
+    val todaySeconds = summary.today.seconds
     val ringInfo = remember(todayPomos, cycleSize) {
         todayCycleProgress(todayPomos, cycleSize)
     }
-    val animatedRing by animateFloatAsState(
+    val animatedRingState = animateFloatAsState(
         targetValue = ringInfo.fraction,
         animationSpec = tween(durationMillis = 520, easing = FastOutSlowInEasing),
         label = "todayRingProgress",
@@ -666,8 +716,8 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
     val dayKey = remember(nowMs / 60_000L) { FocusStats.dayKey(nowMs) }
     val dayStartMs = remember(dayKey) { FocusStats.dayStart(dayKey) }
     val dayEndMs = remember(dayKey) { FocusStats.dayEnd(dayKey) }
-    val segments = remember(ui.todayRecords, dayStartMs, dayEndMs) {
-        buildTodayRhythmSegments(ui.todayRecords, dayStartMs, dayEndMs)
+    val segments = remember(todayRecords, dayStartMs, dayEndMs) {
+        buildTodayRhythmSegments(todayRecords, dayStartMs, dayEndMs)
     }
     val nowFraction = ((nowMs - dayStartMs).toDouble() / (dayEndMs - dayStartMs).coerceAtLeast(1L))
         .toFloat()
@@ -776,31 +826,41 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                     val trackColor = cs.primary.copy(alpha = 0.14f)
                     val arcPrimary = cs.primary
                     val arcSecondary = cs.primary.copy(alpha = 0.72f)
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val strokePx = 7.5.dp.toPx()
-                        val inset = strokePx / 2f
-                        val arcSize = Size(size.width - strokePx, size.height - strokePx)
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            topLeft = Offset(inset, inset),
-                            size = arcSize,
-                            style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                        )
-                        if (animatedRing > 0.001f) {
-                            drawArc(
-                                brush = Brush.linearGradient(listOf(arcPrimary, arcSecondary)),
-                                startAngle = -90f,
-                                sweepAngle = 360f * animatedRing,
-                                useCenter = false,
-                                topLeft = Offset(inset, inset),
-                                size = arcSize,
-                                style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                            )
-                        }
-                    }
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .drawWithCache {
+                                val strokePx = 7.5.dp.toPx()
+                                val inset = strokePx / 2f
+                                val topLeft = Offset(inset, inset)
+                                val arcSize = Size(size.width - strokePx, size.height - strokePx)
+                                val ringStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                                val arcBrush = Brush.linearGradient(listOf(arcPrimary, arcSecondary))
+                                onDrawBehind {
+                                    drawArc(
+                                        color = trackColor,
+                                        startAngle = -90f,
+                                        sweepAngle = 360f,
+                                        useCenter = false,
+                                        topLeft = topLeft,
+                                        size = arcSize,
+                                        style = ringStroke,
+                                    )
+                                    val ringFraction = animatedRingState.value
+                                    if (ringFraction > 0.001f) {
+                                        drawArc(
+                                            brush = arcBrush,
+                                            startAngle = -90f,
+                                            sweepAngle = 360f * ringFraction,
+                                            useCenter = false,
+                                            topLeft = topLeft,
+                                            size = arcSize,
+                                            style = ringStroke,
+                                        )
+                                    }
+                                }
+                            },
+                    )
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = todayPomos.toString(),
@@ -886,45 +946,50 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
                 val segComplete = cs.primary
                 val segOther = cs.tertiary.copy(alpha = 0.78f)
                 val nowColor = cs.onSurface.copy(alpha = 0.42f)
-                Canvas(
+                Spacer(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(12.dp),
-                ) {
-                    val trackTop = 1.dp.toPx()
-                    val trackHeight = size.height - 2.dp.toPx()
-                    val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
-                    drawRoundRect(
-                        color = trackBg,
-                        topLeft = Offset(0f, trackTop),
-                        size = Size(size.width, trackHeight),
-                        cornerRadius = radius,
-                    )
-                    val minSegW = 5.dp.toPx()
-                    val segTop = trackTop + 1.dp.toPx()
-                    val segH = (trackHeight - 2.dp.toPx()).coerceAtLeast(2f)
-                    val segRadius = CornerRadius(segH / 2f, segH / 2f)
-                    segments.forEach { seg ->
-                        val left = (seg.startFraction * size.width).coerceIn(0f, (size.width - minSegW).coerceAtLeast(0f))
-                        val rawW = (seg.endFraction - seg.startFraction) * size.width
-                        val segW = rawW.coerceAtLeast(minSegW).coerceAtMost(size.width - left)
-                        drawRoundRect(
-                            color = if (seg.completed) segComplete else segOther,
-                            topLeft = Offset(left, segTop),
-                            size = Size(segW, segH),
-                            cornerRadius = segRadius,
-                        )
-                    }
-                    // 当前时刻游标
-                    val nowX = (nowFraction * size.width).coerceIn(1.dp.toPx(), size.width - 1.dp.toPx())
-                    drawLine(
-                        color = nowColor,
-                        start = Offset(nowX, 0f),
-                        end = Offset(nowX, size.height),
-                        strokeWidth = 1.8.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
+                        .height(12.dp)
+                        .drawWithCache {
+                            val trackTop = 1.dp.toPx()
+                            val trackHeight = size.height - 2.dp.toPx()
+                            val radius = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+                            val minSegW = 5.dp.toPx()
+                            val segTop = trackTop + 1.dp.toPx()
+                            val segH = (trackHeight - 2.dp.toPx()).coerceAtLeast(2f)
+                            val segRadius = CornerRadius(segH / 2f, segH / 2f)
+                            val nowClampPad = 1.dp.toPx()
+                            val nowStrokeW = 1.8.dp.toPx()
+                            onDrawBehind {
+                                drawRoundRect(
+                                    color = trackBg,
+                                    topLeft = Offset(0f, trackTop),
+                                    size = Size(size.width, trackHeight),
+                                    cornerRadius = radius,
+                                )
+                                segments.forEach { seg ->
+                                    val left = (seg.startFraction * size.width).coerceIn(0f, (size.width - minSegW).coerceAtLeast(0f))
+                                    val rawW = (seg.endFraction - seg.startFraction) * size.width
+                                    val segW = rawW.coerceAtLeast(minSegW).coerceAtMost(size.width - left)
+                                    drawRoundRect(
+                                        color = if (seg.completed) segComplete else segOther,
+                                        topLeft = Offset(left, segTop),
+                                        size = Size(segW, segH),
+                                        cornerRadius = segRadius,
+                                    )
+                                }
+                                // 当前时刻游标
+                                val nowX = (nowFraction * size.width).coerceIn(nowClampPad, size.width - nowClampPad)
+                                drawLine(
+                                    color = nowColor,
+                                    start = Offset(nowX, 0f),
+                                    end = Offset(nowX, size.height),
+                                    strokeWidth = nowStrokeW,
+                                    cap = StrokeCap.Round,
+                                )
+                            }
+                        },
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -950,20 +1015,20 @@ private fun TodayCard(ui: FocusUiState, onManual: () -> Unit) {
             ) {
                 SummaryMiniTile(
                     label = "本周",
-                    duration = compactFocusDuration(ui.summary.week.seconds),
-                    pomos = "${ui.summary.week.sessions} 番茄",
+                    duration = compactFocusDuration(summary.week.seconds),
+                    pomos = "${summary.week.sessions} 番茄",
                     modifier = Modifier.weight(1f),
                 )
                 SummaryMiniTile(
                     label = "本月",
-                    duration = compactFocusDuration(ui.summary.month.seconds),
-                    pomos = "${ui.summary.month.sessions} 番茄",
+                    duration = compactFocusDuration(summary.month.seconds),
+                    pomos = "${summary.month.sessions} 番茄",
                     modifier = Modifier.weight(1f),
                 )
                 SummaryMiniTile(
                     label = "总计",
-                    duration = compactFocusDuration(ui.summary.allTime.seconds),
-                    pomos = "${ui.summary.allTime.sessions} 番茄",
+                    duration = compactFocusDuration(summary.allTime.seconds),
+                    pomos = "${summary.allTime.sessions} 番茄",
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -1246,7 +1311,7 @@ private enum class TimerWheelField { FOCUS, SHORT, LONG, EVERY }
 
 @Composable
 private fun TimerSettingsDialog(
-    ui: FocusUiState,
+    prefs: FocusPrefs,
     guard: PromptGuard,
     onDismiss: () -> Unit,
     onPreset: (TimerPreset) -> Unit,
@@ -1256,21 +1321,21 @@ private fun TimerSettingsDialog(
     onNoticeSeen: () -> Unit,
     onSave: (Int, Int, Int, Int, Boolean, Boolean) -> Unit,
 ) {
-    var focus by remember(ui.prefs.focusMinutes) { mutableIntStateOf(ui.prefs.focusMinutes) }
-    var short by remember(ui.prefs.shortBreakMinutes) { mutableIntStateOf(ui.prefs.shortBreakMinutes) }
-    var long by remember(ui.prefs.longBreakMinutes) { mutableIntStateOf(ui.prefs.longBreakMinutes) }
-    var every by remember(ui.prefs.longBreakEvery) { mutableIntStateOf(ui.prefs.longBreakEvery) }
+    var focus by remember(prefs.focusMinutes) { mutableIntStateOf(prefs.focusMinutes) }
+    var short by remember(prefs.shortBreakMinutes) { mutableIntStateOf(prefs.shortBreakMinutes) }
+    var long by remember(prefs.longBreakMinutes) { mutableIntStateOf(prefs.longBreakMinutes) }
+    var every by remember(prefs.longBreakEvery) { mutableIntStateOf(prefs.longBreakEvery) }
     var activeWheel by remember { mutableStateOf<TimerWheelField?>(null) }
-    var autoBreak by remember(ui.prefs.autoStartBreak) { mutableStateOf(ui.prefs.autoStartBreak) }
-    var autoFocus by remember(ui.prefs.autoStartFocus) { mutableStateOf(ui.prefs.autoStartFocus) }
+    var autoBreak by remember(prefs.autoStartBreak) { mutableStateOf(prefs.autoStartBreak) }
+    var autoFocus by remember(prefs.autoStartFocus) { mutableStateOf(prefs.autoStartFocus) }
 
     // 跟随番茄钟绑定到独立的 promptFollowPomodoro 字段，避免与独立提示音配置混淆
-    var followPomodoro by remember(ui.prefs.promptFollowPomodoro) {
-        mutableStateOf(ui.prefs.promptFollowPomodoro)
+    var followPomodoro by remember(prefs.promptFollowPomodoro) {
+        mutableStateOf(prefs.promptFollowPomodoro)
     }
 
     LaunchedEffect(followPomodoro) {
-        if (followPomodoro && !ui.prefs.randomPromptsNoticeSeen) {
+        if (followPomodoro && !prefs.randomPromptsNoticeSeen) {
             onNoticeSeen()
         }
     }
@@ -1285,7 +1350,7 @@ private fun TimerSettingsDialog(
             ) {
                 TonalSegmentedBar(
                     labels = TimerPreset.entries.map { it.label.substringBefore(' ') },
-                    selectedIndex = TimerPreset.entries.indexOf(ui.prefs.preset),
+                    selectedIndex = TimerPreset.entries.indexOf(prefs.preset),
                     onSelect = { idx -> onPreset(TimerPreset.entries[idx]) },
                     fillWidth = true,
                     modifier = Modifier.fillMaxWidth(),
@@ -1334,7 +1399,7 @@ private fun TimerSettingsDialog(
 
                     // 默认收起的 H2 10 格步进触感轻震行（与随机提示音实时同步）
                     CollapsibleHapticRow(
-                        intensity = ui.prefs.hapticIntensity,
+                        intensity = prefs.hapticIntensity,
                         onIntensityChange = onHapticIntensity,
                     )
                 }
@@ -1358,8 +1423,8 @@ private fun TimerSettingsDialog(
             TextButton(onClick = {
                 // 保存独立的跟随开关；开启时同步确保 randomPrompts.enabled = true
                 onFollowPomodoro(followPomodoro)
-                if (followPomodoro && !ui.prefs.randomPrompts.enabled) {
-                    onRandomPrompts(ui.prefs.randomPrompts.copy(enabled = true))
+                if (followPomodoro && !prefs.randomPrompts.enabled) {
+                    onRandomPrompts(prefs.randomPrompts.copy(enabled = true))
                 }
                 onSave(
                     focus,

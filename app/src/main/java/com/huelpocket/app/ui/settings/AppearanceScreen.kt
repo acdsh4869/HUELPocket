@@ -63,10 +63,17 @@ import com.huelpocket.app.ui.theme.clampWallpaperIntensity
 import com.huelpocket.app.ui.theme.rememberAppColorScheme
 import com.huelpocket.app.ui.widget.Widgets
 import com.huelpocket.glassui.GlassSegmentedControl
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 
 private val DARK_MODE_ORDER = listOf(DarkMode.LIGHT, DarkMode.DARK, DarkMode.SYSTEM)
@@ -84,29 +91,58 @@ class AppearanceViewModel : ViewModel() {
     private val _state = MutableStateFlow(UiPrefs())
     val state: StateFlow<UiPrefs> = _state.asStateFlow()
 
+    /** 串行化外观写入与防抖小组件刷新：拖动转盘跨越色珠时不在每颗色珠上触发全量 DB + RemoteViews IPC。 */
+    private var lastWriteJob: Job? = null
+    private var widgetRefreshJob: Job? = null
+    private var pendingWidgetRefresh: Boolean = false
+
     init {
         viewModelScope.launch { store.flow.collect { _state.value = it } }
     }
 
-    fun setColorPalette(palette: ColorPalette) {
-        viewModelScope.launch {
-            store.setColorPalette(palette)
-            refreshWidgets()
+    fun setColorPalette(palette: ColorPalette, deferWidgetRefresh: Boolean = false) {
+        pendingWidgetRefresh = true
+        widgetRefreshJob?.cancel()
+        val prev = lastWriteJob
+        lastWriteJob = viewModelScope.launch {
+            prev?.join()
+            withContext(NonCancellable) {
+                store.setColorPalette(palette)
+            }
         }
+        if (!deferWidgetRefresh) {
+            scheduleWidgetRefresh(WIDGET_REFRESH_DEBOUNCE_MS)
+        }
+    }
+
+    /** 转盘松手后立即排队一次小组件刷新（等待最近一次调色盘落盘完成后再刷）。 */
+    fun flushWidgetRefresh() {
+        if (!pendingWidgetRefresh) return
+        scheduleWidgetRefresh(WIDGET_REFRESH_SETTLE_MS)
     }
 
     fun setDynamicWallpaper(enabled: Boolean) {
-        viewModelScope.launch {
-            store.setDynamicWallpaper(enabled)
-            refreshWidgets()
+        pendingWidgetRefresh = true
+        val prev = lastWriteJob
+        lastWriteJob = viewModelScope.launch {
+            prev?.join()
+            withContext(NonCancellable) {
+                store.setDynamicWallpaper(enabled)
+            }
         }
+        scheduleWidgetRefresh(WIDGET_REFRESH_DEBOUNCE_MS)
     }
 
     fun setDarkMode(mode: DarkMode) {
-        viewModelScope.launch {
-            store.setDarkMode(mode)
-            refreshWidgets()
+        pendingWidgetRefresh = true
+        val prev = lastWriteJob
+        lastWriteJob = viewModelScope.launch {
+            prev?.join()
+            withContext(NonCancellable) {
+                store.setDarkMode(mode)
+            }
         }
+        scheduleWidgetRefresh(WIDGET_REFRESH_DEBOUNCE_MS)
     }
 
     fun setSerifHeadlines(enabled: Boolean) {
@@ -139,10 +175,37 @@ class AppearanceViewModel : ViewModel() {
         }
     }
 
+    private fun scheduleWidgetRefresh(delayMs: Long) {
+        widgetRefreshJob?.cancel()
+        widgetRefreshJob = viewModelScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            lastWriteJob?.join()
+            pendingWidgetRefresh = false
+            refreshWidgets()
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        if (pendingWidgetRefresh) {
+            pendingWidgetRefresh = false
+            val pendingWrite = lastWriteJob
+            CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+                pendingWrite?.join()
+                refreshWidgets()
+            }
+        }
+    }
+
     private suspend fun refreshWidgets() {
         AppGraph.appContextOrNull()?.let { ctx ->
             runCatching { Widgets.refreshAll(ctx) }
         }
+    }
+
+    private companion object {
+        const val WIDGET_REFRESH_DEBOUNCE_MS = 350L
+        const val WIDGET_REFRESH_SETTLE_MS = 120L
     }
 }
 
@@ -270,13 +333,14 @@ fun AppearanceScreen(
                         effectiveDark = effectiveDark,
                         dynamicWallpaperActive = isDynamic,
                         enabled = isResumed && !isDynamic,
-                        onSelectPalette = { palette ->
+                        onSelectPalette = { palette, fromDrag ->
                             if (!isResumed) return@PaletteOrbitWheel
                             if (prefs.colorPalette != palette) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                vm.setColorPalette(palette)
+                                vm.setColorPalette(palette, deferWidgetRefresh = fromDrag)
                             }
                         },
+                        onDragSettled = { vm.flushWidgetRefresh() },
                     )
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))

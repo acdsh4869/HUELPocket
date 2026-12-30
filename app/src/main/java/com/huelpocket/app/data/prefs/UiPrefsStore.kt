@@ -2,9 +2,11 @@ package com.huelpocket.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
@@ -13,8 +15,10 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.huelpocket.app.core.WeekSettings
 import com.huelpocket.app.core.WeekSource
 import com.huelpocket.app.core.WeekStartDay
+import java.io.IOException
 import java.time.LocalDate
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
@@ -354,7 +358,10 @@ data class UiPrefs(
         }
 }
 
-private val Context.uiPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "ui_prefs")
+private val Context.uiPrefsStore: DataStore<Preferences> by preferencesDataStore(
+    name = "ui_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /**
  * 冷启动主题镜像（同步 SharedPreferences）。
@@ -451,7 +458,11 @@ class UiPrefsStore(context: Context) {
         mirrorBootSnapshot(flow.first())
     }
 
-    val flow: Flow<UiPrefs> = store.data.map { p ->
+    private val safeData: Flow<Preferences> = store.data.catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+    }
+
+    val flow: Flow<UiPrefs> = safeData.map { p ->
         val (resolvedStyle, resolvedPalette) = resolveThemeSelection(
             rawStyle = p[KEY_THEME_STYLE],
             rawPalette = p[KEY_COLOR_PALETTE],
@@ -642,7 +653,7 @@ class UiPrefsStore(context: Context) {
      * 否则新学期会被上学期的旧值粘住。
      */
     suspend fun weekSettings(semesterId: Int): WeekSettings {
-        val p = store.data.first()
+        val p = safeData.first()
         return WeekSettings(
             weekOneStart = p[weekOneKey(semesterId)]?.let { LocalDate.ofEpochDay(it) },
             startDay = p[weekStartDayKey(semesterId)]
@@ -679,7 +690,7 @@ class UiPrefsStore(context: Context) {
      * 如果不清理，它会被新逻辑当成"用户已确认"，错误就永远留着。
      */
     suspend fun migrateLegacyWeekAnchor() {
-        val p = store.data.first()
+        val p = safeData.first()
         if (p[KEY_WEEK_SETTINGS_MIGRATED] == true) return
         store.edit { e ->
             e.remove(KEY_GMS_WEEK_ONE)

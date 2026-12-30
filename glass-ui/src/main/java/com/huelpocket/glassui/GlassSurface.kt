@@ -9,7 +9,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -85,18 +85,19 @@ internal fun GlassContainer(
         Box(
             Modifier
                 .matchParentSize()
-                .drawBehind {
-                    drawRect(material.staticTint)
-                    if (tint.isSpecified) drawRect(tint)
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0f to colors.sheen,
-                            0.55f to colors.sheen.copy(alpha = 0f),
-                        ),
+                .drawWithCache {
+                    val sheenBrush = Brush.verticalGradient(
+                        0f to colors.sheen,
+                        0.55f to colors.sheen.copy(alpha = 0f),
                     )
-                    val pressed = pressedProgress()
-                    if (pressed > 0f) {
-                        drawRect(colors.pressedOverlay.copy(alpha = colors.pressedOverlay.alpha * pressed))
+                    onDrawBehind {
+                        drawRect(material.staticTint)
+                        if (tint.isSpecified) drawRect(tint)
+                        drawRect(brush = sheenBrush)
+                        val pressed = pressedProgress()
+                        if (pressed > 0f) {
+                            drawRect(colors.pressedOverlay.copy(alpha = colors.pressedOverlay.alpha * pressed))
+                        }
                     }
                 },
         )

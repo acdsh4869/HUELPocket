@@ -3,19 +3,12 @@ package com.huelpocket.app.ui.today
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -39,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,6 +40,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,10 +49,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -246,12 +241,9 @@ internal fun FocusBentoRow(
 }
 
 /**
- * 两张卡共用的外壳：按压回弹 + 点按/长按 + 玻璃底。
- *
- * 单抽出来是因为交互（无水波纹的 combinedClickable、0.96f 弹簧缩放、长按震动）
- * 和卡片外壳在两张卡上必须**逐像素一致** —— 复制两份迟早会飘。
+ * 两张卡共用的外壳：直接复用 [GlassCard] 内建的点按/长按与按压回弹缩放，
+ * 不在外层再叠第二套 `MutableInteractionSource` / `animateFloatAsState` / `graphicsLayer`。
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BentoToolCard(
     onClick: () -> Unit,
@@ -261,34 +253,13 @@ private fun BentoToolCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioMediumBouncy,
-            stiffness = Spring.StiffnessMedium,
-        ),
-        label = "bentoPressScale",
-    )
-
     GlassCard(
-        modifier = modifier
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-            }
-            .combinedClickable(
-                interactionSource = interaction,
-                indication = null,
-                role = Role.Button,
-                onClick = onClick,
-                onLongClick = {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onLongClick()
-                },
-            ),
-        onClick = null,
+        modifier = modifier,
+        onClick = onClick,
+        onLongClick = {
+            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            onLongClick()
+        },
     ) {
         Box(Modifier.fillMaxSize()) {
             backdrop()
@@ -308,42 +279,51 @@ private fun BentoToolCard(
 private fun BoxScope.PomodoroLiquidBackdrop(timer: TimerUi) {
     val active = !timer.idle
     val targetProgress = if (active) timer.progress.coerceIn(0f, 1f) else 0f
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = tween(durationMillis = 500, easing = FastOutSlowInEasing),
         label = "pomoLiquidProgress",
     )
-    val fillAlpha by animateFloatAsState(
+    val fillAlphaState = animateFloatAsState(
         targetValue = if (active) 1f else 0f,
         animationSpec = tween(durationMillis = 280),
         label = "pomoLiquidAlpha",
     )
     val primary = MaterialTheme.colorScheme.primary
 
-    Canvas(Modifier.matchParentSize()) {
-        if (fillAlpha <= 0.005f) return@Canvas
-        val fillW = size.width * animatedProgress.coerceAtLeast(if (active) 0.04f else 0f)
-        if (fillW <= 0f) return@Canvas
-        drawRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(
-                    primary.copy(alpha = 0.06f * fillAlpha),
-                    primary.copy(alpha = 0.10f * fillAlpha),
-                    primary.copy(alpha = 0.14f * fillAlpha),
-                ),
-                startX = 0f,
-                endX = fillW,
-            ),
-            size = Size(width = fillW, height = size.height),
-        )
-        val strokeW = 1.5.dp.toPx()
-        drawLine(
-            color = primary.copy(alpha = 0.28f * fillAlpha),
-            start = Offset(x = fillW - strokeW / 2f, y = 0f),
-            end = Offset(x = fillW - strokeW / 2f, y = size.height),
-            strokeWidth = strokeW,
-        )
-    }
+    Spacer(
+        Modifier
+            .matchParentSize()
+            .drawWithCache {
+                val liquidBrush = Brush.horizontalGradient(
+                    colors = listOf(
+                        primary.copy(alpha = 0.06f),
+                        primary.copy(alpha = 0.10f),
+                        primary.copy(alpha = 0.14f),
+                    ),
+                    startX = 0f,
+                    endX = size.width.coerceAtLeast(1f),
+                )
+                val strokeW = 1.5.dp.toPx()
+                val halfStroke = strokeW / 2f
+                onDrawBehind {
+                    val fillAlpha = fillAlphaState.value
+                    if (fillAlpha <= 0.005f) return@onDrawBehind
+                    val fraction = animatedProgressState.value.coerceAtLeast(if (active) 0.04f else 0f)
+                    val fillW = size.width * fraction
+                    if (fillW <= 0f) return@onDrawBehind
+                    scale(scaleX = fraction, scaleY = 1f, pivot = Offset.Zero) {
+                        drawRect(brush = liquidBrush, alpha = fillAlpha)
+                    }
+                    drawLine(
+                        color = primary.copy(alpha = 0.28f * fillAlpha),
+                        start = Offset(x = fillW - halfStroke, y = 0f),
+                        end = Offset(x = fillW - halfStroke, y = size.height),
+                        strokeWidth = strokeW,
+                    )
+                }
+            },
+    )
 }
 
 /** 左卡前景：图标徽标 + 呼吸状态点 + 标题/副标题。 */
@@ -351,7 +331,7 @@ private fun BoxScope.PomodoroLiquidBackdrop(timer: TimerUi) {
 private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
     PomodoroDialWatermark()
     val primary = MaterialTheme.colorScheme.primary
-    val liveDotAlpha = liveDotAlpha(active = !timer.idle)
+    val liveDotAlphaState = rememberLiveDotAlpha(active = !timer.idle, paused = timer.paused)
 
     Column(
         modifier = Modifier
@@ -381,8 +361,9 @@ private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
             Box(
                 modifier = Modifier
                     .size(UiTokens.Spacing.Sm)
+                    .graphicsLayer { alpha = liveDotAlphaState.value.coerceIn(0f, 1f) }
                     .clip(CircleShape)
-                    .background(primary.copy(alpha = liveDotAlpha.coerceIn(0f, 1f))),
+                    .background(primary),
             )
         }
 
@@ -413,86 +394,98 @@ private fun BoxScope.PomodoroCardFace(timer: TimerUi, subtitle: String) {
 @Composable
 private fun BoxScope.PomodoroDialWatermark() {
     val wmColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
-    Canvas(
+    Spacer(
         modifier = Modifier
             .align(Alignment.BottomEnd)
-            .size(96.dp),
-    ) {
-        val cx = size.width * 0.68f
-        val cy = size.height * 0.68f
-        val minDim = size.minDimension
-        val center = Offset(cx, cy)
-
-        // 外圈虚线表盘
-        drawCircle(
-            color = wmColor,
-            radius = minDim * 0.46f,
-            center = center,
-            style = Stroke(
-                width = 2.5.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(
-                    floatArrayOf(4.dp.toPx(), 6.dp.toPx()),
-                ),
-            ),
-        )
-        // 内圈细线
-        drawCircle(
-            color = wmColor,
-            radius = minDim * 0.33f,
-            center = center,
-            style = Stroke(width = 1.5.dp.toPx()),
-        )
-        // 两根指针：时针指向右上，分针竖直向上
-        drawLine(
-            color = wmColor,
-            start = center,
-            end = Offset(cx + minDim * 0.20f, cy - minDim * 0.18f),
-            strokeWidth = 2.5.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-        drawLine(
-            color = wmColor,
-            start = center,
-            end = Offset(cx, cy - minDim * 0.30f),
-            strokeWidth = 2.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-    }
+            .size(96.dp)
+            .drawWithCache {
+                val cx = size.width * 0.68f
+                val cy = size.height * 0.68f
+                val minDim = size.minDimension
+                val center = Offset(cx, cy)
+                val outerRadius = minDim * 0.46f
+                val innerRadius = minDim * 0.33f
+                val outerStroke = Stroke(
+                    width = 2.5.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(4.dp.toPx(), 6.dp.toPx()),
+                    ),
+                )
+                val innerStroke = Stroke(width = 1.5.dp.toPx())
+                val hourEnd = Offset(cx + minDim * 0.20f, cy - minDim * 0.18f)
+                val hourStrokeW = 2.5.dp.toPx()
+                val minuteEnd = Offset(cx, cy - minDim * 0.30f)
+                val minuteStrokeW = 2.dp.toPx()
+                onDrawBehind {
+                    drawCircle(
+                        color = wmColor,
+                        radius = outerRadius,
+                        center = center,
+                        style = outerStroke,
+                    )
+                    drawCircle(
+                        color = wmColor,
+                        radius = innerRadius,
+                        center = center,
+                        style = innerStroke,
+                    )
+                    drawLine(
+                        color = wmColor,
+                        start = center,
+                        end = hourEnd,
+                        strokeWidth = hourStrokeW,
+                        cap = StrokeCap.Round,
+                    )
+                    drawLine(
+                        color = wmColor,
+                        start = center,
+                        end = minuteEnd,
+                        strokeWidth = minuteStrokeW,
+                        cap = StrokeCap.Round,
+                    )
+                }
+            },
+    )
 }
 
 // ── 右卡：随机提示音 ──────────────────────────────────────────────────
+
+private val PROMPT_WATERMARK_RATIOS = floatArrayOf(0.46f, 0.78f, 0.58f, 0.90f, 0.54f)
 
 /** 5% 几何水印：五根错落的提示条，对应"随机间隔、随时来一声"这件事本身。 */
 @Composable
 private fun BoxScope.PromptBarsWatermark() {
     val wmColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.05f)
-    Canvas(
+    Spacer(
         modifier = Modifier
             .align(Alignment.BottomEnd)
             .padding(end = UiTokens.Spacing.Sm, bottom = UiTokens.Spacing.Sm)
-            .size(width = 80.dp, height = 52.dp),
-    ) {
-        val ratios = listOf(0.46f, 0.78f, 0.58f, 0.90f, 0.54f)
-        val barW = size.width / (ratios.size * 2f - 1f)
-        val gap = barW
-        ratios.forEachIndexed { index, ratio ->
-            val h = size.height * ratio
-            val left = index * (barW + gap)
-            drawRoundRect(
-                color = wmColor,
-                topLeft = Offset(left, size.height - h),
-                size = Size(barW, h),
-                cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-            )
-        }
-    }
+            .size(width = 80.dp, height = 52.dp)
+            .drawWithCache {
+                val barW = size.width / (PROMPT_WATERMARK_RATIOS.size * 2f - 1f)
+                val gap = barW
+                val corner = CornerRadius(barW / 2f, barW / 2f)
+                onDrawBehind {
+                    for (index in PROMPT_WATERMARK_RATIOS.indices) {
+                        val h = size.height * PROMPT_WATERMARK_RATIOS[index]
+                        val left = index * (barW + gap)
+                        drawRoundRect(
+                            color = wmColor,
+                            topLeft = Offset(left, size.height - h),
+                            size = Size(barW, h),
+                            cornerRadius = corner,
+                        )
+                    }
+                }
+            },
+    )
 }
 
 /** 右卡前景：呼吸光环 + 徽标 + 状态点 + 标题/副标题。 */
 @Composable
 private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
     val primary = MaterialTheme.colorScheme.primary
-    val promptDotAlpha = liveDotAlpha(active = standalone.active)
+    val promptDotAlphaState = rememberLiveDotAlpha(active = standalone.active, paused = standalone.paused)
 
     Column(
         modifier = Modifier
@@ -533,8 +526,9 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
             Box(
                 modifier = Modifier
                     .size(UiTokens.Spacing.Sm)
+                    .graphicsLayer { alpha = promptDotAlphaState.value.coerceIn(0f, 1f) }
                     .clip(CircleShape)
-                    .background(primary.copy(alpha = promptDotAlpha.coerceIn(0f, 1f))),
+                    .background(primary),
             )
         }
 
@@ -565,7 +559,7 @@ private fun BoxScope.PromptCardFace(standalone: StandaloneUi) {
 @Composable
 private fun BreathingRippleRing(color: Color, modifier: Modifier = Modifier) {
     val transition = rememberInfiniteTransition(label = "promptBreathing")
-    val t by transition.animateFloat(
+    val tState = transition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
@@ -574,34 +568,50 @@ private fun BreathingRippleRing(color: Color, modifier: Modifier = Modifier) {
         ),
         label = "promptBreathingT",
     )
-    Canvas(modifier) {
-        val base = size.minDimension / 2f
-        val stroke = 1.5.dp.toPx()
-        listOf(0f, 0.5f).forEach { offset ->
-            val eased = (t + offset) % 1f
-            val scale = 0.95f + eased * 0.80f
-            val alpha = ((1f - eased) * 0.45f).coerceIn(0f, 1f)
-            drawCircle(
-                color = color.copy(alpha = alpha),
-                radius = base * scale,
-                style = Stroke(width = stroke),
-            )
-        }
-    }
+    Spacer(
+        modifier.drawWithCache {
+            val base = size.minDimension / 2f
+            val ringStroke = Stroke(width = 1.5.dp.toPx())
+            onDrawBehind {
+                val t = tState.value
+                val eased1 = t % 1f
+                drawCircle(
+                    color = color.copy(alpha = ((1f - eased1) * 0.45f).coerceIn(0f, 1f)),
+                    radius = base * (0.95f + eased1 * 0.80f),
+                    style = ringStroke,
+                )
+                val eased2 = (t + 0.5f) % 1f
+                drawCircle(
+                    color = color.copy(alpha = ((1f - eased2) * 0.45f).coerceIn(0f, 1f)),
+                    radius = base * (0.95f + eased2 * 0.80f),
+                    style = ringStroke,
+                )
+            }
+        },
+    )
+}
+
+private val ZeroDotAlpha: State<Float> = object : State<Float> {
+    override val value: Float = 0f
+}
+
+private val PausedDotAlpha: State<Float> = object : State<Float> {
+    override val value: Float = 0.55f
 }
 
 /**
- * 状态点亮度：空闲时完全隐藏（0），跑起来缓慢呼吸。
+ * 状态点亮度：空闲时完全隐藏（0），暂停时静默常亮（0.55），仅真正运行中才缓慢呼吸。
  *
- * 只改透明度不改尺寸 —— 点的大小变了会让标题跟着上下跳。
- * 空闲时**不启动**无限动画：静止的卡片不该每秒重组一次。
+ * 返回 [State] 由调用方在 `graphicsLayer` 读取，呼吸动画期间零重组；
+ * 空闲与暂停态均不启动无限动画。
  */
 @Composable
-private fun liveDotAlpha(active: Boolean): Float {
-    if (!active) return 0f
+private fun rememberLiveDotAlpha(active: Boolean, paused: Boolean): State<Float> {
+    if (!active) return ZeroDotAlpha
+    if (paused) return PausedDotAlpha
     val transition = rememberInfiniteTransition(label = "bentoLiveDot")
-    val pulse by transition.animateFloat(
-        initialValue = 0f,
+    return transition.animateFloat(
+        initialValue = 0.55f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
@@ -609,5 +619,4 @@ private fun liveDotAlpha(active: Boolean): Float {
         ),
         label = "bentoLiveDotPulse",
     )
-    return 0.55f + pulse * 0.45f
 }

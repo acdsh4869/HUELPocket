@@ -2,6 +2,7 @@ package com.huelpocket.app.data.auth
 
 import com.huelpocket.app.core.AppError
 import com.huelpocket.app.core.crypto.Crypto
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -17,6 +18,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
 import java.math.BigInteger
+import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.interfaces.RSAPublicKey
 import java.security.spec.RSAPublicKeySpec
@@ -94,14 +96,15 @@ class ZhengFangClient(
                 .get()
                 .build()
 
-            val response = execute(request)
-            val html = response.body?.string().orEmpty()
-
-            // 提取 JSESSIONID
-            response.headers("Set-Cookie").forEach { cookie ->
-                if (cookie.startsWith("JSESSIONID=")) {
-                    jsessionId = cookie.substringBefore(";").substringAfter("JSESSIONID=")
+            val html = execute(request).use { response ->
+                // 提取 JSESSIONID（大小写不敏感）
+                response.headers("Set-Cookie").forEach { cookie ->
+                    if (cookie.startsWith("JSESSIONID=", ignoreCase = true)) {
+                        val value = cookie.substringBefore(";").substringAfter("=", "").trim()
+                        if (value.isNotBlank()) jsessionId = value
+                    }
                 }
+                response.body?.string().orEmpty()
             }
             // HUEL 的 RSA 公钥随会话变化（2026-10-28 两个独立会话实测不同）。
             // GET 登录页已经建立新会话，必须丢弃旧会话公钥，否则后续登录会用旧公钥加密，
@@ -134,14 +137,15 @@ class ZhengFangClient(
      */
     private suspend fun ensurePublicKeyLocked(): RSAPublicKey = publicKey ?: withContext(Dispatchers.IO) {
         val url = "$BASE_URL/xtgl/login_getPublicKey.html?time=${System.currentTimeMillis()}"
+        val sid = jsessionId?.takeIf { it.isNotBlank() }
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", UA)
-            .header("Cookie", "JSESSIONID=$jsessionId")
+            .apply { if (sid != null) header("Cookie", "JSESSIONID=$sid") }
             .get()
             .build()
 
-        val body = execute(request).body?.string().orEmpty()
+        val body = execute(request).use { it.body?.string().orEmpty() }
         val keyResponse = try {
             json.decodeFromString<PublicKeyResponse>(body)
         } catch (e: Exception) {
@@ -149,15 +153,21 @@ class ZhengFangClient(
         }
 
         // HUEL 的公钥是 base64 编码，需要解码后构造 RSA 公钥
-        val modulusBytes = Base64.getDecoder().decode(keyResponse.modulus)
-        val exponentBytes = Base64.getDecoder().decode(keyResponse.exponent)
+        val key = try {
+            val modulusBytes = Base64.getDecoder().decode(keyResponse.modulus)
+            val exponentBytes = Base64.getDecoder().decode(keyResponse.exponent)
 
-        val modulus = BigInteger(1, modulusBytes)
-        val exponent = BigInteger(1, exponentBytes)
+            val modulus = BigInteger(1, modulusBytes)
+            val exponent = BigInteger(1, exponentBytes)
 
-        val keySpec = RSAPublicKeySpec(modulus, exponent)
-        val keyFactory = KeyFactory.getInstance("RSA")
-        val key = keyFactory.generatePublic(keySpec) as RSAPublicKey
+            val keySpec = RSAPublicKeySpec(modulus, exponent)
+            val keyFactory = KeyFactory.getInstance("RSA")
+            keyFactory.generatePublic(keySpec) as RSAPublicKey
+        } catch (e: IllegalArgumentException) {
+            throw AppError.Parse("RSA 公钥解码失败", e)
+        } catch (e: GeneralSecurityException) {
+            throw AppError.Parse("RSA 公钥构造失败", e)
+        }
 
         publicKey = key
         key
@@ -169,15 +179,17 @@ class ZhengFangClient(
     suspend fun fetchCaptcha(): ByteArray = sessionMutex.withLock {
         withContext(Dispatchers.IO) {
             val url = "$BASE_URL/kaptcha?time=${System.currentTimeMillis()}"
+            val sid = jsessionId?.takeIf { it.isNotBlank() }
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", UA)
-                .header("Cookie", "JSESSIONID=$jsessionId")
+                .apply { if (sid != null) header("Cookie", "JSESSIONID=$sid") }
                 .get()
                 .build()
 
-            execute(request).body?.bytes()
-                ?: throw AppError.Network("获取验证码失败")
+            execute(request).use { resp ->
+                resp.body?.bytes() ?: throw AppError.Network("获取验证码失败")
+            }
         }
     }
 
@@ -194,10 +206,16 @@ class ZhengFangClient(
             val key = ensurePublicKeyLocked()
 
             // RSA 加密密码
-            val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
-            cipher.init(Cipher.ENCRYPT_MODE, key)
-            val encryptedPassword = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
-            val mm = Base64.getEncoder().encodeToString(encryptedPassword)
+            val mm = try {
+                val cipher = Cipher.getInstance("RSA/ECB/PKCS1Padding")
+                cipher.init(Cipher.ENCRYPT_MODE, key)
+                val encryptedPassword = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
+                Base64.getEncoder().encodeToString(encryptedPassword)
+            } catch (e: IllegalArgumentException) {
+                throw AppError.Parse("密码加密失败", e)
+            } catch (e: GeneralSecurityException) {
+                throw AppError.Parse("密码加密失败", e)
+            }
 
             val url = "$BASE_URL/xtgl/login_slogin.html?time=${System.currentTimeMillis()}"
             // 必须用 FormBody 做 URL 编码：mm 是 base64，含 '+'；
@@ -212,10 +230,11 @@ class ZhengFangClient(
                 .apply { if (captcha != null) add("yzm", captcha) }
                 .build()
 
+            val sid = jsessionId?.takeIf { it.isNotBlank() }
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", UA)
-                .header("Cookie", "JSESSIONID=$jsessionId")
+                .apply { if (sid != null) header("Cookie", "JSESSIONID=$sid") }
                 .header("Referer", "$BASE_URL/xtgl/login_slogin.html")
                 .post(formBody)
                 .build()
@@ -325,6 +344,8 @@ class ZhengFangClient(
                     }
                 }
                 false
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: Exception) {
                 false
             }
@@ -373,11 +394,12 @@ class ZhengFangClient(
             android.util.Log.i(TAG, "登录跳转: ${safeNext.encodedPath}")
 
             response.close()
+            val sid = jsessionId?.takeIf { it.isNotBlank() }
             response = execute(
                 Request.Builder()
                     .url(safeNext)
                     .header("User-Agent", UA)
-                    .header("Cookie", "JSESSIONID=$jsessionId")
+                    .apply { if (sid != null) header("Cookie", "JSESSIONID=$sid") }
                     .header("Referer", "$BASE_URL/xtgl/login_slogin.html")
                     .get()
                     .build(),

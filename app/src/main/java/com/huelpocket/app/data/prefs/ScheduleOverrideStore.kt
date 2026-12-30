@@ -2,19 +2,25 @@ package com.huelpocket.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
-private val Context.scheduleOverrideDataStore: DataStore<Preferences> by
-    preferencesDataStore(name = "schedule_overrides")
+private val Context.scheduleOverrideDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "schedule_overrides",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** 调课覆盖的作用范围 */
 @Serializable
@@ -83,10 +89,14 @@ class ScheduleOverrideStore(context: Context) {
 
     private val store = context.applicationContext.scheduleOverrideDataStore
 
-    /** 全部覆盖（实时流）；JSON 损坏时回落空列表 */
-    val flow: Flow<List<ScheduleOverride>> = store.data.map { prefs -> decodeOverrides(prefs[KEY]) }
+    /** 全部覆盖（实时流）；JSON 损坏或 IO 异常时回落空列表 */
+    val flow: Flow<List<ScheduleOverride>> = store.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { prefs -> decodeOverrides(prefs[KEY]) }
 
-    suspend fun all(): List<ScheduleOverride> = decodeOverrides(store.data.first()[KEY])
+    suspend fun all(): List<ScheduleOverride> = flow.first()
 
     suspend fun bySemester(semesterId: Int): List<ScheduleOverride> =
         all().filter { it.semesterId == semesterId }

@@ -1,7 +1,6 @@
 package com.huelpocket.app.ui.web
 
 import android.annotation.SuppressLint
-import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.webkit.CookieManager
@@ -21,21 +20,15 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -54,20 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.OpenInNew
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material3.Icon
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.life.safeToast
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
-import com.huelpocket.glassui.GlassIconButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -105,6 +92,64 @@ private val WEBVIEW_INTERNAL_SCHEMES = setOf(
 
 /** 云闪付系协议（银联在线收银台会按渠道下发不同 scheme） */
 private val UNIONPAY_SCHEMES = setOf("upwrp", "unionpay", "cloudpay", "uppaywallet")
+
+private const val CARD_TRUSTED_HOST = "yktwx2.huel.edu.cn"
+
+private data class ParsedStrictHttpsUri(
+    val host: String,
+    val path: String,
+    val fragment: String,
+)
+
+/**
+ * 严格解析 HTTPS URL（优先 Android `Uri.parse`，JVM 单测环境安全回退 `java.net.URI`）。
+ * 拒绝非 `https` 协议、拒绝 `user@host` 与反斜杠权威段混淆，防止子串匹配绕过导致 token 注入/泄露。
+ */
+private fun parseStrictHttpsUri(rawUrl: String?): ParsedStrictHttpsUri? {
+    val trimmed = rawUrl?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val androidUri = try {
+        Uri.parse(trimmed)
+    } catch (_: RuntimeException) {
+        null
+    }
+    if (androidUri != null) {
+        if (!androidUri.scheme.equals("https", ignoreCase = true)) return null
+        if (!androidUri.userInfo.isNullOrEmpty()) return null
+        val authority = androidUri.encodedAuthority.orEmpty()
+        if (authority.contains('\\') || authority.contains('@')) return null
+        val host = androidUri.host?.takeIf { it.isNotBlank() } ?: return null
+        return ParsedStrictHttpsUri(
+            host = host,
+            path = androidUri.path.orEmpty(),
+            fragment = androidUri.fragment.orEmpty(),
+        )
+    }
+    val jvmUri = runCatching { java.net.URI(trimmed) }.getOrNull() ?: return null
+    if (!jvmUri.scheme.equals("https", ignoreCase = true)) return null
+    if (!jvmUri.userInfo.isNullOrEmpty()) return null
+    val rawAuthority = jvmUri.rawAuthority.orEmpty()
+    if (rawAuthority.contains('\\') || rawAuthority.contains('@')) return null
+    val host = jvmUri.host?.takeIf { it.isNotBlank() } ?: return null
+    return ParsedStrictHttpsUri(
+        host = host,
+        path = jvmUri.path.orEmpty(),
+        fragment = jvmUri.fragment.orEmpty(),
+    )
+}
+
+/** 严格校验是否为新中新官方 HTTPS 域名（`https://yktwx2.huel.edu.cn/...`） */
+internal fun isCardTrustedUrl(url: String?): Boolean {
+    val parsed = parseStrictHttpsUri(url) ?: return false
+    return parsed.host.equals(CARD_TRUSTED_HOST, ignoreCase = true)
+}
+
+/** 严格校验是否为新中新官方 HTTPS 登录页（`https://yktwx2.huel.edu.cn/plat/login...`） */
+internal fun isCardLoginUrl(url: String?): Boolean {
+    val parsed = parseStrictHttpsUri(url) ?: return false
+    if (!parsed.host.equals(CARD_TRUSTED_HOST, ignoreCase = true)) return false
+    return parsed.path.contains("/plat/login", ignoreCase = true) ||
+        parsed.fragment.contains("/plat/login", ignoreCase = true)
+}
 
 /**
  * 把一次导航请求归类为 [WebUrlAction]。
@@ -195,6 +240,7 @@ internal fun resolveWebFailureCopy(
  * 判定口径——页面 URL 的 host 含任一 marker 且不是登录页本身，即视为「登录完成落地」；
  * 落地后仍未到达目标（含个人中心等默认页）就显式 loadUrl(target)，最多尝试 2 次防死循环。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun EmbeddedWebViewScreen(
@@ -207,6 +253,8 @@ fun EmbeddedWebViewScreen(
     onPageFinished: ((title: String?, url: String?) -> Unit)? = null,
     /** 外部递增此值时强制重新加载初始 [url]（如会话失效后重走 CAS 登录） */
     externalRestartKey: Int = 0,
+    /** 每次新进入该页面是否强制重新请求 [url]（扫码占座等扫同一码必须重新提交的场景用 true） */
+    alwaysReloadOnEnter: Boolean = false,
     /**
      * 登录后定向跳转的「仍未到达」特征：跳过目标后若仍落在这些 URL 上
      * （个人中心 / 登录页等），自动再跳一次目标页；总跳转上限 2 次防死循环。
@@ -229,6 +277,11 @@ fun EmbeddedWebViewScreen(
     showOpenInBrowserAction: Boolean = true,
     /** 是否放行未知自定义 scheme 拉起外部 App（校园缴费等多渠道收银台用 true） */
     allowExternalPaymentSchemes: Boolean = false,
+    /**
+     * 宿主自定义 URL 拦截钩子（例如图书馆超星 `/api/wx/front/apps/reserve/scanner` 原生扫码签到）。
+     * 返回 `true` 表示宿主已接管该导航，WebView 不再加载；宿主完成原生操作后可调用 `loadUrl` 回载回调地址。
+     */
+    onInterceptUrl: ((url: String, loadUrl: (String) -> Unit) -> Boolean)? = null,
 ) {
     // 全屏内嵌 WebView 期间隐藏底部悬浮 Dock，释放内容与键盘空间
     HideBottomDockWhileActive()
@@ -246,6 +299,7 @@ fun EmbeddedWebViewScreen(
     val currentLandingUrlMarkers by rememberUpdatedState(landingUrlMarkers)
     val currentRejumpUrlMarkers by rememberUpdatedState(rejumpUrlMarkers)
     val currentAllowExternalPaymentSchemes by rememberUpdatedState(allowExternalPaymentSchemes)
+    val currentOnInterceptUrl by rememberUpdatedState(onInterceptUrl)
 
     var canGoBack by remember(resolvedPoolKey) { mutableStateOf(false) }
     var mainFrameFailed by remember(resolvedPoolKey) { mutableStateOf(false) }
@@ -273,8 +327,16 @@ fun EmbeddedWebViewScreen(
     val probePaused = remember(resolvedPoolKey) { booleanArrayOf(false) }
     // [0]=当前运行中的可取消白屏探测协程（离开页面 / ON_PAUSE / 重试时自动取消，无 Handler 泄漏）
     val blankProbeJob = remember(resolvedPoolKey) { arrayOfNulls<Job>(1) }
-    // 重定向循环检测：同 URL 连续 onPageFinished ≥3 次 = 循环 → 失败卡（重试/重启时清空）
-    val finishCounts = remember(resolvedPoolKey) { HashMap<String, Int>() }
+    // 真正的连续高频重定向死循环检测器（6s 内连续同一 URL ≥4 次才触发，正常往返浏览零误判）
+    val redirectLoopDetector = remember(resolvedPoolKey) { RedirectLoopDetector() }
+    // POST 表单页回退偶发 ERR_CACHE_MISS：自动刷新恢复一次（防死循环）
+    val cacheMissRetried = remember(resolvedPoolKey) { booleanArrayOf(false) }
+    // 当前正在加载的主帧 URL（用于过滤被返回/新跳转打断后的旧请求延迟错误）
+    val activeLoadingUrl = remember(resolvedPoolKey) { arrayOfNulls<String>(1) }
+    // 刚通过「返回」主动离开的 URL：延迟到达的该页错误一律忽略，避免覆盖已回退到的上一页
+    val abandonedUrl = remember(resolvedPoolKey) { arrayOfNulls<String>(1) }
+    // alwaysReloadOnEnter 仅在本次进入时触发一次强刷，避免重组重复加载
+    val enterReloadConsumed = remember(url, resolvedPoolKey) { booleanArrayOf(false) }
     // 加载进度（100 = 完成；复用已有页面时在 obtain 后立即同步为 webView.progress）；白屏探测
     var loadProgress by remember(resolvedPoolKey, poolGeneration) { mutableIntStateOf(0) }
     var blankDetected by remember(resolvedPoolKey) { mutableStateOf(false) }
@@ -289,7 +351,13 @@ fun EmbeddedWebViewScreen(
     LaunchedEffect(autofillSite) {
         autofillDismissed = false
         autofillCreds = if (autofillSite != null) {
-            runCatching { loadAutofillCredentialsFor(autofillSite) }.getOrNull()
+            try {
+                loadAutofillCredentialsFor(autofillSite)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                null
+            }
         } else {
             null
         }
@@ -301,61 +369,84 @@ fun EmbeddedWebViewScreen(
         loadAttempt++
     }
 
-    fun triggerReload() {
-        finishCounts.clear()
+    fun clearErrorStates() {
         httpErrorStatus = null
         mainFrameFailed = false
         blankDetected = false
         loadTimedOut = false
+        blankProbeJob[0]?.cancel()
+        blankProbeJob[0] = null
+    }
+
+    fun triggerReload() {
+        redirectLoopDetector.reset()
+        cacheMissRetried[0] = false
+        clearErrorStates()
         bridgeInFlight = false
         reloadKey++
     }
 
     // 白屏探测（两层）：
-    // A. SPA（#app）挂载点存在但 innerHTML 为空 = 只渲染壳；
-    // B. 兜底泛化：body 文本 <10 字符且无任何可交互元素（input/button/a 全零）
-    //    ——覆盖无 #app 结构的页面（电费等子应用页），任何结构都逃不过这层。
-    // 返回 '1' = 有内容；'0' = 白屏；'2' = 结构不适用（传统多页站，不判定）。
+    // A. SPA（#app / #root）挂载点存在且子节点与文本皆空 = 只渲染了空壳；
+    // B. 兜底泛化：body 文本 <10 字符且无任何可交互/视觉/内嵌帧/加载动画元素，且页面无有效渲染高度。
     val probeBlankJs = """
         (function(){
-            var app = document.querySelector('#app');
-            if (app && (!app.innerHTML || app.innerHTML.trim().length === 0)) return '0';
+            var root = document.querySelector('#app') || document.querySelector('#root');
+            if (root) {
+                var rHtml = (root.innerHTML || '').trim();
+                if (rHtml.length === 0 && root.children.length === 0) return '0';
+            }
             var txt = (document.body && document.body.innerText || '').trim();
             if (txt.length < 10) {
-                // 等待类文案不算白屏：官方「支付结果 · 请稍候...」等轮询页文字少但合法
-                if (/请稍候|加载中|loading|等待|正在/i.test(txt)) return '1';
-                // 有可交互元素或有视觉元素（img/svg 图标）也不算白屏
-                var n = document.querySelectorAll('input,button,a,img,svg').length;
-                if (n === 0) return '0';
+                // 等待类文案或 CSS 加载动画不算白屏（支付结果轮询页 / Vant loading 等）
+                if (/请稍候|加载中|loading|等待|正在|跳转/i.test(txt)) return '1';
+                var n = document.querySelectorAll(
+                    'input,button,a,img,svg,iframe,canvas,video,form,[role="button"],[class*="load" i],[class*="spin" i]'
+                ).length;
+                if (n === 0 && (!document.body || document.body.scrollHeight < 120)) return '0';
             }
             return '1';
         })()
     """.trimIndent()
 
     /**
-     * 白屏探测（可取消协程轮询版）：onPageFinished 后 1.2s 起，每 1.5s 一次，最多持续 15s。
-     * 离开页面或退后台（ON_PAUSE）时立刻取消协程，避免 Handler 泄漏与后台无限空转。
+     * 白屏探测（可取消协程轮询 + 自动恢复）：
+     * - 认证/支付/OAuth 中转壳页（如 wx.tenpay.com、alipay、CAS、wechatAuth）跳过探测，绝不误报；
+     * - onPageFinished 后 1.5s 起每 1.5s 探测一次，需连续 4 次为空（约 6 秒）且加载已完成才判白屏；
+     * - 即使已判白屏，仍继续低频复查至 24s：慢网 SPA 随后渲染出来时自动撤掉错误卡，不再把用户锁死。
      */
     fun scheduleBlankProbe(view: WebView) {
         blankProbeJob[0]?.cancel()
+        if (isTransientTransitUrl(view.url)) {
+            blankDetected = false
+            return
+        }
         blankProbeJob[0] = scope.launch {
             var emptyStreak = 0
             val startAt = System.currentTimeMillis()
-            delay(1_200L)
+            delay(1_500L)
             while (isActive) {
-                if (view.url == null) return@launch
-                if (System.currentTimeMillis() - startAt > 15_000L) return@launch
+                val curUrl = view.url
+                if (curUrl == null || isTransientTransitUrl(curUrl)) {
+                    blankDetected = false
+                    return@launch
+                }
+                if (System.currentTimeMillis() - startAt > 24_000L) return@launch
                 if (probePaused[0]) {
                     delay(1_500L)
                     continue
                 }
-                val result = runCatching {
+                val result = try {
                     suspendCancellableCoroutine<String?> { cont ->
                         view.evaluateJavascript(probeBlankJs) { r ->
                             if (cont.isActive) cont.resume(r)
                         }
                     }
-                }.getOrNull()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Throwable) {
+                    null
+                }
                 when (result?.trim()?.removeSurrounding("\"")) {
                     "1" -> {
                         blankDetected = false
@@ -363,15 +454,14 @@ fun EmbeddedWebViewScreen(
                     }
                     "0" -> {
                         emptyStreak++
-                        // 连续两次空 且 加载进度已满 → 判白屏
-                        if (emptyStreak >= 2 && loadProgress >= 100) {
+                        // 连续 4 次空（~6s）且加载已结束 → 判白屏，但不退出协程以便慢页后续自动恢复
+                        if (emptyStreak >= 4 && loadProgress >= 100 && !loadActive) {
                             blankDetected = true
                             pageVisualReady = true
-                            return@launch
                         }
                     }
                 }
-                delay(1_500L)
+                delay(if (blankDetected) 2_000L else 1_500L)
             }
         }
     }
@@ -387,6 +477,7 @@ fun EmbeddedWebViewScreen(
      */
     fun readAndAdoptToken(view: WebView) {
         val bridge = currentSessionBridge ?: return
+        if (!isCardTrustedUrl(view.url)) return
         view.evaluateJavascript(bridge.readTokenJs) { r ->
             val token = r?.trim()?.removeSurrounding("\"")
                 ?.takeIf { it.isNotBlank() && it != "null" }
@@ -430,104 +521,71 @@ fun EmbeddedWebViewScreen(
             settings.domStorageEnabled = true
             // 复用池里已有页面时直接同步真实加载进度，避免 loadProgress=0 导致 15s 误判超时
             loadProgress = if (this.url != null) this.progress else 0
-            // 同 URL 复用秒出（不闪遮罩）；换 URL 或首开先遮罩掩盖旧帧/白底
-            pageVisualReady = this.url != null &&
+            // 同 URL 复用秒出（不闪遮罩）；换 URL 或首开或强制重载先遮罩掩盖旧帧/白底
+            pageVisualReady = !alwaysReloadOnEnter &&
+                this.url != null &&
                 EmbeddedWebViewPool.lastInitialUrl(resolvedPoolKey) == url &&
                 this.progress >= 80
-            canGoBack = this.canGoBack()
+            canGoBack = hasNavigableWebBack(this)
+            setDownloadListener { dlUrl, userAgent, contentDisposition, mimeType, _ ->
+                enqueueWebDownload(context, dlUrl, userAgent, contentDisposition, mimeType)
+            }
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, startUrl: String?, favicon: Bitmap?) {
-                    markLoadStarted()
+                    // 兜底拦截服务端 302 跳转直达原生接管地址（如超星微信扫码中转页），避免卡在死页
+                    if (startUrl != null &&
+                        currentOnInterceptUrl?.invoke(startUrl) { next -> view.loadUrl(next) } == true
+                    ) {
+                        view.stopLoading()
+                        val steps = computeWebBackSteps(view)
+                        if (steps < 0) view.goBackOrForward(steps)
+                        return
+                    }
+                    canGoBack = hasNavigableWebBack(view)
+                    if (!startUrl.isNullOrBlank() && !startUrl.equals("about:blank", ignoreCase = true)) {
+                        if (abandonedUrl[0] != startUrl) {
+                            abandonedUrl[0] = null
+                        }
+                        activeLoadingUrl[0] = startUrl
+                        clearErrorStates()
+                        markLoadStarted()
+                    }
                     super.onPageStarted(view, startUrl, favicon)
                 }
 
                 /**
-                 * 导航分流：http/https 交给 WebView 正常加载；其余 scheme 由
-                 * [resolveWebUrlAction] 分类为「拉起外部 App / intent 协议 / 拦截」——
-                 * 否则 WebView 会直接给 ERR_UNKNOWN_URL_SCHEME 错误页。
+                 * 导航分流：先交宿主自定义拦截，再按 scheme 分类为「WebView 加载 / 拉起外部 App /
+                 * intent 协议 / 拦截」——否则 WebView 会直接给 ERR_UNKNOWN_URL_SCHEME 错误页。
                  */
                 override fun shouldOverrideUrlLoading(
                     view: WebView,
                     request: WebResourceRequest,
                 ): Boolean {
                     val reqUrl = request.url.toString()
-                    val action = resolveWebUrlAction(
-                        url = reqUrl,
-                        scheme = request.url.scheme,
-                        allowGenericExternalSchemes = currentAllowExternalPaymentSchemes,
-                    )
-                    when (action) {
-                        WebUrlAction.LoadInWebView -> return false
-
-                        is WebUrlAction.LaunchExternal -> {
-                            try {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, request.url)
-                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                )
-                                action.launchToast?.let { context.safeToast(it) }
-                            } catch (e: Throwable) {
-                                logCardDebug(
-                                    "外部 scheme 拉起失败: app=${action.appLabel} " +
-                                        "url=$reqUrl err=${e.javaClass.simpleName}",
-                                )
-                                val hint = if (action.appLabel != null) {
-                                    "未安装${action.appLabel}，请安装后重试或在系统浏览器中打开"
-                                } else {
-                                    "未安装对应应用，可点击右上角在系统浏览器中打开"
-                                }
-                                context.safeToast(hint)
-                            }
-                            return true
-                        }
-
-                        WebUrlAction.LaunchAndroidIntent -> {
-                            // intent:// 必须 parseUri 解析：强制加 BROWSABLE、清掉
-                            // component / selector（防被页面指定组件/选择器定向拉起）
-                            try {
-                                val parsed = Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME)
-                                parsed.addCategory(Intent.CATEGORY_BROWSABLE)
-                                parsed.component = null
-                                parsed.selector = null
-                                parsed.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                context.startActivity(parsed)
-                            } catch (e: Throwable) {
-                                logCardDebug(
-                                    "intent 解析/拉起失败: url=$reqUrl err=${e.javaClass.simpleName}",
-                                )
-                                // 官方约定：拉起失败时页面会给 http/https 回退地址
-                                val fallback = runCatching {
-                                    Intent.parseUri(reqUrl, Intent.URI_INTENT_SCHEME)
-                                        .getStringExtra("browser_fallback_url")
-                                }.getOrNull()
-                                if (fallback != null &&
-                                    (fallback.startsWith("http://", true) ||
-                                        fallback.startsWith("https://", true))
-                                ) {
-                                    view.loadUrl(fallback)
-                                } else {
-                                    context.safeToast(
-                                        "未安装对应应用，可点击右上角在系统浏览器中打开",
-                                    )
-                                }
-                            }
-                            return true
-                        }
-
-                        is WebUrlAction.Block -> {
-                            logCardDebug("scheme 拦截: url=$reqUrl toast=${action.toastMessage}")
-                            action.toastMessage?.let { context.safeToast(it) }
-                            return true
-                        }
+                    if (currentOnInterceptUrl?.invoke(reqUrl) { next -> view.loadUrl(next) } == true) {
+                        return true
                     }
+                    return handleWebUrlAction(
+                        context = context,
+                        view = view,
+                        requestUrl = request.url,
+                        allowGenericExternalSchemes = currentAllowExternalPaymentSchemes,
+                        onDebugLog = ::logCardDebug,
+                    )
                 }
 
                 override fun onPageFinished(view: WebView, newUrl: String?) {
-                    canGoBack = view.canGoBack()
+                    canGoBack = hasNavigableWebBack(view)
                     currentPageUrl = newUrl
-                    CookieManager.getInstance().flush()
-                    if (!mainFrameFailed) {
+                    activeLoadingUrl[0] = null
+                    abandonedUrl[0] = null
+                    val persisted = if (!mainFrameFailed) {
                         WebCookiePersistence.persistForUrl(newUrl)
+                    } else {
+                        0
+                    }
+                    if (persisted == 0) {
+                        CookieManager.getInstance().flush()
                     }
                     loadActive = false
                     loadTimedOut = false // 首次（或再次）到达 onPageFinished：解除超时判定
@@ -535,29 +593,28 @@ fun EmbeddedWebViewScreen(
                         loadProgress = 100
                     }
                     currentOnPageFinished?.invoke(view.title, newUrl)
-                    if (!mainFrameFailed) {
+                    if (!mainFrameFailed && newUrl != null && !isTransientTransitUrl(newUrl)) {
+                        cacheMissRetried[0] = false
                         scheduleBlankProbe(view)
                     }
-                    // 重定向循环检测：同 URL 在本页面生命周期内 onPageFinished 达 3 次
-                    // = 循环（阈值取 3 防 SPA 自身正常刷新误判）→ 显示失败卡
-                    if (newUrl != null) {
-                        finishCounts[newUrl] = (finishCounts[newUrl] ?: 0) + 1
-                        if (finishCounts[newUrl] ?: 0 >= 3) {
-                            mainFrameFailed = true
-                            bridgeInFlight = false
-                        }
-                        logCardDebug("onPageFinished: $newUrl (第${finishCounts[newUrl]}次)")
+                    // 连续高频重定向死循环检测（6s 内连续同一 URL ≥4 次才触发，正常往返浏览零误杀）
+                    if (!mainFrameFailed &&
+                        redirectLoopDetector.onPageFinished(newUrl, System.currentTimeMillis())
+                    ) {
+                        mainFrameFailed = true
+                        bridgeInFlight = false
+                        logCardDebug("连续重定向死循环: $newUrl")
                     }
 
                     // 会话桥（WebSessionBridge）：
-                    // ① 正向注入——落在登录页且 App 有 token（与上次注入的不同，上限 2 次）：
-                    //    写入 sessionStorage（官方 Vuex 初始化从这里恢复会话）→ 跳 homeUrl，
+                    // ① 正向注入——严格校验为 https://yktwx2.huel.edu.cn/plat/login 且 App 有 token
+                    //    （与上次注入的不同，上限 2 次）：写入 sessionStorage → 跳 homeUrl，
                     //    SPA 重载后进入已登录态（App 登录一次 → 官方页免登）。
                     //    若同步缓存尚未预热完（冷启动后秒点官方页），切 IO 读取一次兜底再注入。
-                    // ② 反向回收——落在业务页：按实测兜底链读页面 token 回调宿主
+                    // ② 反向回收——仅在 https://yktwx2.huel.edu.cn 域名下按实测兜底链读页面 token 回调宿主
                     //    （官方页登录一次 → 数据表免登）；读不到 = 页面会话失效。
                     currentSessionBridge?.let { bridge ->
-                        if (newUrl?.contains("/plat/login") == true) {
+                        if (isCardLoginUrl(newUrl)) {
                             fun tryInjectToken(token: String?) {
                                 if (token != null && injectedToken[0] != token && injectionCount < 2) {
                                     injectedToken[0] = token
@@ -578,8 +635,14 @@ fun EmbeddedWebViewScreen(
                             } else {
                                 bridgeInFlight = true
                                 scope.launch {
-                                    val resolved = runCatching { asyncProvider() }.getOrNull()
-                                    if (view.url?.contains("/plat/login") == true) {
+                                    val resolved = try {
+                                        asyncProvider()
+                                    } catch (ce: CancellationException) {
+                                        throw ce
+                                    } catch (_: Throwable) {
+                                        null
+                                    }
+                                    if (isCardLoginUrl(view.url)) {
                                         tryInjectToken(resolved)
                                     } else {
                                         bridgeInFlight = false
@@ -587,12 +650,12 @@ fun EmbeddedWebViewScreen(
                                     }
                                 }
                             }
-                        } else if (newUrl?.contains("yktwx2.huel.edu.cn") == true) {
+                        } else if (isCardTrustedUrl(newUrl)) {
                             // 跳出登录页（注入成功后落地业务页）→ 撤掉遮罩
                             bridgeInFlight = false
                         }
                         // 反向回收（整页加载兜底通道；SPA 路由主通道在 doUpdateVisitedHistory）
-                        if (newUrl?.contains("yktwx2.huel.edu.cn") == true) {
+                        if (isCardTrustedUrl(newUrl)) {
                             readAndAdoptToken(view)
                         }
                     }
@@ -631,10 +694,12 @@ fun EmbeddedWebViewScreen(
                  */
                 override fun onPageCommitVisible(view: WebView, commitUrl: String?) {
                     if (!commitUrl.isNullOrBlank()) currentPageUrl = commitUrl
+                    activeLoadingUrl[0] = null
+                    blankDetected = false
                     val bridge = currentSessionBridge
                     val bridgeToken = bridge?.tokenProvider()
                     val bridgePending = bridge != null &&
-                        commitUrl?.contains("/plat/login") == true &&
+                        isCardLoginUrl(commitUrl) &&
                         bridgeToken != null &&
                         injectedToken[0] != bridgeToken &&
                         injectionCount < 2
@@ -649,13 +714,16 @@ fun EmbeddedWebViewScreen(
                 }
 
                 override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
-                    canGoBack = view.canGoBack()
+                    canGoBack = hasNavigableWebBack(view)
                     if (!url.isNullOrBlank()) currentPageUrl = url
-                    CookieManager.getInstance().flush()
-                    WebCookiePersistence.persistForUrl(url)
+                    activeLoadingUrl[0] = null
+                    blankDetected = false
+                    if (WebCookiePersistence.persistForUrl(url) == 0) {
+                        CookieManager.getInstance().flush()
+                    }
                     // SPA 路由切换（pushState/replaceState）必触发——token 回收主通道 +
                     // CardDebug 取证（确认登录成功时 URL 变化与 token 键名）
-                    if (url?.contains("yktwx2.huel.edu.cn") == true && currentSessionBridge != null) {
+                    if (isCardTrustedUrl(url) && currentSessionBridge != null) {
                         readAndAdoptToken(view)
                         cardDebugDumpStorage(view)
                     }
@@ -688,11 +756,33 @@ fun EmbeddedWebViewScreen(
                     error: WebResourceError,
                 ) {
                     if (request.isForMainFrame) {
-                        httpErrorStatus = null
-                        mainFrameFailed = true
-                        loadActive = false
-                        bridgeInFlight = false
-                        pageVisualReady = true
+                        val action = classifyMainFrameError(
+                            errorCode = error.errorCode,
+                            description = error.description?.toString(),
+                            failingUrl = request.url?.toString(),
+                            currentActiveUrl = activeLoadingUrl[0] ?: view.url,
+                            alreadyRetriedCacheMiss = cacheMissRetried[0],
+                            isPageLoading = loadActive,
+                            abandonedUrl = abandonedUrl[0],
+                        )
+                        when (action) {
+                            WebMainFrameErrorAction.IGNORE -> {
+                                logCardDebug("忽略瞬态/过时主帧错误: code=${error.errorCode} desc=${error.description}")
+                            }
+                            WebMainFrameErrorAction.RECOVER_BY_RELOAD -> {
+                                cacheMissRetried[0] = true
+                                clearErrorStates()
+                                logCardDebug("POST 表单回退触发 ERR_CACHE_MISS，自动刷新恢复")
+                                view.reload()
+                            }
+                            WebMainFrameErrorAction.SHOW_FAILURE -> {
+                                httpErrorStatus = null
+                                mainFrameFailed = true
+                                loadActive = false
+                                bridgeInFlight = false
+                                pageVisualReady = true
+                            }
+                        }
                     }
                     super.onReceivedError(view, request, error)
                 }
@@ -702,7 +792,15 @@ fun EmbeddedWebViewScreen(
                     request: WebResourceRequest,
                     errorResponse: WebResourceResponse,
                 ) {
-                    if (request.isForMainFrame && isServerErrorHttpStatus(errorResponse.statusCode)) {
+                    if (request.isForMainFrame &&
+                        shouldTreatHttpErrorAsFailure(
+                            statusCode = errorResponse.statusCode,
+                            failingUrl = request.url?.toString(),
+                            currentActiveUrl = activeLoadingUrl[0] ?: view.url,
+                            isPageLoading = loadActive,
+                            abandonedUrl = abandonedUrl[0],
+                        )
+                    ) {
                         httpErrorStatus = errorResponse.statusCode
                         mainFrameFailed = true
                         loadActive = false
@@ -719,6 +817,9 @@ fun EmbeddedWebViewScreen(
             webChromeClient = object : WebChromeClient() {
                 override fun onProgressChanged(view: WebView, newProgress: Int) {
                     loadProgress = newProgress
+                    if (newProgress >= 100) {
+                        loadActive = false
+                    }
                     if (newProgress == 10 || newProgress == 50 || newProgress == 100) {
                         logCardDebug("进度 $newProgress% url=${view.url}")
                     }
@@ -740,17 +841,17 @@ fun EmbeddedWebViewScreen(
         }
     }
 
-    // 加载超时兜底：仅在实际发起整页加载后 15 秒内仍未完成 → 停止转圈显示失败卡
-    // （切回复用页面不启动计时，彻底杜绝复用 15 秒误弹失败卡）
+    // 加载超时兜底：仅在页面首帧尚未画出且进度停滞在 80% 以下持续 20 秒时触发失败卡
+    // （避免页面早已可见仅某条统计脚本挂起时被误杀，也避免复用页/BFCache 返回误触发）
     LaunchedEffect(resolvedPoolKey, poolGeneration, loadActive, loadAttempt) {
         if (!loadActive) return@LaunchedEffect
-        delay(15_000L)
-        if (loadActive && loadProgress < 100 && !mainFrameFailed && !blankDetected) {
+        delay(20_000L)
+        if (!pageVisualReady && loadActive && loadProgress < 80 && !mainFrameFailed && !blankDetected) {
             loadTimedOut = true
             loadActive = false
             bridgeInFlight = false
             pageVisualReady = true
-            logCardDebug("加载超时（15s 未达 onPageFinished）: $currentUrl")
+            logCardDebug("加载超时（20s 未画出首帧）: $currentUrl")
         }
     }
 
@@ -781,25 +882,22 @@ fun EmbeddedWebViewScreen(
             externalRestartKey > 0 && externalRestartKey != lastRestartKey -> {
                 lastRestartKey = externalRestartKey
                 targetJumps = 0
-                finishCounts.clear()
-                httpErrorStatus = null
-                mainFrameFailed = false
-                blankDetected = false
-                loadTimedOut = false
+                redirectLoopDetector.reset()
+                cacheMissRetried[0] = false
+                clearErrorStates()
                 bridgeInFlight = false
                 injectionCount = 0
                 injectedToken[0] = null
                 pageVisualReady = false
                 EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
+                activeLoadingUrl[0] = url
                 markLoadStarted()
                 webView.loadUrl(url)
             }
             reloadKey > 0 -> {
-                finishCounts.clear()
-                httpErrorStatus = null
-                mainFrameFailed = false
-                blankDetected = false
-                loadTimedOut = false
+                redirectLoopDetector.reset()
+                cacheMissRetried[0] = false
+                clearErrorStates()
                 bridgeInFlight = false
                 pageVisualReady = false
                 markLoadStarted()
@@ -810,31 +908,57 @@ fun EmbeddedWebViewScreen(
                         !loadedUrl.startsWith("https://", ignoreCase = true))
                 ) {
                     EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
+                    activeLoadingUrl[0] = url
                     webView.loadUrl(url)
                 } else {
+                    activeLoadingUrl[0] = loadedUrl
                     webView.reload()
                 }
             }
-            webView.url == null || EmbeddedWebViewPool.lastInitialUrl(resolvedPoolKey) != url -> {
-                finishCounts.clear()
-                httpErrorStatus = null
-                mainFrameFailed = false
-                blankDetected = false
-                loadTimedOut = false
+            webView.url == null ||
+                EmbeddedWebViewPool.lastInitialUrl(resolvedPoolKey) != url ||
+                (alwaysReloadOnEnter && !enterReloadConsumed[0]) -> {
+                enterReloadConsumed[0] = true
+                redirectLoopDetector.reset()
+                cacheMissRetried[0] = false
+                clearErrorStates()
                 bridgeInFlight = false
                 pageVisualReady = false
                 EmbeddedWebViewPool.rememberInitialUrl(resolvedPoolKey, url)
+                activeLoadingUrl[0] = url
                 markLoadStarted()
                 webView.loadUrl(url)
             }
         }
     }
 
-    BackHandler(enabled = true) {
-        if (webView.canGoBack()) webView.goBack() else onBack?.invoke()
+    /**
+     * 智能网页后退：
+     * 1. 通过 [computeWebBackSteps] 自动跳过 CAS 过期 ticket、微信/支付宝中转壳、登录跳转页与重复记录；
+     * 2. 提前清零旧错误/加载超时态并记录 [abandonedUrl]，防止 BFCache 瞬时恢复被旧失败卡或迟到错误盖死；
+     * 3. 若历史栈前方已无真实内容页，直接干净退出到 App。
+     */
+    fun navigateBackInWebView() {
+        val steps = computeWebBackSteps(webView)
+        if (steps < 0) {
+            abandonedUrl[0] = webView.url
+            activeLoadingUrl[0] = null
+            loadActive = false
+            redirectLoopDetector.reset()
+            cacheMissRetried[0] = false
+            clearErrorStates()
+            bridgeInFlight = false
+            pageVisualReady = true
+            webView.goBackOrForward(steps)
+            canGoBack = hasNavigableWebBack(webView)
+        } else {
+            onBack?.invoke()
+        }
     }
 
-    // 生命周期：后台（微信支付拉起等）暂停并取消探测；回前台撤掉误判的失败卡并重新探测
+    BackHandler(enabled = true) { navigateBackInWebView() }
+
+    // 生命周期：后台（微信支付拉起等）暂停并取消探测；回前台撤掉误判的失败卡并重新探测（跳过支付/OAuth 中转页）
     val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, resolvedPoolKey, webView) {
         val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -848,7 +972,7 @@ fun EmbeddedWebViewScreen(
                     probePaused[0] = false
                     blankDetected = false
                     loadTimedOut = false
-                    if (webView.url != null) {
+                    if (webView.url != null && !isTransientTransitUrl(webView.url)) {
                         scheduleBlankProbe(webView)
                     }
                 }
@@ -865,12 +989,14 @@ fun EmbeddedWebViewScreen(
         onDispose {
             blankProbeJob[0]?.cancel()
             blankProbeJob[0] = null
-            CookieManager.getInstance().flush()
             val failedOnExit = mainFrameFailed || loadTimedOut || blankDetected || httpErrorStatus != null
             if (failedOnExit) {
+                CookieManager.getInstance().flush()
                 EmbeddedWebViewPool.evictIfMatches(resolvedPoolKey, webView)
             } else {
-                WebCookiePersistence.persistForUrl(webView.url)
+                if (WebCookiePersistence.persistForUrl(webView.url) == 0) {
+                    CookieManager.getInstance().flush()
+                }
                 readAndAdoptToken(webView)
                 EmbeddedWebViewPool.detach(
                     key = resolvedPoolKey,
@@ -881,101 +1007,23 @@ fun EmbeddedWebViewScreen(
         }
     }
 
-    // 底部留白取 max(imeBottom, navigationBarsBottom)；本页始终隐藏悬浮 Dock，无需再叠加 dock 余量
-    val bottomInsets = WindowInsets.ime
-        .union(WindowInsets.navigationBars)
-        .only(WindowInsetsSides.Bottom)
+    fun openCurrentInBrowser() {
+        openWebUrlInExternalBrowser(
+            context = context,
+            currentUrl = webView.url,
+            fallbackUrl = url,
+            onDebugLog = ::logCardDebug,
+        )
+    }
 
     Box(
         Modifier
             .fillMaxSize()
+            .background(surfaceColor)
             .statusBarsPadding()
-            .windowInsetsPadding(bottomInsets),
+            .imePadding(),
     ) {
-        Column(
-            Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            GlassCard(Modifier.fillMaxWidth()) {
-                Row(
-                    Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    onBack?.let { back ->
-                        GlassIconButton(onClick = back) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                        }
-                    }
-                    Column(
-                        Modifier.weight(1f).padding(
-                            horizontal = if (onBack == null) 16.dp else 8.dp,
-                            vertical = 6.dp,
-                        ),
-                    ) {
-                        Text(
-                            title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        subtitle?.let {
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                    GlassIconButton(onClick = { triggerReload() }) {
-                        Icon(
-                            Icons.Rounded.Refresh,
-                            contentDescription = "刷新页面",
-                        )
-                    }
-                    // 逃生通道：WebView 内打不开（登录控件异常 / 支付渠道限制）时
-                    // 拿当前真实页面地址交系统浏览器打开
-                    if (showOpenInBrowserAction) {
-                        Spacer(Modifier.width(4.dp))
-                        GlassIconButton(
-                            onClick = {
-                                val current = webView.url
-                                val target = if (
-                                    current != null &&
-                                    (current.startsWith("http://", true) ||
-                                        current.startsWith("https://", true))
-                                ) {
-                                    current
-                                } else {
-                                    url
-                                }
-                                try {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(target))
-                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                                    )
-                                } catch (e: Throwable) {
-                                    logCardDebug(
-                                        "系统浏览器打开失败: target=$target " +
-                                            "err=${e.javaClass.simpleName}",
-                                    )
-                                    context.safeToast("未找到可用的系统浏览器")
-                                }
-                            },
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = "在系统浏览器中打开",
-                            )
-                        }
-                    }
-                }
-            }
-
+        Column(Modifier.fillMaxSize()) {
             WebAutofillBanner(
                 visible = !autofillDismissed && !bridgeInFlight && !mainFrameFailed && !loadTimedOut,
                 site = autofillSite,
@@ -1043,7 +1091,15 @@ fun EmbeddedWebViewScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (canGoBack) {
+                                            GlassButton(onClick = { navigateBackInWebView() }) {
+                                                Text("返回上一页")
+                                            }
+                                        }
                                         GlassButton(
                                             onClick = { triggerReload() },
                                             style = GlassButtonStyle.Prominent,
@@ -1080,22 +1136,22 @@ fun EmbeddedWebViewScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (canGoBack) {
+                                            GlassButton(onClick = { navigateBackInWebView() }) {
+                                                Text("返回上一页")
+                                            }
+                                        }
                                         GlassButton(
                                             onClick = { triggerReload() },
                                             style = GlassButtonStyle.Prominent,
                                         ) { Text("重试") }
-                                        GlassButton(onClick = {
-                                            val target = webView.url ?: url
-                                            runCatching {
-                                                context.startActivity(
-                                                    android.content.Intent(
-                                                        android.content.Intent.ACTION_VIEW,
-                                                        android.net.Uri.parse(target),
-                                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
-                                                )
-                                            }
-                                        }) { Text("用浏览器打开") }
+                                        GlassButton(onClick = { openCurrentInBrowser() }) {
+                                            Text("用浏览器打开")
+                                        }
                                     }
                                 }
                             }
@@ -1103,6 +1159,17 @@ fun EmbeddedWebViewScreen(
                     }
                 }
             }
+
+            // 底部单手悬浮操作条（无顶栏占地、键盘弹起自动隐藏）
+            WebBottomControlBar(
+                title = title,
+                subtitle = subtitle,
+                canGoBack = canGoBack,
+                onNavigateBack = { navigateBackInWebView() },
+                onRefresh = { triggerReload() },
+                onClose = onBack,
+                onOpenInBrowser = if (showOpenInBrowserAction) ({ openCurrentInBrowser() }) else null,
+            )
         }
     }
 }

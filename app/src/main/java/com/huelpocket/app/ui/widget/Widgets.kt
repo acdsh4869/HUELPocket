@@ -11,12 +11,17 @@ import android.util.Log
 import android.widget.RemoteViews
 import com.huelpocket.app.MainActivity
 import com.huelpocket.app.R
+import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.nav.AppRoutes
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 
 /**
  * 两个课表小组件共用的东西：统一刷新入口、尺寸换算、点击打开 App、以及"该变的时候变一次"的闹钟。
@@ -24,6 +29,12 @@ import kotlinx.coroutines.withContext
 object Widgets {
 
     private const val TAG = "Widgets"
+    internal const val RECEIVER_TIMEOUT_MS = 8_500L
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "Widgets background coroutine failed", throwable)
+    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     /** 我们自己定的"刷新组件"广播（由下面的闹钟发出），不是系统的 APPWIDGET_UPDATE */
     const val ACTION_REFRESH = "com.huelpocket.app.action.REFRESH_WIDGETS"
@@ -42,29 +53,31 @@ object Widgets {
      * 课表数据只读一次、几个组件共用，避免口径不一致（也少查一遍库）。
      * 一个组件都没加时直接返回，不做任何多余的事。
      */
-    suspend fun refreshAll(context: Context) {
+    suspend fun refreshAll(context: Context) = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
-        val mgr = AppWidgetManager.getInstance(appContext) ?: return
+        val mgr = AppWidgetManager.getInstance(appContext) ?: return@withContext
         val nextIds = idsOf(appContext, mgr, NextClassWidget::class.java)
         val todayIds = idsOf(appContext, mgr, TodayClassesWidget::class.java)
-        if (nextIds.isEmpty() && todayIds.isEmpty()) return
+        if (nextIds.isEmpty() && todayIds.isEmpty()) return@withContext
 
-        withContext(Dispatchers.Default) {
-            val prefs = WidgetData.prefs()
+        val prefs = WidgetData.prefs()
 
-            val schedule = runCatching { WidgetData.loadSchedule() }.getOrElse {
-                Log.w(TAG, "读取课表失败，本轮不刷新课表组件", it)
-                null
+        val schedule = try {
+            WidgetData.loadSchedule()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "读取课表失败，本轮不刷新课表组件", t)
+            null
+        }
+        if (schedule != null) {
+            if (nextIds.isNotEmpty()) {
+                NextClassWidget.render(appContext, mgr, nextIds, schedule, prefs)
             }
-            if (schedule != null) {
-                if (nextIds.isNotEmpty()) {
-                    NextClassWidget.render(appContext, mgr, nextIds, schedule, prefs)
-                }
-                if (todayIds.isNotEmpty()) {
-                    TodayClassesWidget.render(appContext, mgr, todayIds, schedule, prefs)
-                }
-                scheduleNextBoundary(appContext, schedule.nextBoundaryMillis)
+            if (todayIds.isNotEmpty()) {
+                TodayClassesWidget.render(appContext, mgr, todayIds, schedule, prefs)
             }
+            scheduleNextBoundary(appContext, schedule.nextBoundaryMillis)
         }
     }
 
@@ -264,11 +277,17 @@ object Widgets {
      */
     fun scheduleNextBoundary(context: Context, atMillis: Long?) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        if (atMillis == null) {
+            cancelBoundary(context)
+            return
+        }
+        val triggerAt = atMillis + 1_000L
+        if (triggerAt <= System.currentTimeMillis() + 5_000L) {
+            cancelBoundary(context)
+            return
+        }
         val pi = refreshIntent(context)
         runCatching { am.cancel(pi) }
-        if (atMillis == null) return
-        val triggerAt = atMillis + 1_000L
-        if (triggerAt <= System.currentTimeMillis() + 5_000L) return
         runCatching {
             am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
         }.onFailure { Log.w(TAG, "定课程边界闹钟失败", it) }
@@ -276,7 +295,16 @@ object Widgets {
 
     private fun cancelBoundary(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        runCatching { am.cancel(refreshIntent(context)) }
+        val existing = runCatching {
+            PendingIntent.getBroadcast(
+                context,
+                REQUEST_REFRESH,
+                Intent(context, WidgetRefreshReceiver::class.java).setAction(ACTION_REFRESH),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+            )
+        }.getOrNull() ?: return
+        runCatching { am.cancel(existing) }
+        runCatching { existing.cancel() }
     }
 
     private fun refreshIntent(context: Context): PendingIntent {
@@ -298,12 +326,20 @@ object Widgets {
      */
     fun onProviderDisabled(context: Context, provider: Class<*>) {
         val appContext = context.applicationContext
-        val mgr = AppWidgetManager.getInstance(appContext) ?: return
-        val others = listOf(NextClassWidget::class.java, TodayClassesWidget::class.java)
-            .filter { it != provider }
-        val anyLeft = others.any { idsOf(appContext, mgr, it).isNotEmpty() }
-        if (!anyLeft) cancelBoundary(appContext)
+        ioScope.launch {
+            onProviderDisabledSuspend(appContext, provider)
+        }
     }
+
+    internal suspend fun onProviderDisabledSuspend(context: Context, provider: Class<*>) =
+        withContext(Dispatchers.IO) {
+            val appContext = context.applicationContext
+            val mgr = AppWidgetManager.getInstance(appContext) ?: return@withContext
+            val others = listOf(NextClassWidget::class.java, TodayClassesWidget::class.java)
+                .filter { it != provider }
+            val anyLeft = others.any { idsOf(appContext, mgr, it).isNotEmpty() }
+            if (!anyLeft) cancelBoundary(appContext)
+        }
 }
 
 /**
@@ -315,14 +351,18 @@ object Widgets {
 class WidgetRefreshReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Widgets.ACTION_REFRESH) return
+        val appContext = context.applicationContext
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                Widgets.refreshAll(context)
+                withTimeout(Widgets.RECEIVER_TIMEOUT_MS) {
+                    AppGraph.init(appContext)
+                    Widgets.refreshAll(appContext)
+                }
             } catch (t: Throwable) {
                 Log.w("WidgetRefreshReceiver", "闹钟刷新组件失败", t)
             } finally {
-                pending.finish()
+                runCatching { pending.finish() }
             }
         }
     }

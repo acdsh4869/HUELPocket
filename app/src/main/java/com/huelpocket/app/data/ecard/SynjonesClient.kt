@@ -2,12 +2,15 @@ package com.huelpocket.app.data.ecard
 
 import com.huelpocket.app.core.AppError
 import com.huelpocket.app.core.net.HttpClients
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.FormBody
 import okhttp3.Request
 
@@ -94,12 +97,16 @@ class SynjonesClient(
     /** 通用带鉴权 GET：401/鉴权失败折叠为 [CardResult2.Unauthorized]，解析交给 [parse] */
     private suspend fun <T> authedGet(
         request: Request,
-        parse: (kotlinx.serialization.json.JsonObject) -> T,
+        parse: (JsonObject) -> T,
     ): CardResult2<T> = withContext(Dispatchers.IO) {
-        runCatching { authedGetInner(request, parse) }.getOrElse {
+        try {
+            authedGetInner(request, parse)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
             // 网络层异常（SSL 握手失败 / 超时 / 断网）统一折叠为业务失败，绝不冒泡到主线程
             if (com.huelpocket.app.BuildConfig.DEBUG) {
-                android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+                android.util.Log.i("HUELPocket", "一卡通网络异常: ${e.javaClass.simpleName} ${e.message}")
             }
             CardResult2.Failed("网络异常，请检查网络后重试")
         }
@@ -135,9 +142,13 @@ class SynjonesClient(
 
     /** 查卡片列表（余额）；401 / 鉴权失败文案统一折叠为 [CardResult.Unauthorized] */
     suspend fun queryCard(accessToken: String): CardResult = withContext(Dispatchers.IO) {
-        runCatching { queryCardInner(accessToken) }.getOrElse {
+        try {
+            queryCardInner(accessToken)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
             if (com.huelpocket.app.BuildConfig.DEBUG) {
-                android.util.Log.i("HUELPocket", "一卡通网络异常: ${it.javaClass.simpleName} ${it.message}")
+                android.util.Log.i("HUELPocket", "一卡通网络异常: ${e.javaClass.simpleName} ${e.message}")
             }
             CardResult.Failed("网络异常，请检查网络后重试")
         }
@@ -168,7 +179,9 @@ class SynjonesClient(
                 root["data"]?.jsonObject?.get("card")?.jsonArray
             }.getOrNull()
             if (cards == null || cards.isEmpty()) {
-                val message = root["message"]?.jsonPrimitive?.content ?: "未找到校园卡信息"
+                val message = (root["message"] as? JsonPrimitive)?.contentOrNull
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "未找到校园卡信息"
                 return@withContext CardResult.Failed(message)
             }
 
@@ -190,19 +203,23 @@ class SynjonesClient(
                     "一卡通耗时: queryCard=${System.currentTimeMillis() - tQueryStart}ms 响应体=${root.toString().length}B",
                 )
             }
-            val card = cards[0].jsonObject
+            val card = cards.firstOrNull() as? JsonObject
+                ?: return@withContext CardResult.Failed("卡片数据解析失败")
             val info = runCatching {
-                fun longOf(key: String): Long = card[key]?.jsonPrimitive?.content?.toLongOrNull()
-                    ?: card[key]?.jsonPrimitive?.content?.toDoubleOrNull()?.toLong() ?: 0L
+                fun textOf(key: String): String? =
+                    (card[key] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
 
-                val dbBalance = longOf("db_balance")
-                val unsettle = longOf("unsettle_amount")
+                fun longOf(key: String): Long {
+                    val raw = textOf(key) ?: return 0L
+                    return raw.toLongOrNull() ?: raw.toDoubleOrNull()?.toLong() ?: 0L
+                }
+
                 val elecAcc = longOf("elec_accamt")
                 CardInfo(
-                    name = card["name"]?.jsonPrimitive?.content.orEmpty(),
-                    account = card["account"]?.jsonPrimitive?.content.orEmpty(),
+                    name = textOf("name").orEmpty(),
+                    account = textOf("account").orEmpty(),
                     balanceYuan = elecAcc / 100.0,
-                    expiredDate = card["expdate"]?.jsonPrimitive?.content,
+                    expiredDate = textOf("expdate"),
                     lost = longOf("lostflag") != 0L,
                 )
             }.getOrElse { return@withContext CardResult.Failed("卡片数据解析失败") }

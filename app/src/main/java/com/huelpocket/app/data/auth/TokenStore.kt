@@ -2,7 +2,11 @@ package com.huelpocket.app.data.auth
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
+import android.util.Log
 import com.huelpocket.app.core.crypto.EncryptedPrefs
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -23,11 +27,30 @@ import kotlinx.coroutines.withContext
  */
 class TokenStore(context: Context) {
 
-    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "TokenStore background coroutine failed", throwable)
+    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private val prefs: SharedPreferences by lazy {
         EncryptedPrefs.createOrRecover(context, FILE_NAME)
     }
+
+    /** 内存镜像：由 [warmUp] / [refreshSnapshot] 与写入/清空同步维护，读取永不阻塞主线程 */
+    @Volatile
+    private var cachedSessionId: String? = null
+
+    @Volatile
+    private var cachedLastLoginAt: Long = 0L
+
+    @Volatile
+    private var sessionCacheReady: Boolean = false
+
+    @Volatile
+    private var lastLoginCacheReady: Boolean = false
+
+    /** 写入代次：防止慢速预热回写覆盖更新的 set/clearAll */
+    private val writeVersion = AtomicInteger(0)
 
     private val _loggedIn = MutableStateFlow(false)
     val loggedInState: StateFlow<Boolean> = _loggedIn.asStateFlow()
@@ -35,28 +58,59 @@ class TokenStore(context: Context) {
     private val _account = MutableStateFlow<String?>(null)
     val accountState: StateFlow<String?> = _account.asStateFlow()
 
-    /** 在 IO 线程预热加密存储并同步登录态到内存 StateFlow，避免冷启动首帧阻塞主线程 */
+    private fun isMainThread(): Boolean = runCatching {
+        val looper = Looper.myLooper()
+        looper != null && looper == Looper.getMainLooper()
+    }.getOrDefault(false)
+
+    /** 在 IO 线程预热加密存储并同步登录态到内存镜像与 StateFlow，避免冷启动首帧阻塞主线程 */
     fun warmUp() {
         ioScope.launch {
             runCatching { refreshSnapshot() }
+                .onFailure { Log.w(TAG, "TokenStore warmUp failed", it) }
         }
     }
 
-    /** 在 IO 线程读取当前登录态并同步内存 StateFlow */
+    /** 在 IO 线程读取当前登录态并同步内存镜像与 StateFlow */
     suspend fun refreshSnapshot(): Boolean = withContext(Dispatchers.IO) {
+        val ver = writeVersion.get()
         val sid = prefs.getString(KEY_ZF_SESSION, null)
         val acc = prefs.getString(KEY_ZF_ACCOUNT, null)
-        val logged = !sid.isNullOrEmpty()
-        _loggedIn.value = logged
-        _account.value = acc
-        logged
+        val lastAt = prefs.getLong(KEY_ZF_LAST_LOGIN, 0L)
+        if (writeVersion.get() == ver) {
+            cachedSessionId = sid
+            cachedLastLoginAt = lastAt
+            sessionCacheReady = true
+            lastLoginCacheReady = true
+            val logged = !sid.isNullOrEmpty()
+            _loggedIn.value = logged
+            _account.value = acc
+            logged
+        } else {
+            !cachedSessionId.isNullOrEmpty()
+        }
     }
 
     var zfSessionId: String?
-        get() = prefs.getString(KEY_ZF_SESSION, null)
+        get() {
+            if (sessionCacheReady || isMainThread()) {
+                return cachedSessionId
+            }
+            val ver = writeVersion.get()
+            val sid = prefs.getString(KEY_ZF_SESSION, null)
+            if (writeVersion.get() == ver) {
+                cachedSessionId = sid
+                sessionCacheReady = true
+                _loggedIn.value = !sid.isNullOrEmpty()
+            }
+            return cachedSessionId
+        }
         set(value) {
-            prefs.edit().putString(KEY_ZF_SESSION, value).apply()
+            writeVersion.incrementAndGet()
+            cachedSessionId = value
+            sessionCacheReady = true
             _loggedIn.value = !value.isNullOrEmpty()
+            prefs.edit().putString(KEY_ZF_SESSION, value).apply()
         }
 
     var zfAccount: String?
@@ -67,8 +121,24 @@ class TokenStore(context: Context) {
         }
 
     var zfLastLoginAt: Long
-        get() = prefs.getLong(KEY_ZF_LAST_LOGIN, 0L)
-        set(value) = prefs.edit().putLong(KEY_ZF_LAST_LOGIN, value).apply()
+        get() {
+            if (lastLoginCacheReady || isMainThread()) {
+                return cachedLastLoginAt
+            }
+            val ver = writeVersion.get()
+            val lastAt = prefs.getLong(KEY_ZF_LAST_LOGIN, 0L)
+            if (writeVersion.get() == ver) {
+                cachedLastLoginAt = lastAt
+                lastLoginCacheReady = true
+            }
+            return cachedLastLoginAt
+        }
+        set(value) {
+            writeVersion.incrementAndGet()
+            cachedLastLoginAt = value
+            lastLoginCacheReady = true
+            prefs.edit().putLong(KEY_ZF_LAST_LOGIN, value).apply()
+        }
 
     /**
      * 研究生教务（gmsstu）的**会话 Cookie**（`k=v; k2=v2` 原样字符串）。
@@ -92,12 +162,18 @@ class TokenStore(context: Context) {
         set(value) = prefs.edit().putLong(KEY_LAST_LOGIN, value).apply()
 
     fun clearAll() {
-        prefs.edit().clear().apply()
+        writeVersion.incrementAndGet()
+        cachedSessionId = null
+        cachedLastLoginAt = 0L
+        sessionCacheReady = true
+        lastLoginCacheReady = true
         _loggedIn.value = false
         _account.value = null
+        prefs.edit().clear().apply()
     }
 
     companion object {
+        private const val TAG = "TokenStore"
         private const val FILE_NAME = "secure_prefs"
         private const val KEY_ZF_SESSION = "zf_session_id"
         private const val KEY_ZF_ACCOUNT = "zf_account"

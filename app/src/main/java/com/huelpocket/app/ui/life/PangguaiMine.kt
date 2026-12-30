@@ -66,6 +66,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.BuildConfig
+import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.core.crypto.EncryptedPrefs
 import com.huelpocket.app.data.ecard.PangguaiClient
 import com.huelpocket.app.reminder.LaundryReminderScheduler
@@ -80,6 +81,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
@@ -91,7 +93,7 @@ import kotlin.math.roundToInt
  * EncryptedSharedPreferences + Tink 主密钥（Android Keystore 保护），
  * 只留本机，不进日志/备份/网络上传。
  */
-internal class PangguaiAuth(context: Context) {
+class PangguaiAuth(context: Context) {
 
     private val prefs: SharedPreferences by lazy {
         EncryptedPrefs.createOrRecover(context, "pangguai_auth")
@@ -171,13 +173,11 @@ data class PangguaiMineUiState(
 class PangguaiMineViewModel : ViewModel() {
 
     private val client = PangguaiClient()
-    private var auth: PangguaiAuth? = null
     private var observingWashes = false
     private val _state = MutableStateFlow(PangguaiMineUiState())
     val state: StateFlow<PangguaiMineUiState> = _state.asStateFlow()
 
-    private fun auth(context: Context): PangguaiAuth =
-        auth ?: PangguaiAuth(context.applicationContext).also { auth = it }
+    private val auth: PangguaiAuth get() = AppGraph.pangguaiAuth
 
     /** 启动：恢复登录态（所有加密存储读取迁至 Dispatchers.IO，避免切到生活页首帧卡顿） */
     fun init(context: Context) {
@@ -189,7 +189,7 @@ class PangguaiMineViewModel : ViewModel() {
                 WashTimerStore.changes.collect {
                     val latest = withContext(Dispatchers.IO) { WashTimerStore.read(appContext) }
                     if (_state.value.localWashes != latest) {
-                        _state.value = _state.value.copy(localWashes = latest)
+                        _state.update { it.copy(localWashes = latest) }
                     }
                 }
             }
@@ -200,15 +200,15 @@ class PangguaiMineViewModel : ViewModel() {
                 WashTimerStore.migrateToLedger(appContext)
                 dumpLedger(appContext)
                 val washes = WashTimerStore.read(appContext)
-                val a = auth(appContext)
+                val a = auth
                 Triple(washes, a.readToken(), a.readPhone())
             }
-            _state.value = _state.value.copy(localWashes = localWashes)
+            _state.update { it.copy(localWashes = localWashes) }
             if (token == null) {
-                _state.value = _state.value.copy(status = WashLoginStatus.NotLoggedIn, phone = phone)
+                _state.update { it.copy(status = WashLoginStatus.NotLoggedIn, phone = phone) }
                 return@launch
             }
-            _state.value = _state.value.copy(status = WashLoginStatus.LoggedIn, phone = phone)
+            _state.update { it.copy(status = WashLoginStatus.LoggedIn, phone = phone) }
             refresh(appContext)
         }
     }
@@ -246,38 +246,44 @@ class PangguaiMineViewModel : ViewModel() {
         viewModelScope.launch {
             when (val r = client.loginBySms(phone, code)) {
                 is PangguaiClient.LoginResult.Ok -> {
-                    withContext(Dispatchers.IO) { auth(appContext).save(r.token, phone) }
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        status = WashLoginStatus.LoggedIn,
-                        phone = phone,
-                        message = null,
-                    )
+                    withContext(Dispatchers.IO) { auth.save(r.token, phone) }
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            status = WashLoginStatus.LoggedIn,
+                            phone = phone,
+                            message = null,
+                        )
+                    }
                     refresh(appContext)
                 }
                 is PangguaiClient.LoginResult.Failed ->
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        loginErrorTick = _state.value.loginErrorTick + 1,
-                        message = r.message,
-                    )
+                    _state.update {
+                        it.copy(
+                            loading = false,
+                            loginErrorTick = it.loginErrorTick + 1,
+                            message = r.message,
+                        )
+                    }
             }
         }
     }
 
-    /** 刷新进行中订单（只读）；失败保留缓存并降频 */
+    /** 刷新进行中订单（只读）；所有本地存储/校准/闹钟排程迁至 IO 线程，失败保留缓存并降频 */
     fun refresh(context: Context) {
         if (_state.value.loading) return
         val appContext = context.applicationContext
-        _state.value = _state.value.copy(loading = true)
+        _state.update { it.copy(loading = true) }
         viewModelScope.launch {
-            val token = withContext(Dispatchers.IO) { auth(appContext).readToken() }
+            val token = withContext(Dispatchers.IO) { auth.readToken() }
             if (token == null) {
-                _state.value = _state.value.copy(
-                    loading = false,
-                    status = WashLoginStatus.NotLoggedIn,
-                    machines = emptyList(),
-                )
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        status = WashLoginStatus.NotLoggedIn,
+                        machines = emptyList(),
+                    )
+                }
                 return@launch
             }
             when (val r = client.myOrders(token)) {
@@ -310,44 +316,55 @@ class PangguaiMineViewModel : ViewModel() {
                     // 顺序很重要：先建 → 再权威复核 → 结算到期通知 → 最后才 prune。
                     // 复核必须在结算之前：若官方报异常（code == 2），复核先标 abnormal，不误发「洗完了」；
                     // 结算必须在 prune 之前：否则到点项先被删掉会漏发取衣通知。
-                    autoStartTimers(appContext, washers)
-                    reconcileTimers(appContext)
-                    runCatching {
-                        com.huelpocket.app.reminder.LaundryReminderScheduler
-                            .completeAndNotifyDueAutoWashes(context = appContext, toleranceMs = 0L)
+                    val (notices, latestWashes) = withContext(Dispatchers.IO) {
+                        val startedNotices = autoStartTimersIo(appContext, washers)
+                        reconcileTimersIo(appContext)
+                        runCatching {
+                            LaundryReminderScheduler
+                                .completeAndNotifyDueAutoWashes(context = appContext, toleranceMs = 0L)
+                        }
+                        WashTimerStore.prune(appContext)
+                        startedNotices to WashTimerStore.read(appContext)
                     }
-                    WashTimerStore.prune(appContext)
-                    _state.value = _state.value.copy(localWashes = WashTimerStore.read(appContext))
                     // 只留真正还在跑的：endAt 已过 = 官方还没把状态改完，但机器确实洗完/结束了
                     val running = rows.filter { it.endAtMillis <= 0L || it.endAtMillis > now }
-                    _state.value = _state.value.copy(
-                        loading = false,
-                        status = WashLoginStatus.LoggedIn,
-                        machines = running,
-                        fetchedAt = now,
-                        stale = false,
-                        message = null,
-                        // 有在跑的洗衣机就 15 秒刷一次（准），空闲时 60 秒够用
-                        pollSeconds = if (running.isNotEmpty()) 15 else 60,
-                    )
+                    _state.update { cur ->
+                        cur.copy(
+                            localWashes = latestWashes,
+                            doorNotice = notices.first ?: cur.doorNotice,
+                            autoStartedNotice = notices.second ?: cur.autoStartedNotice,
+                            loading = false,
+                            status = WashLoginStatus.LoggedIn,
+                            machines = running,
+                            fetchedAt = now,
+                            stale = false,
+                            message = null,
+                            // 有在跑的洗衣机就 15 秒刷一次（准），空闲时 60 秒够用
+                            pollSeconds = if (running.isNotEmpty()) 15 else 60,
+                        )
+                    }
                 }
                 is PangguaiClient.OrdersResult.Failed -> {
                     if (r.needLogin) {
                         // Token 过期：保留本地凭据但标记过期，提示重新登录（不静默清空用户数据）
-                        _state.value = _state.value.copy(
-                            loading = false,
-                            status = WashLoginStatus.Expired,
-                            stale = true,
-                            message = "登录已过期，请重新登录",
-                        )
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                status = WashLoginStatus.Expired,
+                                stale = true,
+                                message = "登录已过期，请重新登录",
+                            )
+                        }
                     } else {
-                        _state.value = _state.value.copy(
-                            loading = false,
-                            stale = true,
-                            message = r.message,
-                            // 失败降频：30 → 60 → 120（上限 120 秒）
-                            pollSeconds = (_state.value.pollSeconds * 2).coerceAtMost(120),
-                        )
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                stale = true,
+                                message = r.message,
+                                // 失败降频：30 → 60 → 120（上限 120 秒）
+                                pollSeconds = (it.pollSeconds * 2).coerceAtMost(120),
+                            )
+                        }
                     }
                 }
             }
@@ -355,21 +372,21 @@ class PangguaiMineViewModel : ViewModel() {
     }
 
     /**
-     * 用官方订单反推本地倒计时：有「进行中的洗衣机订单」= 确实支付成功了。
-     *
-     * 不依赖付款页面回调——不管用户是在胖乖 App 里付的、还是微信小程序里付的，
-     * 只要订单出现在 order/list 里，倒计时就会按该模式的本地时长自动开始。
-     */
-    /**
-     * 订单 → 本地计时器。
+     * 订单 → 本地计时器（仅在 Dispatchers.IO 调用）。
      *
      * 去重唯一判据是 **orderNo**（`WashTimerStore.hasOrder`），不再拿时间戳比较
      * —— 上一版用 `startAt` 和 `payTimeMillis` 比对，改成「首次观测时刻」后差值永远 >5 分钟，
      * 导致每次进页面/重启都重建计时器、倒计时反复回到满格。
+     *
+     * @return `(doorNotice, autoStartedNotice)`
      */
-    private fun autoStartTimers(context: Context, orders: List<PangguaiClient.ActiveOrder>) {
+    private fun autoStartTimersIo(
+        context: Context,
+        orders: List<PangguaiClient.ActiveOrder>,
+    ): Pair<String?, String?> {
         val now = System.currentTimeMillis()
         var changed = false
+        var doorNotice: String? = null
         // 本次新建的计时器：用于「已自动开始「xx」倒计时，预计 HH:mm 提醒取衣」提示
         val started = mutableListOf<Pair<String, Long>>()
         orders.forEach { o ->
@@ -399,23 +416,23 @@ class PangguaiMineViewModel : ViewModel() {
                 val prefs = context.getSharedPreferences(DOOR_PREFS, android.content.Context.MODE_PRIVATE)
                 if (!prefs.getBoolean(doorKey, false)) {
                     prefs.edit().putBoolean(doorKey, true).apply()
-                    _state.value = _state.value.copy(doorNotice = "机器已启动——若忘了关门请立即关上。")
+                    doorNotice = "机器已启动——若忘了关门请立即关上。"
                 }
             }
             changed = true
         }
-        if (changed) {
-            _state.value = _state.value.copy(
-                localWashes = WashTimerStore.read(context),
-                // 只提第一台：多台同时开时一句就够，剩下的在列表里看得到
-                autoStartedNotice = started.firstOrNull()?.let { (mode, endAt) ->
-                    "已自动开始「" + mode + "」倒计时，预计 " +
-                        LaundryTimerLogic.formatEndClock(endAt) + " 提醒取衣"
-                },
-            )
+        val autoNotice = if (changed) {
             // 新建了自动计时 → 立即排自动洗衣闹钟（否则要等下一次轮询/重启才响）
             LaundryReminderScheduler.rescheduleAutoWashes(context)
+            // 只提第一台：多台同时开时一句就够，剩下的在列表里看得到
+            started.firstOrNull()?.let { (mode, endAt) ->
+                "已自动开始「" + mode + "」倒计时，预计 " +
+                    LaundryTimerLogic.formatEndClock(endAt) + " 提醒取衣"
+            }
+        } else {
+            null
         }
+        return doorNotice to autoNotice
     }
 
     /** 消费「已自动开始倒计时」提示（界面弹过一次 Toast 后清零，不重复弹） */
@@ -466,11 +483,10 @@ class PangguaiMineViewModel : ViewModel() {
         }
     }
 
-    private suspend fun reconcileTimers(context: Context) {
+    private suspend fun reconcileTimersIo(context: Context) {
         val timers = WashTimerStore.read(context)
         if (timers.isEmpty()) return
         val map = PangguaiStore.readMachineGoods(context)
-        var changed = false
         // 闹钟是否需要重排：只有偏差 > 30 秒（或异常状态变化）才置 true，循环结束后只排一次
         var alarmNeedsReschedule = false
         // 同一台机器可能挂多条计时器（换单/换模式），details 每轮只查一次，避免重复请求
@@ -504,13 +520,11 @@ class PangguaiMineViewModel : ViewModel() {
                             alarmNeedsReschedule = true
                         }
                     }
-                    changed = true
                 }
                 busy && System.currentTimeMillis() >= w.endAt() && !w.abnormal -> {
                     WashTimerStore.markAbnormal(context, w.orderNo)
                     // 台账标 abnormal：该订单永不再建（清掉计时器也不会复活）
                     OrderLedger.mark(context, w.orderNo, OrderLedger.ABNORMAL)
-                    changed = true
                     // 异常项不参与提醒，必须把可能已排的闹钟改到别的机器上
                     alarmNeedsReschedule = true
                 }
@@ -519,15 +533,11 @@ class PangguaiMineViewModel : ViewModel() {
                     OrderLedger.mark(context, w.orderNo, OrderLedger.DONE)
                     if (w.abnormal) {
                         WashTimerStore.remove(context, w.id)
-                        changed = true
                         // 异常计时器被移除：提醒链上少了一台，需重排
                         alarmNeedsReschedule = true
                     }
                 }
             }
-        }
-        if (changed) {
-            _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
         }
         // 整个循环只排一次闹钟：校准每 15 秒跑一轮，逐条重排就是白屏刷 AlarmManager
         if (alarmNeedsReschedule) {
@@ -541,22 +551,34 @@ class PangguaiMineViewModel : ViewModel() {
 
     /** 关掉关门提示条（只影响当前显示，不影响「每单一次」的持久记录） */
     fun dismissDoorNotice() {
-        _state.value = _state.value.copy(doorNotice = null)
+        _state.update { it.copy(doorNotice = null) }
     }
 
-    /** 手动结束一条本地计时 */
+    /** 手动结束一条本地计时（IO 线程落盘并重排闹钟，避免主线程 SharedPreferences/AlarmManager 阻塞） */
     fun removeLocalTimer(context: Context, id: Long) {
-        WashTimerStore.remove(context, id)
-        _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
-        // 结束一台 = 提醒链上少了一台，立即重排（否则闹钟还会在旧时刻响一声）
-        LaundryReminderScheduler.rescheduleAutoWashes(context)
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                WashTimerStore.remove(appContext, id)
+                // 结束一台 = 提醒链上少了一台，立即重排（否则闹钟还会在旧时刻响一声）
+                LaundryReminderScheduler.rescheduleAutoWashes(appContext)
+                WashTimerStore.read(appContext)
+            }
+            _state.update { it.copy(localWashes = updated) }
+        }
     }
 
-    /** 顺延一条自动计时（「+5 分钟」）：改结束时刻后立即重排自动洗衣闹钟 */
+    /** 顺延一条自动计时（「+5 分钟」）：IO 线程改结束时刻并重排自动洗衣闹钟 */
     fun extendLocalTimer(context: Context, id: Long, extraMinutes: Int = 5) {
-        WashTimerStore.extend(context, id, extraMinutes)
-        _state.value = _state.value.copy(localWashes = WashTimerStore.read(context))
-        LaundryReminderScheduler.rescheduleAutoWashes(context)
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                WashTimerStore.extend(appContext, id, extraMinutes)
+                LaundryReminderScheduler.rescheduleAutoWashes(appContext)
+                WashTimerStore.read(appContext)
+            }
+            _state.update { it.copy(localWashes = updated) }
+        }
     }
 
     /**
@@ -570,14 +592,19 @@ class PangguaiMineViewModel : ViewModel() {
      */
     fun pollAfterPayment(context: Context) {
         val appContext = context.applicationContext
-        val beforeIds = WashTimerStore.read(appContext).map { it.id }.toSet()
         viewModelScope.launch {
+            val beforeIds = withContext(Dispatchers.IO) {
+                WashTimerStore.read(appContext).map { it.id }.toSet()
+            }
             // 0s / +3s / +5s（合计 0s / 3s / 8s）追查新订单；已有别的运行中洗衣机时也只认新 ID
             val intervals = longArrayOf(0L, 3_000L, 5_000L)
             for ((index, wait) in intervals.withIndex()) {
                 if (wait > 0L) delay(wait)
-                if (index > 0 && WashTimerStore.read(appContext).any { it.id !in beforeIds }) {
-                    return@launch
+                if (index > 0) {
+                    val hasNew = withContext(Dispatchers.IO) {
+                        WashTimerStore.read(appContext).any { it.id !in beforeIds }
+                    }
+                    if (hasNew) return@launch
                 }
                 refresh(appContext)
             }
@@ -595,10 +622,9 @@ class PangguaiMineViewModel : ViewModel() {
 
     /** 退出登录：在 IO 线程清加密 token，并立即重置 UI 状态 */
     fun logout(context: Context) {
-        val appContext = context.applicationContext
         _state.value = PangguaiMineUiState()
         viewModelScope.launch(Dispatchers.IO) {
-            auth(appContext).clear()
+            auth.clear()
         }
     }
 }

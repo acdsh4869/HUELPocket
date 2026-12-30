@@ -137,6 +137,7 @@ internal object EmbeddedWebViewPool {
         runCatching {
             view.webViewClient = safeDetachedClient(key)
             view.webChromeClient = WebChromeClient()
+            view.setDownloadListener(null)
         }
     }
 
@@ -229,6 +230,7 @@ internal object EmbeddedWebViewPool {
                 setBackgroundColor(backgroundColorArgb)
             }
             settings.javaScriptEnabled = true
+            settings.javaScriptCanOpenWindowsAutomatically = true
             settings.domStorageEnabled = true
             settings.databaseEnabled = true
             settings.loadsImagesAutomatically = true

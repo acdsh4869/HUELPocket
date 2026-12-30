@@ -9,11 +9,14 @@ import android.util.Log
 import android.view.View
 import android.widget.RemoteViews
 import com.huelpocket.app.R
+import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.ui.nav.AppRoutes
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * 「下一节课」桌面组件（2×2）—— 只回答一个问题：**我下一节是什么**。
@@ -60,25 +63,40 @@ class NextClassWidget : AppWidgetProvider() {
 
     /** 桌面上最后一个本组件被删掉：如果别的课表组件也没了，就撤掉共用的那个闹钟 */
     override fun onDisabled(context: Context) {
-        Widgets.onProviderDisabled(context, NextClassWidget::class.java)
+        val appContext = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    Widgets.onProviderDisabledSuspend(appContext, NextClassWidget::class.java)
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "清理「下一节课」组件闹钟失败", t)
+            } finally {
+                runCatching { pending.finish() }
+            }
+        }
     }
 
     private fun refresh(context: Context, mgr: AppWidgetManager, ids: IntArray) {
         if (ids.isEmpty()) return
         // onUpdate 是主线程回调，而且函数一返回进程随时可能被回收：
-        // 读库要挪到别的线程，同时用 goAsync() 向系统声明"还没干完"
+        // 读库要挪到 IO 线程，同时用 goAsync() + 超时兜底向系统声明"还没干完"
+        val appContext = context.applicationContext
         val pending = goAsync()
-        CoroutineScope(Dispatchers.Default).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                val ctx = context.applicationContext
-                val schedule = WidgetData.loadSchedule()
-                render(ctx, mgr, ids, schedule, WidgetData.prefs())
-                Widgets.scheduleNextBoundary(ctx, schedule.nextBoundaryMillis)
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    AppGraph.init(appContext)
+                    val schedule = WidgetData.loadSchedule()
+                    render(appContext, mgr, ids, schedule, WidgetData.prefs())
+                    Widgets.scheduleNextBoundary(appContext, schedule.nextBoundaryMillis)
+                }
             } catch (t: Throwable) {
                 // 组件刷新失败不该让用户看到崩溃，桌面保持上一次的内容即可
                 Log.w(TAG, "刷新「下一节课」失败", t)
             } finally {
-                pending.finish()
+                runCatching { pending.finish() }
             }
         }
     }
@@ -86,6 +104,7 @@ class NextClassWidget : AppWidgetProvider() {
     companion object {
 
         private const val TAG = "NextClassWidget"
+        private const val RECEIVER_TIMEOUT_MS = 8_500L
 
         fun render(
             context: Context,

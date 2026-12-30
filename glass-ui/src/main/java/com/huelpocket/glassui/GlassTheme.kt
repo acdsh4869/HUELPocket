@@ -1,13 +1,21 @@
 package com.huelpocket.glassui
 
 import android.app.ActivityManager
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.isSpecified
@@ -67,7 +75,38 @@ public fun GlassTheme(
         GlassThemeMode.Dark -> true
     }
     val context = LocalContext.current
-    val resolvedBlur = remember(blurMode, context) { resolveBlurMode(blurMode, context) }
+    var powerSave by remember(context) { mutableStateOf(isPowerSaveMode(context)) }
+    DisposableEffect(blurMode, context) {
+        if (blurMode != GlassBlurMode.Auto) {
+            onDispose { }
+        } else {
+            powerSave = isPowerSaveMode(context)
+            val appCtx = context.applicationContext ?: context
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: Intent?) {
+                    powerSave = isPowerSaveMode(appCtx)
+                }
+            }
+            val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+            val registered = runCatching {
+                if (Build.VERSION.SDK_INT >= 33) {
+                    appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("UnspecifiedRegisterReceiverFlag")
+                    appCtx.registerReceiver(receiver, filter)
+                }
+                true
+            }.getOrDefault(false)
+            onDispose {
+                if (registered) {
+                    runCatching { appCtx.unregisterReceiver(receiver) }
+                }
+            }
+        }
+    }
+    val resolvedBlur = remember(blurMode, context, powerSave) {
+        resolveBlurMode(blurMode, context, powerSave)
+    }
     val colors = remember(dark, accentColor) {
         val base = if (dark) DarkGlassColors else LightGlassColors
         if (accentColor.isSpecified) base.copy(accent = accentColor) else base
@@ -116,13 +155,22 @@ internal val LocalGlassBlurMode = staticCompositionLocalOf { GlassBlurMode.Stati
  */
 internal val LocalGlassTypography = staticCompositionLocalOf { DefaultGlassTypography }
 
-internal fun resolveBlurMode(mode: GlassBlurMode, context: Context): GlassBlurMode = when (mode) {
+internal fun resolveBlurMode(
+    mode: GlassBlurMode,
+    context: Context,
+    powerSave: Boolean = isPowerSaveMode(context),
+): GlassBlurMode = when (mode) {
     GlassBlurMode.Live, GlassBlurMode.Static -> mode
-    GlassBlurMode.Auto -> if (Build.VERSION.SDK_INT >= 32 && !isLowEndDevice(context)) {
+    GlassBlurMode.Auto -> if (Build.VERSION.SDK_INT >= 32 && !powerSave && !isLowEndDevice(context)) {
         GlassBlurMode.Live
     } else {
         GlassBlurMode.Static
     }
+}
+
+private fun isPowerSaveMode(context: Context): Boolean {
+    val pm = context.getSystemService(PowerManager::class.java) ?: return false
+    return pm.isPowerSaveMode
 }
 
 private fun isLowEndDevice(context: Context): Boolean {

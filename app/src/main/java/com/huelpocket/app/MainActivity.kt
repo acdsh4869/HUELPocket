@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -20,6 +21,7 @@ import com.huelpocket.app.ui.nav.AppRoutes
 import com.huelpocket.app.ui.theme.HUELPocketTheme
 import com.huelpocket.app.ui.theme.resolveAppColorScheme
 import com.huelpocket.app.ui.widget.Widgets
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -34,7 +36,7 @@ class MainActivity : ComponentActivity() {
      * effect 的 key 是 (路由, token)，重建后两者都没变，自然不会重跑。
      */
     private var widgetRoute by mutableStateOf<String?>(null)
-    private var routeToken by mutableStateOf(0)
+    private var routeToken by mutableIntStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -133,12 +135,17 @@ class MainActivity : ComponentActivity() {
         // 开屏顺便问一次 GitHub 有没有新 release（更多页「检测更新」与 dock 角标用）。
         // 失败无声：红点不误报、不弹打扰；详见 data.update.UpdateCenter。失败也无所谓。
         runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilently() }
-        // 清理历史应用内更新留下的旧安装包缓存，避免长期占用空间
-        runCatching { com.huelpocket.app.data.update.ApkUpdateDownloader.cleanupOldApks(applicationContext) }
+        // 清理历史应用内更新留下的旧安装包缓存，迁至 IO 线程避免首帧触发磁盘与单例初始化开销
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { com.huelpocket.app.data.update.ApkUpdateDownloader.cleanupOldApks(applicationContext) }
+        }
     }
 
     override fun onStart() {
         super.onStart()
+        // 若进程此前由后台广播/小组件冷启动而跳过 FGS 拉起，回到前台时安全补齐前台服务
+        runCatching { AppGraph.pomodoroEngine.ensureForegroundServiceIfRunning() }
+        runCatching { AppGraph.promptEngine.ensureForegroundServiceIfRunning() }
         // 长期驻留后台切回前台时，距上次检查超过 2 小时则静默重查一次更新
         runCatching { com.huelpocket.app.data.update.UpdateCenter.checkSilentlyIfStale() }
         // 若此前在断网期间有待补传的学习记录，或距上次拉取超过 5 分钟，切回前台时在 IO 线程静默同步

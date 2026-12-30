@@ -20,7 +20,6 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -48,6 +47,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -56,8 +56,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -226,6 +226,14 @@ fun TonalChip(
     }
 }
 
+private val StaticZeroFloat: State<Float> = object : State<Float> {
+    override val value: Float = 0f
+}
+
+private val StaticOneFloat: State<Float> = object : State<Float> {
+    override val value: Float = 1f
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // A3 · Google Pixel M3 Expressive 有机花瓣（番茄钟风格 1）
 // ═══════════════════════════════════════════════════════════════════════════
@@ -252,12 +260,12 @@ fun PixelPetalTimerDial(
     val cs = MaterialTheme.colorScheme
     val isActiveSpin = !idle && !paused
 
-    val animatedProgress by animateFloatAsState(
+    val animatedProgressState = animateFloatAsState(
         targetValue = if (idle) 0f else progress.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
         label = "pixelPetalProgress",
     )
-    val petalAmpRatio by animateFloatAsState(
+    val petalAmpRatioState = animateFloatAsState(
         targetValue = if (isActiveSpin) 1f else 0.30f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
@@ -265,31 +273,38 @@ fun PixelPetalTimerDial(
         ),
         label = "pixelPetalAmp",
     )
-    val digitAlpha by animateFloatAsState(
+    val digitAlphaState = animateFloatAsState(
         targetValue = if (paused) 0.44f else 1f,
         animationSpec = tween(durationMillis = 220),
         label = "pixelDigitAlpha",
     )
 
-    val inf = rememberInfiniteTransition(label = "pixelPetalSpin")
-    val spinDeg by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 38_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pixelSpinDeg",
-    )
-    val breathePhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "pixelDotBreathe",
-    )
+    val spinDegState: State<Float>
+    val breathePhaseState: State<Float>
+    if (isActiveSpin) {
+        val inf = rememberInfiniteTransition(label = "pixelPetalSpin")
+        spinDegState = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 38_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "pixelSpinDeg",
+        )
+        breathePhaseState = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2_400, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pixelDotBreathe",
+        )
+    } else {
+        spinDegState = StaticZeroFloat
+        breathePhaseState = StaticZeroFloat
+    }
 
     val petalFill = cs.surfaceContainer
     val petalBorder = cs.outlineVariant.copy(alpha = 0.45f)
@@ -304,68 +319,78 @@ fun PixelPetalTimerDial(
             modifier = Modifier.size(dialSize),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val baseR = size.minDimension * 0.435f
-                val amp = (8.5.dp.toPx()) * petalAmpRatio
-                val steps = 160
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val baseR = size.minDimension * 0.435f
+                        val maxAmp = 8.5.dp.toPx()
+                        val borderStroke = Stroke(width = 1.dp.toPx())
+                        val ringRadius = baseR - 19.dp.toPx()
+                        val strokePx = 6.dp.toPx()
+                        val ringStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                        val topLeft = Offset(cx - ringRadius, cy - ringRadius)
+                        val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
+                        val anchorRadius = 3.5.dp.toPx()
+                        val anchorCenter = Offset(cx, cy - ringRadius)
+                        val activeArcColor = accentColor.copy(alpha = if (paused) 0.52f else 1f)
+                        val steps = 160
 
-                petalPath.reset()
-                for (i in 0..steps) {
-                    val theta = (i.toDouble() / steps) * PI * 2.0
-                    val r = baseR + amp * cos(12.0 * theta).toFloat()
-                    val x = cx + r * cos(theta).toFloat()
-                    val y = cy + r * sin(theta).toFloat()
-                    if (i == 0) petalPath.moveTo(x, y) else petalPath.lineTo(x, y)
-                }
-                petalPath.close()
+                        onDrawBehind {
+                            val amp = maxAmp * petalAmpRatioState.value
+                            petalPath.reset()
+                            for (i in 0..steps) {
+                                val theta = (i.toDouble() / steps) * PI * 2.0
+                                val r = baseR + amp * cos(12.0 * theta).toFloat()
+                                val x = cx + r * cos(theta).toFloat()
+                                val y = cy + r * sin(theta).toFloat()
+                                if (i == 0) petalPath.moveTo(x, y) else petalPath.lineTo(x, y)
+                            }
+                            petalPath.close()
 
-                rotate(degrees = if (isActiveSpin) spinDeg else 0f, pivot = Offset(cx, cy)) {
-                    drawPath(path = petalPath, color = petalFill)
-                    drawPath(
-                        path = petalPath,
-                        color = petalBorder,
-                        style = Stroke(width = 1.dp.toPx()),
-                    )
-                }
+                            rotate(degrees = if (isActiveSpin) spinDegState.value else 0f, pivot = Offset(cx, cy)) {
+                                drawPath(path = petalPath, color = petalFill)
+                                drawPath(
+                                    path = petalPath,
+                                    color = petalBorder,
+                                    style = borderStroke,
+                                )
+                            }
 
-                // 内环 M3 圆头进度弧
-                val ringRadius = baseR - 19.dp.toPx()
-                val strokePx = 6.dp.toPx()
-                val topLeft = Offset(cx - ringRadius, cy - ringRadius)
-                val arcSize = Size(ringRadius * 2f, ringRadius * 2f)
+                            drawArc(
+                                color = trackColor,
+                                startAngle = -90f,
+                                sweepAngle = 360f,
+                                useCenter = false,
+                                topLeft = topLeft,
+                                size = arcSize,
+                                style = ringStroke,
+                            )
 
-                drawArc(
-                    color = trackColor,
-                    startAngle = -90f,
-                    sweepAngle = 360f,
-                    useCenter = false,
-                    topLeft = topLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                )
-
-                val sweep = (360f * animatedProgress).coerceIn(0f, 360f)
-                if (sweep > 0.5f) {
-                    drawArc(
-                        color = accentColor.copy(alpha = if (paused) 0.52f else 1f),
-                        startAngle = -90f,
-                        sweepAngle = sweep,
-                        useCenter = false,
-                        topLeft = topLeft,
-                        size = arcSize,
-                        style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                    )
-                } else if (idle) {
-                    // 待机 12 点位轻点锚点
-                    drawCircle(
-                        color = accentColor,
-                        radius = 3.5.dp.toPx(),
-                        center = Offset(cx, cy - ringRadius),
-                    )
-                }
-            }
+                            val sweep = (360f * animatedProgressState.value).coerceIn(0f, 360f)
+                            if (sweep > 0.5f) {
+                                drawArc(
+                                    color = activeArcColor,
+                                    startAngle = -90f,
+                                    sweepAngle = sweep,
+                                    useCenter = false,
+                                    topLeft = topLeft,
+                                    size = arcSize,
+                                    style = ringStroke,
+                                )
+                            } else if (idle) {
+                                // 待机 12 点位轻点锚点
+                                drawCircle(
+                                    color = accentColor,
+                                    radius = anchorRadius,
+                                    center = anchorCenter,
+                                )
+                            }
+                        }
+                    },
+            )
 
             Column(
                 modifier = Modifier.padding(horizontal = UiTokens.Spacing.Xl),
@@ -396,7 +421,7 @@ fun PixelPetalTimerDial(
                     color = cs.onSurface,
                     maxLines = 1,
                     softWrap = false,
-                    modifier = Modifier.alpha(digitAlpha),
+                    modifier = Modifier.graphicsLayer { alpha = digitAlphaState.value },
                 )
 
                 Row(
@@ -410,12 +435,11 @@ fun PixelPetalTimerDial(
                     Box(
                         modifier = Modifier
                             .size(6.dp)
+                            .graphicsLayer {
+                                alpha = if (isActiveSpin) 0.35f + 0.65f * breathePhaseState.value else 0.45f
+                            }
                             .clip(CircleShape)
-                            .background(
-                                accentColor.copy(
-                                    alpha = if (isActiveSpin) 0.35f + 0.65f * breathePhase else 0.45f,
-                                ),
-                            ),
+                            .background(accentColor),
                     )
                     Text(
                         text = endTimeLabel,
@@ -495,22 +519,27 @@ fun FlipDeckTimerDial(
     modifier: Modifier = Modifier,
 ) {
     val cs = MaterialTheme.colorScheme
+    val isRunning = !idle && !paused
     val split = remember(timeText) { splitFlipTime(timeText) }
-    val digitAlpha by animateFloatAsState(
+    val digitAlphaState = animateFloatAsState(
         targetValue = if (paused) 0.48f else 1f,
         animationSpec = tween(220),
         label = "flipDigitAlpha",
     )
-    val inf = rememberInfiniteTransition(label = "flipColon")
-    val colonAlpha by inf.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.28f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "flipColonPulse",
-    )
+    val colonAlphaState: State<Float> = if (isRunning) {
+        val inf = rememberInfiniteTransition(label = "flipColon")
+        inf.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.28f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "flipColonPulse",
+        )
+    } else {
+        StaticOneFloat
+    }
 
     Column(
         modifier = modifier
@@ -551,7 +580,7 @@ fun FlipDeckTimerDial(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .alpha(digitAlpha),
+                .graphicsLayer { alpha = digitAlphaState.value },
             horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -565,7 +594,9 @@ fun FlipDeckTimerDial(
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.alpha(if (!idle && !paused) colonAlpha else 0.55f),
+                modifier = Modifier.graphicsLayer {
+                    alpha = if (isRunning) colonAlphaState.value else 0.55f
+                },
             ) {
                 Box(
                     modifier = Modifier
@@ -751,40 +782,49 @@ fun AcousticBloomPromptClock(
         animationSpec = tween(420),
         label = "bloomTone",
     )
-    val digitAlpha by animateFloatAsState(
+    val digitAlphaState = animateFloatAsState(
         targetValue = if (paused) 0.46f else 1f,
         animationSpec = tween(220),
         label = "bloomDigitAlpha",
     )
 
-    val inf = rememberInfiniteTransition(label = "bloomBreath")
-    val breath by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5_200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "bloomBreathPhase",
-    )
-    val rotA by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 28_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "bloomRotA",
-    )
-    val rotB by inf.animateFloat(
-        initialValue = 360f,
-        targetValue = 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "bloomRotB",
-    )
+    val breathState: State<Float>
+    val rotAState: State<Float>
+    val rotBState: State<Float>
+    if (isRunning) {
+        val inf = rememberInfiniteTransition(label = "bloomBreath")
+        breathState = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 5_200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "bloomBreathPhase",
+        )
+        rotAState = inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 28_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "bloomRotA",
+        )
+        rotBState = inf.animateFloat(
+            initialValue = 360f,
+            targetValue = 0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 22_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "bloomRotB",
+        )
+    } else {
+        breathState = StaticZeroFloat
+        rotAState = StaticZeroFloat
+        rotBState = StaticZeroFloat
+    }
 
     val petalPath = remember { Path() }
     val coreBg = cs.surfaceContainerLow
@@ -815,65 +855,77 @@ fun AcousticBloomPromptClock(
             modifier = Modifier.size(dialSize),
             contentAlignment = Alignment.Center,
         ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val cx = size.width / 2f
-                val cy = size.height / 2f
-                val breathFactor = if (isRunning) (0.94f + 0.11f * breath) else 0.96f
+            Spacer(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .drawWithCache {
+                        val cx = size.width / 2f
+                        val cy = size.height / 2f
+                        val pivot = Offset(cx, cy)
+                        val layerStroke = Stroke(width = 1.dp.toPx())
+                        val ringStroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+                        val ringR = 86.dp.toPx()
+                        val ringTl = Offset(cx - ringR, cy - ringR)
+                        val ringSz = Size(ringR * 2f, ringR * 2f)
+                        val steps = 120
 
-                fun drawOrganicLayer(radiusRatio: Float, alpha: Float, rotDeg: Float, phaseShift: Double) {
-                    val baseR = size.minDimension * radiusRatio * breathFactor
-                    petalPath.reset()
-                    val steps = 120
-                    for (i in 0..steps) {
-                        val t = (i.toDouble() / steps) * PI * 2.0
-                        val wobble = 1.0 + 0.055 * cos(3.0 * t + phaseShift) + 0.032 * sin(5.0 * t)
-                        val r = (baseR * wobble).toFloat()
-                        val x = cx + r * cos(t).toFloat()
-                        val y = cy + r * sin(t).toFloat()
-                        if (i == 0) petalPath.moveTo(x, y) else petalPath.lineTo(x, y)
-                    }
-                    petalPath.close()
-                    rotate(degrees = if (isRunning) rotDeg else 0f, pivot = Offset(cx, cy)) {
-                        drawPath(petalPath, color = activeTone.copy(alpha = alpha))
-                        drawPath(
-                            petalPath,
-                            color = activeTone.copy(alpha = (alpha * 1.45f).coerceAtMost(0.42f)),
-                            style = Stroke(width = 1.dp.toPx()),
-                        )
-                    }
-                }
+                        onDrawBehind {
+                            val breathFactor = if (isRunning) (0.94f + 0.11f * breathState.value) else 0.96f
+                            val rotA = rotAState.value
+                            val rotB = rotBState.value
 
-                drawOrganicLayer(radiusRatio = 0.44f, alpha = if (isMicroBreak) 0.16f else 0.11f, rotDeg = rotA, phaseShift = 0.0)
-                drawOrganicLayer(radiusRatio = 0.395f, alpha = if (isMicroBreak) 0.20f else 0.14f, rotDeg = rotB, phaseShift = 1.1)
-                drawOrganicLayer(radiusRatio = 0.35f, alpha = if (isMicroBreak) 0.24f else 0.17f, rotDeg = rotA * 0.6f, phaseShift = 2.2)
+                            fun drawOrganicLayer(radiusRatio: Float, alpha: Float, rotDeg: Float, phaseShift: Double) {
+                                val baseR = size.minDimension * radiusRatio * breathFactor
+                                petalPath.reset()
+                                for (i in 0..steps) {
+                                    val t = (i.toDouble() / steps) * PI * 2.0
+                                    val wobble = 1.0 + 0.055 * cos(3.0 * t + phaseShift) + 0.032 * sin(5.0 * t)
+                                    val r = (baseR * wobble).toFloat()
+                                    val x = cx + r * cos(t).toFloat()
+                                    val y = cy + r * sin(t).toFloat()
+                                    if (i == 0) petalPath.moveTo(x, y) else petalPath.lineTo(x, y)
+                                }
+                                petalPath.close()
+                                rotate(degrees = if (isRunning) rotDeg else 0f, pivot = pivot) {
+                                    drawPath(petalPath, color = activeTone.copy(alpha = alpha))
+                                    drawPath(
+                                        petalPath,
+                                        color = activeTone.copy(alpha = (alpha * 1.45f).coerceAtMost(0.42f)),
+                                        style = layerStroke,
+                                    )
+                                }
+                            }
 
-                // 微休息 10 秒倒数环，贴在核心外缘
-                if (isMicroBreak) {
-                    val ringR = 86.dp.toPx()
-                    val frac = (microBreakRemainingSeconds!!.toFloat() / restSeconds.coerceAtLeast(1).toFloat())
-                        .coerceIn(0f, 1f)
-                    val tl = Offset(cx - ringR, cy - ringR)
-                    val sz = Size(ringR * 2f, ringR * 2f)
-                    drawArc(
-                        color = trackColor,
-                        startAngle = -90f,
-                        sweepAngle = 360f,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = sz,
-                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                    drawArc(
-                        color = activeTone,
-                        startAngle = -90f,
-                        sweepAngle = 360f * frac,
-                        useCenter = false,
-                        topLeft = tl,
-                        size = sz,
-                        style = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round),
-                    )
-                }
-            }
+                            drawOrganicLayer(radiusRatio = 0.44f, alpha = if (isMicroBreak) 0.16f else 0.11f, rotDeg = rotA, phaseShift = 0.0)
+                            drawOrganicLayer(radiusRatio = 0.395f, alpha = if (isMicroBreak) 0.20f else 0.14f, rotDeg = rotB, phaseShift = 1.1)
+                            drawOrganicLayer(radiusRatio = 0.35f, alpha = if (isMicroBreak) 0.24f else 0.17f, rotDeg = rotA * 0.6f, phaseShift = 2.2)
+
+                            // 微休息 10 秒倒数环，贴在核心外缘
+                            if (isMicroBreak) {
+                                val frac = (microBreakRemainingSeconds!!.toFloat() / restSeconds.coerceAtLeast(1).toFloat())
+                                    .coerceIn(0f, 1f)
+                                drawArc(
+                                    color = trackColor,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f,
+                                    useCenter = false,
+                                    topLeft = ringTl,
+                                    size = ringSz,
+                                    style = ringStroke,
+                                )
+                                drawArc(
+                                    color = activeTone,
+                                    startAngle = -90f,
+                                    sweepAngle = 360f * frac,
+                                    useCenter = false,
+                                    topLeft = ringTl,
+                                    size = ringSz,
+                                    style = ringStroke,
+                                )
+                            }
+                        }
+                    },
+            )
 
             // 中央柔雾核心
             Box(
@@ -909,7 +961,7 @@ fun AcousticBloomPromptClock(
                         color = cs.onSurface,
                         maxLines = 1,
                         softWrap = false,
-                        modifier = Modifier.alpha(digitAlpha),
+                        modifier = Modifier.graphicsLayer { alpha = digitAlphaState.value },
                     )
                     Text(
                         text = subText,
@@ -955,27 +1007,31 @@ fun PulseHorizonPromptClock(
         animationSpec = tween(400),
         label = "pulseTone",
     )
-    val digitAlpha by animateFloatAsState(
+    val digitAlphaState = animateFloatAsState(
         targetValue = if (paused) 0.46f else 1f,
         animationSpec = tween(220),
         label = "pulseDigitAlpha",
     )
-    val waveActivity by animateFloatAsState(
+    val waveActivityState = animateFloatAsState(
         targetValue = if (isRunning) 1f else 0.14f,
         animationSpec = tween(350),
         label = "pulseActivity",
     )
 
-    val inf = rememberInfiniteTransition(label = "pulseWave")
-    val wavePhase by inf.animateFloat(
-        initialValue = 0f,
-        targetValue = (PI * 2.0).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2_400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "pulseWavePhase",
-    )
+    val wavePhaseState: State<Float> = if (isRunning) {
+        val inf = rememberInfiniteTransition(label = "pulseWave")
+        inf.animateFloat(
+            initialValue = 0f,
+            targetValue = (PI * 2.0).toFloat(),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2_400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "pulseWavePhase",
+        )
+    } else {
+        StaticZeroFloat
+    }
 
     val displayTime = if (isMicroBreak) {
         "00:%02d".format(microBreakRemainingSeconds!!.coerceAtLeast(0))
@@ -1054,41 +1110,47 @@ fun PulseHorizonPromptClock(
             color = cs.onSurface,
             maxLines = 1,
             softWrap = false,
-            modifier = Modifier.alpha(digitAlpha),
+            modifier = Modifier.graphicsLayer { alpha = digitAlphaState.value },
         )
 
         // 22 根实时声波示波条
         val barTrackColor = cs.surfaceContainerHighest
-        Canvas(
+        Spacer(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
-        ) {
-            val count = 22
-            val gap = 4.dp.toPx()
-            val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(3.dp.toPx())
-            val maxH = size.height
-            val minH = 7.dp.toPx()
-            val centerY = size.height / 2f
+                .height(54.dp)
+                .drawWithCache {
+                    val count = 22
+                    val gap = 4.dp.toPx()
+                    val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(3.dp.toPx())
+                    val maxH = size.height
+                    val minH = 7.dp.toPx()
+                    val centerY = size.height / 2f
+                    val cornerRadius = CornerRadius(barW / 2f, barW / 2f)
+                    val speed = if (isMicroBreak) 1.5f else 1.0f
 
-            for (i in 0 until count) {
-                val normPos = (i.toFloat() / (count - 1)) * 2f - 1f // -1..1
-                val envelope = (1f - 0.58f * normPos * normPos).coerceIn(0.28f, 1f)
-                val speed = if (isMicroBreak) 1.5f else 1.0f
-                val wave = 0.5f + 0.5f * sin(wavePhase * speed + i * 0.55f)
-                val harmonic = 0.5f + 0.5f * cos(wavePhase * 0.7f - i * 0.35f)
-                val amp = (0.28f + 0.72f * (0.65f * wave + 0.35f * harmonic)) * envelope * waveActivity
-                val h = (minH + (maxH - minH) * amp).coerceIn(minH, maxH)
-                val left = i * (barW + gap)
-                val barAlpha = if (isRunning) (0.48f + 0.45f * envelope) else 0.28f
-                drawRoundRect(
-                    color = activeTone.copy(alpha = barAlpha),
-                    topLeft = Offset(left, centerY - h / 2f),
-                    size = Size(barW, h),
-                    cornerRadius = CornerRadius(barW / 2f, barW / 2f),
-                )
-            }
-        }
+                    onDrawBehind {
+                        val wavePhase = wavePhaseState.value
+                        val waveActivity = waveActivityState.value
+                        for (i in 0 until count) {
+                            val normPos = (i.toFloat() / (count - 1)) * 2f - 1f // -1..1
+                            val envelope = (1f - 0.58f * normPos * normPos).coerceIn(0.28f, 1f)
+                            val wave = 0.5f + 0.5f * sin(wavePhase * speed + i * 0.55f)
+                            val harmonic = 0.5f + 0.5f * cos(wavePhase * 0.7f - i * 0.35f)
+                            val amp = (0.28f + 0.72f * (0.65f * wave + 0.35f * harmonic)) * envelope * waveActivity
+                            val h = (minH + (maxH - minH) * amp).coerceIn(minH, maxH)
+                            val left = i * (barW + gap)
+                            val barAlpha = if (isRunning) (0.48f + 0.45f * envelope) else 0.28f
+                            drawRoundRect(
+                                color = activeTone.copy(alpha = barAlpha),
+                                topLeft = Offset(left, centerY - h / 2f),
+                                size = Size(barW, h),
+                                cornerRadius = cornerRadius,
+                            )
+                        }
+                    }
+                },
+        )
 
         // 底部细进度轨 + 节奏与结束时刻
         Column(

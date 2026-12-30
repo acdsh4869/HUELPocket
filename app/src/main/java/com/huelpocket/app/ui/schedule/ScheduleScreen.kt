@@ -422,14 +422,20 @@ fun ScheduleScreen(
                 )
 
                 // 课表网格
+                val weekSessions = remember(sessions, state.currentWeek) {
+                    sessions.filter { it.weekIndex == state.currentWeek }
+                }
+                val weekStartDate = remember(state.weekStatus?.weekOneStart, state.currentWeek) {
+                    state.weekStatus?.weekOneStart
+                        ?.let { com.huelpocket.app.core.WeekMath.startOfWeek(it, com.huelpocket.app.core.WeekStartDay.MONDAY) }
+                        ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong())
+                }
                 ScheduleGrid(
-                    sessions = sessions.filter { it.weekIndex == state.currentWeek },
+                    sessions = weekSessions,
                     periods = periods,
                     currentWeek = state.currentWeek,
                     realWeek = state.realWeek,
-                    weekStartDate = state.weekStatus?.weekOneStart
-                        ?.let { com.huelpocket.app.core.WeekMath.startOfWeek(it, com.huelpocket.app.core.WeekStartDay.MONDAY) }
-                        ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong()),
+                    weekStartDate = weekStartDate,
                     notes = courseNotes,
                     onCourseClick = { clicked ->
                         selectedCourses = clicked.map { CourseDetailTarget.fromSession(it, periods) }
@@ -1144,6 +1150,7 @@ private fun CourseBlock(
             .clickable(onClick = onClick),
         shape = GlassTheme.shapes.compact,
         level = GlassLevel.Regular,
+        shadow = false,
         contentColor = GlassTheme.colors.textPrimary,
         contentAlignment = Alignment.TopStart,
     ) {

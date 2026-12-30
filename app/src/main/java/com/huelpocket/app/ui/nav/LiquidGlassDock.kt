@@ -38,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -175,10 +174,12 @@ internal fun LiquidGlassDock(
     }
 
     val indicatorSlot = remember { Animatable(selectedIndex.toFloat()) }
+    // 拖拽速度引起的液滴弹性拉伸改由 Animatable 驱动、仅在 graphicsLayer 内读取，
+    // 彻底消除拖动期间每帧（120Hz）写 mutableFloatStateOf 触发整棵 Dock 重组。
+    val stretchAnim = remember { Animatable(0f) }
     var isPressed by remember { mutableStateOf(false) }
     var isDragging by remember { mutableStateOf(false) }
     var hoveredSlot by remember { mutableStateOf<Int?>(null) }
-    var dragVelocityBoost by remember { mutableFloatStateOf(0f) }
 
     // 非拖拽态跟随目标 Tab 弹簧滑入
     LaunchedEffect(selectedIndex, isDragging) {
@@ -203,11 +204,6 @@ internal fun LiquidGlassDock(
         targetValue = if (isDragging) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessMediumLow),
         label = "dockDragProgress",
-    )
-    val stretchProgress = animateFloatAsState(
-        targetValue = if (isDragging) dragVelocityBoost else 0f,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = Spring.StiffnessMedium),
-        label = "dockStretch",
     )
 
     val dockOuterModifier = modifier
@@ -270,9 +266,11 @@ internal fun LiquidGlassDock(
                             lastHovered = initialHover
                             isDragging = true
                             hoveredSlot = initialHover
-                            dragVelocityBoost = 0f
                             val fraction = DockDragLogic.fractionAt(currentX, size.width.toFloat(), count)
-                            scope.launch { indicatorSlot.snapTo(fraction) }
+                            scope.launch {
+                                stretchAnim.snapTo(0f)
+                                indicatorSlot.snapTo(fraction)
+                            }
                             if (initialHover != startSlot) {
                                 triggerDockTick()
                             }
@@ -289,9 +287,17 @@ internal fun LiquidGlassDock(
                             )
                             isDragging = false
                             hoveredSlot = null
-                            dragVelocityBoost = 0f
                             tracker.resetTracking()
                             totalDrag = 0f
+                            scope.launch {
+                                stretchAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.68f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
                             if (commitSlot != null) {
                                 if (commitSlot != lastHovered) {
                                     triggerDockTick()
@@ -312,9 +318,17 @@ internal fun LiquidGlassDock(
                         onDragCancel = {
                             isDragging = false
                             hoveredSlot = null
-                            dragVelocityBoost = 0f
                             tracker.resetTracking()
                             totalDrag = 0f
+                            scope.launch {
+                                stretchAnim.animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.68f,
+                                        stiffness = Spring.StiffnessMedium,
+                                    ),
+                                )
+                            }
                             scope.launch {
                                 indicatorSlot.animateTo(
                                     targetValue = latestSelectedIndex.toFloat(),
@@ -330,9 +344,18 @@ internal fun LiquidGlassDock(
                         tracker.addPosition(change.uptimeMillis, change.position)
                         totalDrag += dragAmount
                         currentX = change.position.x
-                        dragVelocityBoost = (abs(dragAmount) / 28f).coerceIn(0f, 1f)
+                        val targetStretch = (abs(dragAmount) / 28f).coerceIn(0f, 1f)
                         val fraction = DockDragLogic.fractionAt(currentX, size.width.toFloat(), count)
                         scope.launch { indicatorSlot.snapTo(fraction) }
+                        scope.launch {
+                            stretchAnim.animateTo(
+                                targetValue = targetStretch,
+                                animationSpec = spring(
+                                    dampingRatio = 0.68f,
+                                    stiffness = Spring.StiffnessMedium,
+                                ),
+                            )
+                        }
                         val hovered = DockDragLogic.slotAt(currentX, size.width.toFloat(), count)
                         if (hovered != lastHovered) {
                             lastHovered = hovered
@@ -370,7 +393,7 @@ internal fun LiquidGlassDock(
                 pillTopPx = pillTopPx,
                 trackWindowPosProvider = { trackWindowPos.value },
                 dragProgressProvider = { dragProgress.value },
-                stretchProvider = { stretchProgress.value },
+                stretchProvider = { stretchAnim.value },
             )
 
             // 视觉高亮在拖动期间跟随 hoveredSlot，松手后回到真实选中 Tab

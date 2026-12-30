@@ -23,10 +23,12 @@ class WebDavSyncClientTest {
         assertEquals("Folder URL should append clean folder", "https://dav.jianguoyun.com/dav/HUELPocket/", defaultEp.folderUrl)
         assertEquals("File URL should target focus-backup.json", "https://dav.jianguoyun.com/dav/HUELPocket/focus-backup.json", defaultEp.fileUrl)
 
-        val lanEp = normalizeWebDavEndpoints(
-            WebDavConfig(serverUrl = "http://192.168.1.10:5005/dav", remoteFolder = ""),
-        )
-        assertEquals("Private LAN HTTP should be allowed", "http://192.168.1.10:5005/dav/HUELPocket/", lanEp.folderUrl)
+        try {
+            normalizeWebDavEndpoints(WebDavConfig(serverUrl = "http://192.168.1.10:5005/dav", remoteFolder = ""))
+            fail("Cleartext LAN HTTP WebDAV must be rejected to match network_security_config")
+        } catch (_: IllegalArgumentException) {
+            // expected
+        }
 
         try {
             normalizeWebDavEndpoints(WebDavConfig(serverUrl = "http://example.com/dav/"))
@@ -94,5 +96,60 @@ class WebDavSyncClientTest {
         val dlRes = client.downloadBackup(cfg)
         assertTrue("GET 200 should succeed", dlRes is WebDavSyncClient.Result.Ok)
         assertEquals("Downloaded JSON should match uploaded", sampleJson, (dlRes as WebDavSyncClient.Result.Ok).value)
+    }
+
+    @Test
+    fun client_etagAndIfMatchConflict_returnsHttp412() = runBlocking {
+        var currentEtag = "\"v1\""
+        var storedPayload = """{"version":1,"tags":[],"sessions":[]}"""
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val respBuilder = Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .message("Mock")
+                when (req.method) {
+                    "MKCOL" -> respBuilder.code(405).body("".toResponseBody("text/plain".toMediaType()))
+                    "GET" -> respBuilder
+                        .code(200)
+                        .header("ETag", currentEtag)
+                        .body(storedPayload.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    "PUT" -> {
+                        val ifMatch = req.header("If-Match")
+                        if (ifMatch != null && ifMatch != currentEtag) {
+                            respBuilder.code(412).body("".toResponseBody("text/plain".toMediaType()))
+                        } else {
+                            val buf = Buffer()
+                            req.body?.writeTo(buf)
+                            storedPayload = buf.readUtf8()
+                            currentEtag = "\"v2\""
+                            respBuilder.code(204).header("ETag", currentEtag)
+                                .body("".toResponseBody("text/plain".toMediaType()))
+                        }
+                    }
+                    else -> respBuilder.code(405).body("".toResponseBody("text/plain".toMediaType()))
+                }.build()
+            }
+            .build()
+
+        val cfg = WebDavConfig(
+            serverUrl = "https://dav.jianguoyun.com/dav/",
+            username = "student@huel.edu.cn",
+            appPassword = "app-password-1234",
+            remoteFolder = "HUELPocket",
+        )
+        val client = WebDavSyncClient(mockClient)
+
+        val meta = client.downloadBackupWithMeta(cfg)
+        assertTrue("downloadBackupWithMeta should succeed", meta is WebDavSyncClient.Result.Ok)
+        assertEquals("ETag should be captured", "\"v1\"", (meta as WebDavSyncClient.Result.Ok).value.etag)
+
+        val stalePut = client.uploadBackup(cfg, storedPayload, ifMatchEtag = "\"old\"")
+        assertTrue("Stale If-Match should fail", stalePut is WebDavSyncClient.Result.Error)
+        assertEquals("Stale If-Match should return HTTP 412", 412, (stalePut as WebDavSyncClient.Result.Error).httpCode)
+
+        val freshPut = client.uploadBackup(cfg, storedPayload, ifMatchEtag = "\"v1\"")
+        assertTrue("Matching If-Match should succeed", freshPut is WebDavSyncClient.Result.Ok)
     }
 }

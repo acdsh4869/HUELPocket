@@ -36,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -461,8 +460,8 @@ private fun FloatingDockOverlay(
 ) {
     val context = LocalContext.current
     val currentVersion = remember(context) { AppUpdate.localVersion(context) }
-    val remoteRelease by UpdateCenter.release.collectAsState(initial = null)
-    val mutedVersion by UpdateCenter.mutedVersion.collectAsState(initial = null)
+    val remoteRelease by UpdateCenter.release.collectAsStateWithLifecycle()
+    val mutedVersion by UpdateCenter.mutedVersion.collectAsStateWithLifecycle()
     val hasUpdate = AppUpdate.shouldShowDot(currentVersion, remoteRelease?.version, mutedVersion)
 
     AnimatedVisibility(

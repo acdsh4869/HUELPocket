@@ -6,11 +6,13 @@ import android.content.Intent
 import android.os.PowerManager
 import android.util.Log
 import com.huelpocket.app.core.AppGraph
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * 上课提醒闹钟的接收者。
@@ -44,32 +46,43 @@ class ClassReminderReceiver : BroadcastReceiver() {
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                // 二次确认开关：用户可能在闹钟排好之后关掉了提醒，残留的这一次不该再响
-                val enabled = runCatching {
-                    AppGraph.uiPrefsStore.flow.first().classReminderEnabled
-                }.getOrDefault(false)
-                if (enabled) {
-                    ReminderNotifications.postClassReminder(
-                        appContext,
-                        title.ifBlank { "该上课了" },
-                        body,
-                    )
-                    Log.w(TAG, "posted class reminder: $title | $body")
-                } else {
-                    Log.w(TAG, "class reminder suppressed: switch disabled")
+                withTimeout(RECEIVER_TIMEOUT_MS) {
+                    // 二次确认开关：用户可能在闹钟排好之后关掉了提醒，残留的这一次不该再响
+                    val enabled = try {
+                        AppGraph.uiPrefsStore.flow.first().classReminderEnabled
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Exception) {
+                        Log.w(TAG, "failed to read classReminderEnabled", err)
+                        false
+                    }
+                    if (enabled) {
+                        ReminderNotifications.postClassReminder(
+                            appContext,
+                            title.ifBlank { "该上课了" },
+                            body,
+                        )
+                        Log.w(TAG, "posted class reminder: $title | $body")
+                    } else {
+                        Log.w(TAG, "class reminder suppressed: switch disabled")
+                    }
+                    // 无论这次有没有发，都要按当前课表补齐后续闹钟槽位：关掉开关时 reschedule 会清空全部槽位
+                    try {
+                        ClassReminderScheduler.reschedule(
+                            appContext,
+                            nowMillis = maxOf(System.currentTimeMillis(), triggerAt + 1_000L),
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (err: Throwable) {
+                        Log.w(TAG, "reschedule in receiver failed", err)
+                    }
                 }
-                // 无论这次有没有发，都要按当前课表补齐后续闹钟槽位：关掉开关时 reschedule 会清空全部槽位
-                runCatching {
-                    ClassReminderScheduler.reschedule(
-                        appContext,
-                        nowMillis = maxOf(System.currentTimeMillis(), triggerAt + 1_000L),
-                    )
-                }.onFailure { err ->
-                    Log.w(TAG, "reschedule in receiver failed", err)
-                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "class reminder receiver failed", t)
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
-                pending.finish()
+                runCatching { pending.finish() }
             }
         }
     }
@@ -77,5 +90,6 @@ class ClassReminderReceiver : BroadcastReceiver() {
     private companion object {
         const val TAG = "ClassReminder"
         const val WAKE_LOCK_TIMEOUT_MS = 10_000L
+        const val RECEIVER_TIMEOUT_MS = 8_500L
     }
 }

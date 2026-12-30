@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
@@ -215,21 +216,25 @@ public fun Modifier.liquidGlassBackdrop(
         return this
             .glassRim(shape, rimLight, rimShadow)
             .clip(shape)
-            .drawBehind {
-                drawRect(fallbackTint)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to colors.sheen,
-                        0.55f to colors.sheen.copy(alpha = 0f),
-                    ),
+            .drawWithCache {
+                val sheenBrush = Brush.verticalGradient(
+                    0f to colors.sheen,
+                    0.55f to colors.sheen.copy(alpha = 0f),
                 )
-                if (style.innerShadowAlpha > 0f) {
-                    drawRect(
-                        brush = Brush.verticalGradient(
-                            0.65f to Color.Transparent,
-                            1f to rimShadow.copy(alpha = (rimShadow.alpha * style.innerShadowAlpha).coerceIn(0f, 0.35f)),
-                        ),
+                val innerShadowBrush = if (style.innerShadowAlpha > 0f) {
+                    Brush.verticalGradient(
+                        0.65f to Color.Transparent,
+                        1f to rimShadow.copy(alpha = (rimShadow.alpha * style.innerShadowAlpha).coerceIn(0f, 0.35f)),
                     )
+                } else {
+                    null
+                }
+                onDrawBehind {
+                    drawRect(fallbackTint)
+                    drawRect(brush = sheenBrush)
+                    if (innerShadowBrush != null) {
+                        drawRect(brush = innerShadowBrush)
+                    }
                 }
             }
     }
@@ -258,15 +263,16 @@ public fun Modifier.liquidGlassBackdrop(
         Modifier
             .glassRim(shape, rimLight, rimShadow)
             .clip(shape)
-            .drawWithContent {
-                drawContent()
-                drawRect(liveTint)
-                drawRect(
-                    brush = Brush.verticalGradient(
-                        0f to colors.sheen,
-                        0.55f to colors.sheen.copy(alpha = 0f),
-                    ),
+            .drawWithCache {
+                val sheenBrush = Brush.verticalGradient(
+                    0f to colors.sheen,
+                    0.55f to colors.sheen.copy(alpha = 0f),
                 )
+                onDrawWithContent {
+                    drawContent()
+                    drawRect(liveTint)
+                    drawRect(brush = sheenBrush)
+                }
             }
     }
 

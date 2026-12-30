@@ -75,6 +75,7 @@ internal fun buildPersistentSetCookieHeader(
 private val CAS_TARGET = CookieTarget("https://cas.huel.edu.cn/cas", "/cas")
 private val LIBRARY_5READ_TARGET = CookieTarget("https://zhstsg-jx.5read.com/", "/")
 private val CHAOXING_V1_TARGET = CookieTarget("https://v1.chaoxing.com/", "/")
+private val CHAOXING_OFFICE_TARGET = CookieTarget("https://office.chaoxing.com/", "/")
 private val CHAOXING_SPACE_TARGET = CookieTarget("https://i.mooc.chaoxing.com/", "/")
 private val CAMPUS_PAY_TARGET = CookieTarget("https://cwcsf.huel.edu.cn/", "/")
 private val EAS_TARGET = CookieTarget("https://xk.huel.edu.cn/jwglxt", "/jwglxt")
@@ -95,7 +96,13 @@ internal fun persistentCookieTargetsForUrl(url: String?): List<CookieTarget> {
             if (lower.contains("/clogin/login") || lower.contains("passport")) {
                 emptyList()
             } else {
-                listOf(CAS_TARGET, LIBRARY_5READ_TARGET, CHAOXING_V1_TARGET, CHAOXING_SPACE_TARGET)
+                listOf(
+                    CAS_TARGET,
+                    LIBRARY_5READ_TARGET,
+                    CHAOXING_V1_TARGET,
+                    CHAOXING_OFFICE_TARGET,
+                    CHAOXING_SPACE_TARGET,
+                )
             }
         }
         host == "cwcsf.huel.edu.cn" -> {
@@ -180,6 +187,7 @@ internal object WebCookiePersistence {
     fun hasChaoxingSession(): Boolean = runCatching {
         val cm = CookieManager.getInstance()
         hasChaoxingSessionCookies(cm.getCookie(CHAOXING_V1_TARGET.url)) ||
+            hasChaoxingSessionCookies(cm.getCookie(CHAOXING_OFFICE_TARGET.url)) ||
             hasChaoxingSessionCookies(cm.getCookie(CHAOXING_SPACE_TARGET.url))
     }.getOrDefault(false)
 
@@ -187,6 +195,7 @@ internal object WebCookiePersistence {
     fun hasLibraryOrCasSession(): Boolean = runCatching {
         val cm = CookieManager.getInstance()
         hasChaoxingSessionCookies(cm.getCookie(CHAOXING_V1_TARGET.url)) ||
+            hasChaoxingSessionCookies(cm.getCookie(CHAOXING_OFFICE_TARGET.url)) ||
             hasChaoxingSessionCookies(cm.getCookie(CHAOXING_SPACE_TARGET.url)) ||
             hasCasSessionCookies(cm.getCookie(CAS_TARGET.url))
     }.getOrDefault(false)
@@ -205,6 +214,7 @@ internal object WebCookiePersistence {
                 CAS_TARGET,
                 LIBRARY_5READ_TARGET,
                 CHAOXING_V1_TARGET,
+                CHAOXING_OFFICE_TARGET,
                 CHAOXING_SPACE_TARGET,
                 CAMPUS_PAY_TARGET,
             )

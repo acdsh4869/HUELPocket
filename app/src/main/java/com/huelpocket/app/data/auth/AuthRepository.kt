@@ -1,6 +1,7 @@
 package com.huelpocket.app.data.auth
 
 import com.huelpocket.app.core.AppError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -91,6 +92,8 @@ class AuthRepository(
 
                 val result = zfClient.login(account, password, pageInfo.csrfToken)
                 handleLoginResult(result, account, startEpoch)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: AppError) {
                 LoginStep.Error(e.message ?: "登录失败")
             } catch (e: Exception) {
@@ -114,6 +117,8 @@ class AuthRepository(
                     ?: zfClient.fetchLoginPage().also { pendingCsrfToken = it.csrfToken }.csrfToken
                 val result = zfClient.login(account, password, token, captcha)
                 handleLoginResult(result, account, startEpoch)
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (e: AppError) {
                 LoginStep.Error(e.message ?: "登录失败")
             } catch (e: Exception) {
@@ -150,7 +155,13 @@ class AuthRepository(
             result.needCaptcha -> {
                 // 服务端要求验证码（连续失败后 dlsfbxyzm=1）：拉取验证码图片让用户输入，
                 // 而不是踢回「请重新登录」—— 否则用户会无限循环在账密失败上。
-                val captcha = runCatching { zfClient.fetchCaptcha() }.getOrNull()
+                val captcha = try {
+                    zfClient.fetchCaptcha()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    null
+                }
                 if (captcha != null) {
                     LoginStep.NeedCaptcha(captcha)
                 } else {
@@ -182,17 +193,19 @@ class AuthRepository(
      */
     suspend fun verifySession(): Boolean = authMutex.withLock {
         withContext(Dispatchers.IO) {
+            val startEpoch = authEpoch.get()
             val sid = zfClient.currentSessionId?.takeIf { it.isNotBlank() }
                 ?: store.zfSessionId?.takeIf { it.isNotBlank() }
                 ?: return@withContext false
             val valid = zfClient.verifySession(sid)
-            if (valid) {
-                val rotated = zfClient.currentSessionId
-                if (!rotated.isNullOrBlank() && rotated != store.zfSessionId) {
-                    store.zfSessionId = rotated
-                }
+            if (!valid || authEpoch.get() != startEpoch) {
+                return@withContext false
             }
-            valid
+            val rotated = zfClient.currentSessionId
+            if (!rotated.isNullOrBlank() && rotated != store.zfSessionId && authEpoch.get() == startEpoch) {
+                store.zfSessionId = rotated
+            }
+            true
         }
     }
 

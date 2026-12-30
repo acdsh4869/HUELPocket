@@ -54,10 +54,10 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.auth.CampusCredentials
 import com.huelpocket.app.data.auth.resolveEffectiveCasCredentials
 import com.huelpocket.app.ui.components.LiquidInkSwitch
-import com.huelpocket.app.ui.life.PangguaiAuth
 import com.huelpocket.app.ui.web.WebCookiePersistence
 import com.huelpocket.app.ui.web.maskAccount
 import com.huelpocket.glassui.GlassTheme
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -145,8 +145,16 @@ internal fun buildAccountCenterSummary(snapshot: AccountCenterSnapshot): String 
     }
 }
 
-/** 在 IO 线程采集四个加密仓库 + WebView 持久化 Cookie 状态快照。 */
-internal suspend fun loadAccountCenterSnapshot(context: Context): AccountCenterSnapshot =
+/**
+ * 在 IO 线程采集四个加密仓库状态快照。
+ *
+ * [includeWebCookies] 默认 false：被动进入设置页时不触碰 `CookieManager.getInstance()`，
+ * 避免无故冷启动 30–60MB Chromium 内核；仅在用户实际打开「账号与免登中心」弹窗时传 true。
+ */
+internal suspend fun loadAccountCenterSnapshot(
+    @Suppress("UNUSED_PARAMETER") context: Context,
+    includeWebCookies: Boolean = false,
+): AccountCenterSnapshot =
     withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val easLogged = AppGraph.authRepository.isLoggedInAsync()
@@ -158,13 +166,13 @@ internal suspend fun loadAccountCenterSnapshot(context: Context): AccountCenterS
         val cardExpired = cardSession != null && cardRemaining <= 0L
         val cardAcc = AppGraph.cardCredentialVault.readSavedAccount()
 
-        val pangguai = PangguaiAuth(context.applicationContext)
+        val pangguai = AppGraph.pangguaiAuth
         val pgToken = pangguai.readToken()
         val pgPhone = pangguai.readPhone()
 
         val campus = AppGraph.campusCredentialVault.read()
-        val libActive = WebCookiePersistence.hasLibraryOrCasSession()
-        val payActive = WebCookiePersistence.hasCampusPaySession()
+        val libActive = if (includeWebCookies) WebCookiePersistence.hasLibraryOrCasSession() else false
+        val payActive = if (includeWebCookies) WebCookiePersistence.hasCampusPaySession() else false
 
         AccountCenterSnapshot(
             easLoggedIn = easLogged,
@@ -211,7 +219,13 @@ internal fun AccountCenterSheet(
 
     fun reload() {
         scope.launch {
-            val loaded = runCatching { loadAccountCenterSnapshot(context) }.getOrNull() ?: return@launch
+            val loaded = try {
+                loadAccountCenterSnapshot(context, includeWebCookies = true)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                return@launch
+            }
             snapshot = loaded
             onSnapshotChanged(loaded)
         }

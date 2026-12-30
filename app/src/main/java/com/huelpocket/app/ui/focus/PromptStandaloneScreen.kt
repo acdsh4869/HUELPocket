@@ -166,7 +166,7 @@ fun PromptStandaloneScreen(
     val form by vm.promptForm.collectAsStateWithLifecycle()
     val rp = form.config
     val guard by vm.promptGuard.collectAsStateWithLifecycle()
-    val standalone by vm.standalone.collectAsStateWithLifecycle()
+    val standaloneActive by vm.standaloneActive.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
 
     val isResumed = rememberIsResumed()
@@ -234,11 +234,11 @@ fun PromptStandaloneScreen(
     var pendingConfig by remember { mutableStateOf<RandomPromptConfig?>(null) }
     var pendingReplace by remember { mutableStateOf(false) }
 
-    val running = standalone.active
-    val activeAtEntry = remember { standalone.active }
+    val running = standaloneActive
+    val activeAtEntry = remember { standaloneActive }
     var jumped by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(standalone.active) {
-        if (standalone.active && !activeAtEntry && !jumped) {
+    LaunchedEffect(standaloneActive) {
+        if (standaloneActive && !activeAtEntry && !jumped) {
             jumped = true
             onOpenRunning()
         }

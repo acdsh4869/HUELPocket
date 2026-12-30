@@ -41,10 +41,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -127,7 +125,8 @@ internal fun PaletteOrbitWheel(
     effectiveDark: Boolean,
     dynamicWallpaperActive: Boolean,
     enabled: Boolean,
-    onSelectPalette: (ColorPalette) -> Unit,
+    onSelectPalette: (palette: ColorPalette, fromDrag: Boolean) -> Unit,
+    onDragSettled: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palettes = ColorPalette.CURATED_WHEEL_ORDER
@@ -151,7 +150,7 @@ internal fun PaletteOrbitWheel(
     val latestSelected by rememberUpdatedState(selectedPalette)
     val latestEnabled by rememberUpdatedState(enabled)
     val latestOnSelect by rememberUpdatedState(onSelectPalette)
-    val haptic = LocalHapticFeedback.current
+    val latestOnDragSettled by rememberUpdatedState(onDragSettled)
     val scope = rememberCoroutineScope()
     val rotationDeg = remember { Animatable(0f) }
 
@@ -178,6 +177,7 @@ internal fun PaletteOrbitWheel(
                     },
                     onDragEnd = {
                         if (!latestEnabled) return@detectDragGestures
+                        latestOnDragSettled()
                         scope.launch {
                             val snapped = (rotationDeg.value / 30f).roundToInt() * 30f
                             rotationDeg.animateTo(
@@ -191,6 +191,7 @@ internal fun PaletteOrbitWheel(
                     },
                     onDragCancel = {
                         if (!latestEnabled) return@detectDragGestures
+                        latestOnDragSettled()
                         scope.launch {
                             rotationDeg.animateTo(
                                 targetValue = (rotationDeg.value / 30f).roundToInt() * 30f,
@@ -215,8 +216,7 @@ internal fun PaletteOrbitWheel(
                     val nextIdx = (norm / stepAngle).roundToInt() % count
                     if (nextIdx != activeIndex) {
                         activeIndex = nextIdx
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        latestOnSelect(palettes[nextIdx])
+                        latestOnSelect(palettes[nextIdx], true)
                     }
                 }
             },
@@ -230,11 +230,11 @@ internal fun PaletteOrbitWheel(
         val hitTargetPx = with(density) { HIT_TARGET_SIZE.toPx() }
         val spacerColor = if (effectiveDark) MaterialTheme.colorScheme.surface else Color.White
 
-        // 外圈 12 颗悬浮纯色色珠（无线条边框）
+        // 外圈 12 颗悬浮纯色色珠（无线条边框；rotationDeg 仅在 offset 布局阶段读取，旋转零重组）
         palettes.forEachIndexed { index, palette ->
             val scheme = schemes[index]
             val selected = !dynamicWallpaperActive && palette == selectedPalette
-            val angleRad = ((index * (360f / count) - 90f + rotationDeg.value) * (PI / 180.0))
+            val baseAngleDeg = index * (360f / count) - 90f
             val beadScale by animateFloatAsState(
                 targetValue = if (selected) 1.15f else 1f,
                 animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMedium),
@@ -246,13 +246,17 @@ internal fun PaletteOrbitWheel(
                 label = "beadSelection",
             )
             val clampedSelection = selectionProgress.coerceIn(0f, 1f)
-            val beadX = (cxPx + orbitRadiusPx * cos(angleRad) - hitTargetPx / 2f).roundToInt()
-            val beadY = (cyPx + orbitRadiusPx * sin(angleRad) - hitTargetPx / 2f).roundToInt()
 
             Box(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset { IntOffset(beadX, beadY) }
+                    .offset {
+                        val angleRad = (baseAngleDeg + rotationDeg.value) * (PI / 180.0)
+                        IntOffset(
+                            x = (cxPx + orbitRadiusPx * cos(angleRad) - hitTargetPx / 2f).roundToInt(),
+                            y = (cyPx + orbitRadiusPx * sin(angleRad) - hitTargetPx / 2f).roundToInt(),
+                        )
+                    }
                     .size(HIT_TARGET_SIZE)
                     .semantics { this.selected = selected }
                     .clickable(
@@ -260,7 +264,7 @@ internal fun PaletteOrbitWheel(
                         indication = null,
                         enabled = enabled,
                         role = Role.RadioButton,
-                        onClick = { onSelectPalette(palette) },
+                        onClick = { onSelectPalette(palette, false) },
                     ),
                 contentAlignment = Alignment.Center,
             ) {

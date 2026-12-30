@@ -6,9 +6,11 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.huelpocket.app.core.net.HttpClients
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.Call
 import okhttp3.Request
 import okhttp3.Response
@@ -201,7 +205,12 @@ object ApkUpdateDownloader {
         ) : State
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val TAG = "ApkUpdateDownloader"
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "ApkUpdateDownloader coroutine uncaught exception", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val http by lazy {
         HttpClients.base.newBuilder()
             .followRedirects(false)
@@ -215,8 +224,22 @@ object ApkUpdateDownloader {
     private val _state = MutableStateFlow<State>(State.Idle)
     val state: StateFlow<State> = _state
 
+    /** 串行化 updates/ 目录的下载、取消收尾与旧包清理，避免误删活跃 .part 文件 */
+    private val lifecycleMutex = Mutex()
     private val lock = Any()
     private var activeJob: Job? = null
+    private var activeVersion: String? = null
+    private var generation: Long = 0L
+
+    private fun isCurrentGeneration(gen: Long): Boolean = synchronized(lock) { generation == gen }
+
+    private fun emitIfCurrent(gen: Long, next: State) {
+        synchronized(lock) {
+            if (generation == gen) {
+                _state.value = next
+            }
+        }
+    }
 
     /**
      * 开始下载 [release] 对应的 APK（优先国内高速直链，失败自动回退 GitHub 附件）。
@@ -226,37 +249,74 @@ object ApkUpdateDownloader {
         val appContext = context.applicationContext
         val sources = buildApkCandidateSources(release)
         if (sources.isEmpty()) {
-            _state.value = State.Error(release.version, "当前版本暂无可直连的安装包地址，请稍后重试")
+            synchronized(lock) {
+                if (activeJob?.isActive != true) {
+                    _state.value = State.Error(release.version, "当前版本暂无可直连的安装包地址，请稍后重试")
+                }
+            }
             return
         }
 
+        val previousJob: Job?
+        val myGen: Long
         synchronized(lock) {
             val cur = _state.value
-            if ((cur is State.Downloading && cur.version == release.version) ||
-                (cur is State.Verifying && cur.version == release.version)
+            if (activeJob?.isActive == true &&
+                activeVersion == release.version &&
+                (cur is State.Downloading || cur is State.Verifying)
             ) {
                 return
             }
-            activeJob?.cancel()
+            previousJob = activeJob
+            myGen = ++generation
+            activeVersion = release.version
+            _state.value = State.Downloading(
+                version = release.version,
+                downloadedBytes = 0L,
+                totalBytes = -1L,
+                bytesPerSec = 0.0,
+                sourceLabel = sources.first().label,
+            )
+            previousJob?.cancel()
             activeJob = scope.launch {
-                runDownloadPipeline(appContext, release.version, sources)
+                try {
+                    // 等待旧任务彻底退出（含取消 OkHttp 与清理其 .part）后再持目录锁启动新下载
+                    previousJob?.join()
+                    lifecycleMutex.withLock {
+                        if (!isActive || !isCurrentGeneration(myGen)) return@withLock
+                        runDownloadPipeline(appContext, release.version, sources, myGen)
+                    }
+                } finally {
+                    synchronized(lock) {
+                        if (generation == myGen) {
+                            activeJob = null
+                            activeVersion = null
+                        }
+                    }
+                }
             }
         }
     }
 
     /** 主动取消下载并删除未完成的临时 `.part` 文件。 */
     fun cancel() {
+        val jobToCancel: Job?
         synchronized(lock) {
-            activeJob?.cancel()
+            generation++
+            jobToCancel = activeJob
             activeJob = null
+            activeVersion = null
+            _state.value = State.Idle
         }
-        _state.value = State.Idle
+        jobToCancel?.cancel()
     }
 
     /** 若当前处于非进行态（Error / 其他版本残留），重置回 Idle。 */
     fun clearErrorIfAny() {
-        if (_state.value is State.Error) {
-            _state.value = State.Idle
+        synchronized(lock) {
+            if (_state.value is State.Error) {
+                _state.value = State.Idle
+            }
         }
     }
 
@@ -304,16 +364,19 @@ object ApkUpdateDownloader {
     fun cleanupOldApks(context: Context) {
         val appContext = context.applicationContext
         scope.launch {
-            if (_state.value is State.Downloading ||
-                _state.value is State.Verifying ||
-                _state.value is State.Ready
-            ) {
-                return@launch
-            }
-            runCatching {
-                val dir = File(appContext.cacheDir, UPDATES_SUBDIR)
-                if (dir.isDirectory) {
-                    dir.listFiles()?.forEach { runCatching { it.delete() } }
+            lifecycleMutex.withLock {
+                val skipCleanup = synchronized(lock) {
+                    activeJob?.isActive == true ||
+                        _state.value is State.Downloading ||
+                        _state.value is State.Verifying ||
+                        _state.value is State.Ready
+                }
+                if (skipCleanup) return@withLock
+                runCatching {
+                    val dir = File(appContext.cacheDir, UPDATES_SUBDIR)
+                    if (dir.isDirectory) {
+                        dir.listFiles()?.forEach { runCatching { it.delete() } }
+                    }
                 }
             }
         }
@@ -323,6 +386,7 @@ object ApkUpdateDownloader {
         appContext: Context,
         version: String,
         sources: List<ApkCandidateSource>,
+        gen: Long,
     ) {
         val dir = File(appContext.cacheDir, UPDATES_SUBDIR).apply { mkdirs() }
         val targetFile = File(dir, sanitizeApkFileName(version))
@@ -330,33 +394,46 @@ object ApkUpdateDownloader {
 
         // 命中本机已校验好的同版本 APK → 秒切可安装，不重复耗流量
         if (targetFile.isFile && targetFile.length() > 0L && verifyApkFile(appContext, targetFile) == null) {
-            _state.value = State.Ready(version, targetFile, targetFile.length())
+            if (coroutineContext.isActive && isCurrentGeneration(gen)) {
+                emitIfCurrent(gen, State.Ready(version, targetFile, targetFile.length()))
+            }
             return
         }
 
         var lastError = "下载失败，请检查网络后重试"
         for ((index, source) in sources.withIndex()) {
+            if (!coroutineContext.isActive || !isCurrentGeneration(gen)) return
             runCatching { partFile.delete() }
             try {
-                _state.value = State.Downloading(
-                    version = version,
-                    downloadedBytes = 0L,
-                    totalBytes = -1L,
-                    bytesPerSec = 0.0,
-                    sourceLabel = source.label,
+                emitIfCurrent(
+                    gen,
+                    State.Downloading(
+                        version = version,
+                        downloadedBytes = 0L,
+                        totalBytes = -1L,
+                        bytesPerSec = 0.0,
+                        sourceLabel = source.label,
+                    ),
                 )
                 val downloadedSize = downloadWithValidatedRedirects(
                     initialUrl = source.url,
                     sourceLabel = source.label,
                     version = version,
                     destFile = partFile,
+                    gen = gen,
                 )
-                _state.value = State.Verifying(version = version, totalBytes = downloadedSize)
+                if (!coroutineContext.isActive || !isCurrentGeneration(gen)) {
+                    throw CancellationException("下载已取消")
+                }
+                emitIfCurrent(gen, State.Verifying(version = version, totalBytes = downloadedSize))
                 val verifyError = verifyApkFile(appContext, partFile)
                 if (verifyError != null) {
                     runCatching { partFile.delete() }
                     lastError = verifyError
                     continue
+                }
+                if (!coroutineContext.isActive || !isCurrentGeneration(gen)) {
+                    throw CancellationException("下载已取消")
                 }
                 if (targetFile.exists()) runCatching { targetFile.delete() }
                 if (!partFile.renameTo(targetFile)) {
@@ -367,11 +444,16 @@ object ApkUpdateDownloader {
                 dir.listFiles()?.forEach { f ->
                     if (f.name != targetFile.name) runCatching { f.delete() }
                 }
-                _state.value = State.Ready(
-                    version = version,
-                    file = targetFile,
-                    fileSize = targetFile.length(),
-                )
+                if (coroutineContext.isActive && isCurrentGeneration(gen)) {
+                    emitIfCurrent(
+                        gen,
+                        State.Ready(
+                            version = version,
+                            file = targetFile,
+                            fileSize = targetFile.length(),
+                        ),
+                    )
+                }
                 return
             } catch (ce: CancellationException) {
                 runCatching { partFile.delete() }
@@ -382,7 +464,9 @@ object ApkUpdateDownloader {
                     ?: if (index < sources.lastIndex) "主通道暂不可用，正在切换备用通道…" else "网络异常，请检查网络后重试"
             }
         }
-        _state.value = State.Error(version = version, message = lastError)
+        if (coroutineContext.isActive && isCurrentGeneration(gen)) {
+            emitIfCurrent(gen, State.Error(version = version, message = lastError))
+        }
     }
 
     private suspend fun downloadWithValidatedRedirects(
@@ -390,10 +474,14 @@ object ApkUpdateDownloader {
         sourceLabel: String,
         version: String,
         destFile: File,
+        gen: Long,
     ): Long {
         var currentUrl = initialUrl
         var hops = 0
         while (true) {
+            if (!coroutineContext.isActive || !isCurrentGeneration(gen)) {
+                throw CancellationException("下载已取消")
+            }
             if (!isAllowedApkDownloadUrl(currentUrl)) {
                 throw IllegalStateException("下载地址不在安全白名单内，已拦截")
             }
@@ -430,6 +518,7 @@ object ApkUpdateDownloader {
                     version = version,
                     sourceLabel = sourceLabel,
                     destFile = destFile,
+                    gen = gen,
                 )
             }
         }
@@ -453,6 +542,7 @@ object ApkUpdateDownloader {
         version: String,
         sourceLabel: String,
         destFile: File,
+        gen: Long,
     ): Long {
         var downloaded = 0L
         var lastEmitAt = System.nanoTime()
@@ -463,7 +553,9 @@ object ApkUpdateDownloader {
         body.byteStream().use { input ->
             FileOutputStream(destFile).use { output ->
                 while (true) {
-                    if (!coroutineContext.isActive) throw CancellationException("下载已取消")
+                    if (!coroutineContext.isActive || !isCurrentGeneration(gen)) {
+                        throw CancellationException("下载已取消")
+                    }
                     val read = input.read(buffer)
                     if (read == -1) break
                     output.write(buffer, 0, read)
@@ -483,13 +575,18 @@ object ApkUpdateDownloader {
                         }
                         lastEmitAt = now
                         lastEmitBytes = downloaded
-                        _state.value = State.Downloading(
-                            version = version,
-                            downloadedBytes = downloaded,
-                            totalBytes = totalBytes,
-                            bytesPerSec = smoothedSpeed,
-                            sourceLabel = sourceLabel,
-                        )
+                        if (coroutineContext.isActive) {
+                            emitIfCurrent(
+                                gen,
+                                State.Downloading(
+                                    version = version,
+                                    downloadedBytes = downloaded,
+                                    totalBytes = totalBytes,
+                                    bytesPerSec = smoothedSpeed,
+                                    sourceLabel = sourceLabel,
+                                ),
+                            )
+                        }
                     }
                 }
                 output.fd.sync()
@@ -501,13 +598,18 @@ object ApkUpdateDownloader {
         if (downloaded <= 0L) {
             throw IllegalStateException("下载到的安装包为空，请重试")
         }
-        _state.value = State.Downloading(
-            version = version,
-            downloadedBytes = downloaded,
-            totalBytes = if (totalBytes > 0L) totalBytes else downloaded,
-            bytesPerSec = smoothedSpeed,
-            sourceLabel = sourceLabel,
-        )
+        if (coroutineContext.isActive) {
+            emitIfCurrent(
+                gen,
+                State.Downloading(
+                    version = version,
+                    downloadedBytes = downloaded,
+                    totalBytes = if (totalBytes > 0L) totalBytes else downloaded,
+                    bytesPerSec = smoothedSpeed,
+                    sourceLabel = sourceLabel,
+                ),
+            )
+        }
         return downloaded
     }
 

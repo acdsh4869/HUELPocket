@@ -9,6 +9,8 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.data.repo.TodayTimetable
 import java.time.Instant
 import java.time.ZoneId
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 上课提醒的闹钟排程。
@@ -55,6 +58,11 @@ object ClassReminderScheduler {
     /** 串行化重排，防止 Application.onCreate 与 BroadcastReceiver 并发 cancel/schedule 竞态 */
     private val rescheduleMutex = Mutex()
 
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "ClassReminderScheduler background coroutine failed", throwable)
+    }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+
     /** 显式取消全部已排的上课提醒闹钟；没有排过时什么也不做 */
     fun cancel(context: Context) {
         val appContext = context.applicationContext
@@ -72,99 +80,117 @@ object ClassReminderScheduler {
             )
         }.getOrNull() ?: return
         runCatching { am.cancel(existing) }
+        runCatching { existing.cancel() }
     }
 
     /**
      * 重新计算并排接下来的多批上课提醒。
      *
      * 关键保障：
-     * 1. 全程在 [rescheduleMutex] 内串行执行；
+     * 1. 全程在 IO 线程与 [rescheduleMutex] 内串行执行；
      * 2. **先算后改**——绝不在读取 DataStore / Room 之前调用 `cancel()`，
      *    防止中途进程被冻结或读取异常时把原本正常的闹钟清空。
      */
-    suspend fun reschedule(context: Context, nowMillis: Long = System.currentTimeMillis()) {
-        rescheduleMutex.withLock {
-            val appContext = context.applicationContext
+    suspend fun reschedule(context: Context, nowMillis: Long = System.currentTimeMillis()) =
+        withContext(Dispatchers.IO) {
+            rescheduleMutex.withLock {
+                val appContext = context.applicationContext
 
-            val prefs = runCatching { AppGraph.uiPrefsStore.flow.first() }.getOrNull()
-            if (prefs == null) {
-                Log.w(TAG, "reschedule skipped: failed to read UiPrefs")
-                return
-            }
-            if (!prefs.classReminderEnabled) {
-                cancel(appContext)
-                return
-            }
+                val prefs = try {
+                    AppGraph.uiPrefsStore.flow.first()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w(TAG, "reschedule skipped: failed to read UiPrefs", e)
+                    return@withLock
+                }
+                if (!prefs.classReminderEnabled) {
+                    cancel(appContext)
+                    return@withLock
+                }
 
-            val periods = runCatching { AppGraph.periodSettingsStore.periods() }
-                .getOrDefault(emptyList())
-                .associateBy { it.indexNo }
-            if (periods.isEmpty()) {
-                Log.w(TAG, "reschedule skipped: periods empty")
-                return
-            }
+                val periods = try {
+                    AppGraph.periodSettingsStore.periods()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w(TAG, "reschedule skipped: failed to read periods", e)
+                    emptyList()
+                }.associateBy { it.indexNo }
+                if (periods.isEmpty()) {
+                    Log.w(TAG, "reschedule skipped: periods empty")
+                    return@withLock
+                }
 
-            val zone = ZoneId.systemDefault()
-            val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
-            val sessionsByDate = HashMap<java.time.LocalDate, List<com.huelpocket.app.domain.Session>>()
-            for (offset in 0..LOOKAHEAD_DAYS) {
-                val date = today.plusDays(offset.toLong())
-                sessionsByDate[date] = runCatching {
-                    TodayTimetable.sessionsOn(
-                        repo = AppGraph.scheduleRepository,
-                        prefs = AppGraph.uiPrefsStore,
-                        date = date,
+                val zone = ZoneId.systemDefault()
+                val today = Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+                val sessionsByDate = HashMap<java.time.LocalDate, List<com.huelpocket.app.domain.Session>>()
+                for (offset in 0..LOOKAHEAD_DAYS) {
+                    val date = today.plusDays(offset.toLong())
+                    sessionsByDate[date] = try {
+                        TodayTimetable.sessionsOn(
+                            repo = AppGraph.scheduleRepository,
+                            prefs = AppGraph.uiPrefsStore,
+                            date = date,
+                        )
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (e: Exception) {
+                        Log.w(TAG, "reschedule failed to read sessions for $date", e)
+                        emptyList()
+                    }
+                }
+
+                val batches = try {
+                    ClassReminderPlanner.planUpcomingClassReminders(
+                        nowMillis = nowMillis,
+                        leadMinutes = prefs.classReminderLeadMinutes,
+                        enabled = true,
+                        zoneId = zone,
+                        periodsByIndex = periods,
+                        sessionsForDate = { date -> sessionsByDate[date].orEmpty() },
+                        lookaheadDays = LOOKAHEAD_DAYS,
+                        maxBatches = ALARM_REQUEST_CODES.size,
                     )
-                }.getOrElse { emptyList() }
-            }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (e: Exception) {
+                    Log.w(TAG, "reschedule failed during plan", e)
+                    return@withLock
+                }
 
-            val batches = runCatching {
-                ClassReminderPlanner.planUpcomingClassReminders(
-                    nowMillis = nowMillis,
-                    leadMinutes = prefs.classReminderLeadMinutes,
-                    enabled = true,
-                    zoneId = zone,
-                    periodsByIndex = periods,
-                    sessionsForDate = { date -> sessionsByDate[date].orEmpty() },
-                    lookaheadDays = LOOKAHEAD_DAYS,
-                    maxBatches = ALARM_REQUEST_CODES.size,
+                val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    ?: return@withLock
+                if (batches.isEmpty()) {
+                    cancel(appContext)
+                    Log.w(TAG, "reschedule: no upcoming classes within $LOOKAHEAD_DAYS days")
+                    return@withLock
+                }
+
+                val showIntent = com.huelpocket.app.ui.widget.Widgets.openApp(
+                    appContext,
+                    com.huelpocket.app.ui.nav.AppRoutes.SCHEDULE,
                 )
-            }.getOrElse {
-                Log.w(TAG, "reschedule failed during plan", it)
-                return
-            }
-
-            val am = appContext.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            if (batches.isEmpty()) {
-                cancel(appContext)
-                Log.w(TAG, "reschedule: no upcoming classes within $LOOKAHEAD_DAYS days")
-                return
-            }
-
-            val showIntent = com.huelpocket.app.ui.widget.Widgets.openApp(
-                appContext,
-                com.huelpocket.app.ui.nav.AppRoutes.SCHEDULE,
-            )
-            batches.forEachIndexed { idx, batch ->
-                val code = ALARM_REQUEST_CODES[idx]
-                val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-                val pi = request(appContext, code, batch.triggerEpochMillis, title, body)
-                ReminderNotifications.scheduleAlarmSafely(
-                    context = appContext,
-                    triggerAtMillis = batch.triggerEpochMillis,
-                    pendingIntent = pi,
-                    showIntent = showIntent,
+                batches.forEachIndexed { idx, batch ->
+                    val code = ALARM_REQUEST_CODES[idx]
+                    val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
+                    val pi = request(appContext, code, batch.triggerEpochMillis, title, body)
+                    ReminderNotifications.scheduleAlarmSafely(
+                        context = appContext,
+                        triggerAtMillis = batch.triggerEpochMillis,
+                        pendingIntent = pi,
+                        showIntent = showIntent,
+                    )
+                }
+                for (idx in batches.size until ALARM_REQUEST_CODES.size) {
+                    cancelSlot(appContext, am, ALARM_REQUEST_CODES[idx])
+                }
+                Log.w(
+                    TAG,
+                    "rescheduled ${batches.size} slot(s), first=${Instant.ofEpochMilli(batches.first().triggerEpochMillis).atZone(zone)}",
                 )
             }
-            for (idx in batches.size until ALARM_REQUEST_CODES.size) {
-                cancelSlot(appContext, am, ALARM_REQUEST_CODES[idx])
-            }
-            Log.w(
-                TAG,
-                "rescheduled ${batches.size} slot(s), first=${Instant.ofEpochMilli(batches.first().triggerEpochMillis).atZone(zone)}",
-            )
         }
-    }
 
     /**
      * 非 suspend 场景（ViewModel 的普通回调、Composable 里的点击）用的轻量触发。
@@ -173,8 +199,14 @@ object ClassReminderScheduler {
      */
     fun rescheduleAsync(context: Context) {
         val appContext = context.applicationContext
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            runCatching { reschedule(appContext) }
+        ioScope.launch {
+            try {
+                reschedule(appContext)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "rescheduleAsync failed", e)
+            }
         }
     }
 

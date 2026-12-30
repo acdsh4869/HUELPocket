@@ -2,9 +2,11 @@ package com.huelpocket.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -18,7 +20,9 @@ import com.huelpocket.app.focus.PromptPlan
 import com.huelpocket.app.focus.RandomPromptConfig
 import com.huelpocket.app.focus.RandomPrompts
 import com.huelpocket.app.focus.StandaloneSnapshot
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.decodeFromString
@@ -144,7 +148,15 @@ data class PromptForm(
     }
 }
 
-private val Context.focusPrefsStore: DataStore<Preferences> by preferencesDataStore(name = "focus_prefs")
+private val Context.focusPrefsStore: DataStore<Preferences> by preferencesDataStore(
+    name = "focus_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
+
+private fun DataStore<Preferences>.safeData(): Flow<Preferences> =
+    data.catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+    }
 
 /**
  * 番茄钟设置 + **正在跑的那一段**。
@@ -155,7 +167,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
 
     private val store = context.applicationContext.focusPrefsStore
 
-    val flow: Flow<FocusPrefs> = store.data.map { p ->
+    val flow: Flow<FocusPrefs> = store.safeData().map { p ->
         FocusPrefs(
             preset = TimerPreset.of(p[KEY_PRESET]) ?: presetOfMinutes(p[KEY_FOCUS]),
             focusMinutes = p[KEY_FOCUS] ?: 25,
@@ -182,7 +194,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
      * 和 [flow] 的区别不只是少 map 几个字段 —— 订阅 [flow] 意味着番茄钟快照、
      * 时长预设等无关偏好一变，这一页就跟着重组；而这个页面一个都用不到。
      */
-    val promptFormFlow: Flow<PromptForm> = store.data.map { p ->
+    val promptFormFlow: Flow<PromptForm> = store.safeData().map { p ->
         PromptForm(
             sessionMinutes = p[KEY_RP_SESSION_MINUTES] ?: PromptForm.DEFAULT_SESSION_MINUTES,
             config = p.toRandomPromptConfig(),
@@ -226,7 +238,7 @@ class FocusPrefsStore(context: Context, private val json: Json) {
         vibrateOnPrompt = this.resolveHapticIntensity() > 0,
     )
 
-    val snapshotFlow: Flow<TimerSnapshot> = store.data.map { p ->
+    val snapshotFlow: Flow<TimerSnapshot> = store.safeData().map { p ->
         p[KEY_SNAPSHOT]?.let { raw ->
             runCatching { json.decodeFromString<TimerSnapshot>(raw) }.getOrNull()
         } ?: TimerSnapshot()
@@ -406,7 +418,7 @@ class PromptPlanStore(context: Context, private val json: Json) {
      * 计划（[PromptPlan]）只说明"什么时候该响"，快照才说明"这段从什么时候开始、暂停了多久"。
      * 不落盘的话，进程一被杀倒计时就凭空消失 —— 用户回来看到的是"没跑过"。
      */
-    suspend fun loadStandalone(): StandaloneSnapshot? = store.data.map { p ->
+    suspend fun loadStandalone(): StandaloneSnapshot? = store.safeData().map { p ->
         p[KEY_STANDALONE]?.let { runCatching { json.decodeFromString<StandaloneSnapshot>(it) }.getOrNull() }
     }.first()
 
@@ -419,7 +431,7 @@ class PromptPlanStore(context: Context, private val json: Json) {
     // ── 媒体服务启动熔断标记（防启动死循环） ─────────────────────────
 
     /** 上一次拉起 FocusMediaService 后尚未收到就绪回报的 sessionId；0 = 无未确认启动 */
-    suspend fun loadPendingMediaBootSessionId(): Long = store.data.map { p ->
+    suspend fun loadPendingMediaBootSessionId(): Long = store.safeData().map { p ->
         p[KEY_PENDING_BOOT_SID] ?: 0L
     }.first()
 
@@ -429,7 +441,7 @@ class PromptPlanStore(context: Context, private val json: Json) {
 
     suspend fun clearMediaBootPending() = store.edit { it.remove(KEY_PENDING_BOOT_SID) }
 
-    private suspend fun raw(): PromptPlan? = store.data.map { p ->
+    private suspend fun raw(): PromptPlan? = store.safeData().map { p ->
         p[KEY_PLAN]?.let { runCatching { json.decodeFromString<PromptPlan>(it) }.getOrNull() }
     }.first()
 

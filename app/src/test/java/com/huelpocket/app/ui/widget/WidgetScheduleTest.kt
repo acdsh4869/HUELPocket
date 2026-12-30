@@ -505,9 +505,28 @@ class WidgetScheduleTest {
     }
 
     @Test
-    fun `今天没有边界了就返回 null_交给系统的定时刷新`() {
-        assertNull(WidgetSchedule.nextBoundaryMillis(listOf(course(600, 645)), 700, 1L))
-        assertNull(WidgetSchedule.nextBoundaryMillis(emptyList(), 600, 1L))
+    fun `今天没有边界了就返回次日零点零五秒_确保跨午夜准时翻页`() {
+        val zone = java.time.ZoneId.of("Asia/Shanghai")
+        val nowMillis = LocalDate.of(2026, 9, 28)
+            .atTime(21, 0)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+        val expectedMidnight = LocalDate.of(2026, 9, 29)
+            .atTime(0, 0, 5)
+            .atZone(zone)
+            .toInstant()
+            .toEpochMilli()
+        assertEquals(
+            "今天课程结束后应预约次日 00:00:05 翻页",
+            expectedMidnight,
+            WidgetSchedule.nextBoundaryMillis(listOf(course(600, 645)), 700, nowMillis, zone),
+        )
+        assertEquals(
+            "今天没课时也应预约次日 00:00:05 翻页",
+            expectedMidnight,
+            WidgetSchedule.nextBoundaryMillis(emptyList(), 600, nowMillis, zone),
+        )
     }
 
     @Test

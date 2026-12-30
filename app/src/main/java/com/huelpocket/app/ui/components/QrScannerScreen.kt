@@ -1,18 +1,23 @@
-@file:OptIn(androidx.camera.core.ExperimentalGetImage::class)
-
 package com.huelpocket.app.ui.components
 
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Size
+import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
-import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +30,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.rounded.FlashOff
+import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,6 +41,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,30 +52,26 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.google.mlkit.vision.barcode.BarcodeScannerOptions
-import com.google.mlkit.vision.barcode.BarcodeScanning
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.common.InputImage
 import com.huelpocket.app.ui.nav.HideBottomDockWhileActive
 import com.huelpocket.glassui.GlassButton
 import com.huelpocket.glassui.GlassButtonStyle
 import com.huelpocket.glassui.GlassIconButton
 import com.huelpocket.glassui.GlassTheme
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * 通用二维码扫码页（ML Kit + CameraX）。
+ * 通用二维码扫码页（CameraX + 纯离线轻量 ZXing [QrFrameDecoder]）。
  *
  * 从图书馆「扫码入馆」抽取而来，供多个场景复用（图书馆 / 胖乖设备码）。
  * 本组件只负责「扫出内容」；内容合法性由调用方用 [acceptFilter] 判定：
  * - 通过 → onScanned(raw)
  * - 不通过 → onRejected()（组件自动加 1.8s 防抖，不会连续触发）
+ *
+ * 交互增强：支持顶部手电筒补光切换与点击预览画面自动对焦测光（改善昏暗洗衣房/图书馆反光码识别）。
  */
-@OptIn(androidx.camera.core.ExperimentalGetImage::class)
-// ImageProxy.image 需 ExperimentalGetImage；@OptIn 已声明，但 lint 对
-// AndroidView/DisposableEffect 内的 lambda 识别不到，显式抑制该条
-@SuppressLint("UnsafeOptInUsageError")
+@SuppressLint("ClickableViewAccessibility")
 @Composable
 fun QrScannerScreen(
     title: String,
@@ -82,7 +86,11 @@ fun QrScannerScreen(
 
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    // 权限状态必须是可变状态：从系统设置授予后回到前台要能自动重新绑定相机
+    val currentOnScanned by rememberUpdatedState(onScanned)
+    val currentAcceptFilter by rememberUpdatedState(acceptFilter)
+    val currentOnRejected by rememberUpdatedState(onRejected)
+
+    // 权限状态必须是可变状态：从系统设置授予/撤销后回到前台要能同步反映
     var hasCamera by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(
@@ -94,6 +102,10 @@ fun QrScannerScreen(
     var permissionRequested by remember { mutableStateOf(false) }
     var showPermissionGuide by remember { mutableStateOf(false) }
     var cameraError by remember { mutableStateOf<String?>(null) }
+    var boundCamera by remember { mutableStateOf<Camera?>(null) }
+    var hasFlashUnit by remember { mutableStateOf(false) }
+    var torchEnabled by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
@@ -106,17 +118,13 @@ fun QrScannerScreen(
         }
     }
     val analyzerExecutor = remember { Executors.newSingleThreadExecutor() }
+    val decoder = remember { QrFrameDecoder() }
     val handled = remember { AtomicBoolean(false) }
     val invalidLock = remember { AtomicBoolean(false) }
-    val scanner = remember {
-        BarcodeScanning.getClient(
-            BarcodeScannerOptions.Builder()
-                .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                .build(),
-        )
-    }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val clearInvalidLock = remember { Runnable { invalidLock.set(false) } }
     var cameraProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
-    // 页面销毁标志：CameraX 的 future 监听器 / ML Kit 回调可能在销毁后才回来，
+    // 页面销毁标志：CameraX 的 future 监听器 / 解码线程回调可能在销毁后才回来，
     // 用这个挡住「已销毁还去 bind / 回调 onScanned」导致的崩溃
     val disposed = remember { AtomicBoolean(false) }
     var activeAnalysis by remember { mutableStateOf<ImageAnalysis?>(null) }
@@ -136,28 +144,33 @@ fun QrScannerScreen(
         }
     }
 
-    // 从系统设置授权后返回：重查权限，授予则直接进相机（不再需要手动重启页面）
+    // 从系统设置返回：同步权限状态（授予则自动进相机，撤销则回到引导态）
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         val granted = ContextCompat.checkSelfPermission(
             context,
             android.Manifest.permission.CAMERA,
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        hasCamera = granted
         if (granted) {
-            hasCamera = true
             showPermissionGuide = false
+        } else if (permissionRequested) {
+            showPermissionGuide = true
         }
     }
 
     // 关键：必须 key 在 Unit 上。若 key 在 hasCamera 上，授权瞬间会先跑 onDispose
-    // （关掉 analyzerExecutor + scanner），紧接着才去 bind 相机 → 必然崩。
+    // （关掉 analyzerExecutor），紧接着才去 bind 相机 → 必然崩。
     DisposableEffect(Unit) {
         onDispose {
             disposed.set(true)
+            mainHandler.removeCallbacks(clearInvalidLock)
+            previewView.setOnTouchListener(null)
+            runCatching { boundCamera?.cameraControl?.enableTorch(false) }
+            boundCamera = null
             activeAnalysis?.clearAnalyzer()
             activeAnalysis = null
             runCatching { cameraProvider?.unbindAll() }
             cameraProvider = null
-            runCatching { scanner.close() }
             analyzerExecutor.shutdown()
         }
     }
@@ -220,44 +233,51 @@ fun QrScannerScreen(
                         val preview = Preview.Builder().build().also {
                             it.setSurfaceProvider(previewView.surfaceProvider)
                         }
+                        // 目标 1280×720 兼顾清晰度与帧率：相比默认 640×480 显著提升细密/稍远二维码识别率
+                        val resolutionSelector = ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(
+                                    Size(1280, 720),
+                                    ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                                ),
+                            )
+                            .build()
                         val analysis = ImageAnalysis.Builder()
+                            .setResolutionSelector(resolutionSelector)
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                             .build()
 
                         analysis.setAnalyzer(analyzerExecutor) { proxy: ImageProxy ->
                             try {
-                                val mediaImage = proxy.image
-                                if (mediaImage == null) {
-                                    proxy.close()
-                                    return@setAnalyzer
-                                }
-                                val input = InputImage.fromMediaImage(
-                                    mediaImage,
-                                    proxy.imageInfo.rotationDegrees,
+                                if (disposed.get() || handled.get()) return@setAnalyzer
+                                val planes = proxy.planes
+                                if (planes.isEmpty()) return@setAnalyzer
+                                val yPlane = planes[0]
+                                val raw = decoder.decodeYPlane(
+                                    buffer = yPlane.buffer,
+                                    width = proxy.width,
+                                    height = proxy.height,
+                                    rowStride = yPlane.rowStride,
+                                    pixelStride = yPlane.pixelStride,
                                 )
-                                scanner.process(input)
-                                    .addOnSuccessListener { barcodes ->
-                                        val raw = barcodes.firstNotNullOfOrNull {
-                                            it.rawValue?.takeIf { v -> v.isNotBlank() }
-                                        }
-                                        if (raw != null) {
-                                            if (acceptFilter(raw)) {
-                                                if (handled.compareAndSet(false, true)) {
-                                                    ContextCompat.getMainExecutor(context).execute {
-                                                        if (!disposed.get()) onScanned(raw)
-                                                    }
-                                                }
-                                            } else if (invalidLock.compareAndSet(false, true)) {
-                                                ContextCompat.getMainExecutor(context).execute {
-                                                    if (!disposed.get()) onRejected()
-                                                }
-                                                android.os.Handler(android.os.Looper.getMainLooper())
-                                                    .postDelayed({ invalidLock.set(false) }, 1800L)
+                                if (raw != null && !disposed.get()) {
+                                    if (currentAcceptFilter(raw)) {
+                                        if (handled.compareAndSet(false, true)) {
+                                            ContextCompat.getMainExecutor(context).execute {
+                                                if (!disposed.get()) currentOnScanned(raw)
                                             }
                                         }
+                                    } else if (invalidLock.compareAndSet(false, true)) {
+                                        ContextCompat.getMainExecutor(context).execute {
+                                            if (!disposed.get()) currentOnRejected()
+                                        }
+                                        mainHandler.removeCallbacks(clearInvalidLock)
+                                        mainHandler.postDelayed(clearInvalidLock, 1800L)
                                     }
-                                    .addOnCompleteListener { proxy.close() }
-                            } catch (e: Exception) {
+                                }
+                            } catch (_: Exception) {
+                                // 单帧异常忽略，继续分析下一帧
+                            } finally {
                                 proxy.close()
                             }
                         }
@@ -268,15 +288,33 @@ fun QrScannerScreen(
                             return@addListener
                         }
                         provider.unbindAll()
-                        provider.bindToLifecycle(
+                        val camera = provider.bindToLifecycle(
                             lifecycleOwner,
                             CameraSelector.DEFAULT_BACK_CAMERA,
                             preview,
                             analysis,
                         )
+                        boundCamera = camera
+                        hasFlashUnit = camera.cameraInfo.hasFlashUnit()
+                        torchEnabled = false
+                        // 点击预览任意位置自动对焦与测光
+                        previewView.setOnTouchListener { v, event ->
+                            if (event.action == MotionEvent.ACTION_UP) {
+                                val point = previewView.meteringPointFactory.createPoint(event.x, event.y)
+                                val action = FocusMeteringAction.Builder(
+                                    point,
+                                    FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE,
+                                )
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
+                                runCatching { camera.cameraControl.startFocusAndMetering(action) }
+                                v.performClick()
+                            }
+                            true
+                        }
                         activeAnalysis = analysis
                         cameraProvider = provider
-                    } catch (e: Exception) {
+                    } catch (_: Exception) {
                         if (!disposed.get()) cameraError = "相机启动失败，请重试。"
                     }
                 },
@@ -297,13 +335,31 @@ fun QrScannerScreen(
                     GlassIconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
-                    Column(Modifier.padding(horizontal = 8.dp)) {
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .padding(horizontal = 8.dp),
+                    ) {
                         Text(title, style = MaterialTheme.typography.titleMedium)
                         Text(
                             hint,
                             style = MaterialTheme.typography.bodySmall,
                             color = GlassTheme.colors.textSecondary,
                         )
+                    }
+                    if (hasFlashUnit) {
+                        GlassIconButton(
+                            onClick = {
+                                val next = !torchEnabled
+                                torchEnabled = next
+                                runCatching { boundCamera?.cameraControl?.enableTorch(next) }
+                            },
+                        ) {
+                            Icon(
+                                imageVector = if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                                contentDescription = if (torchEnabled) "关闭手电筒" else "打开手电筒",
+                            )
+                        }
                     }
                 }
             }

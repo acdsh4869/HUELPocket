@@ -1,13 +1,17 @@
 package com.huelpocket.app.focus
 
+import android.Manifest
 import android.app.Service
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
 import com.huelpocket.app.core.AppGraph
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,7 +29,10 @@ import kotlinx.coroutines.launch
  */
 class PomodoroService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        android.util.Log.e(TAG, "Uncaught coroutine exception in PomodoroService", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + exceptionHandler)
     private var observing: Job? = null
     private var pendingNextJob: Job? = null
     private var awaitingNextStart = false
@@ -79,7 +86,9 @@ class PomodoroService : Service() {
                     running = snapshot.running,
                 )
             }
-            promoteForeground(notification)
+            if (!promoteForeground(notification)) {
+                return START_NOT_STICKY
+            }
         }
 
         if (snapshot.idle) {
@@ -129,12 +138,9 @@ class PomodoroService : Service() {
                         running = ui.running,
                     )
                     if (!foregroundStarted) {
-                        promoteForeground(notification)
+                        if (!promoteForeground(notification)) return@collect
                     } else {
-                        runCatching {
-                            NotificationManagerCompat.from(this@PomodoroService)
-                                .notify(PomodoroNotifications.NOTIF_ID_TIMER, notification)
-                        }
+                        notifyTimerSafely(notification)
                     }
                 }
             }
@@ -143,13 +149,13 @@ class PomodoroService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun promoteForeground(notification: android.app.Notification) {
+    private fun promoteForeground(notification: android.app.Notification): Boolean {
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         } else {
             0
         }
-        runCatching {
+        return runCatching {
             ServiceCompat.startForeground(
                 this,
                 PomodoroNotifications.NOTIF_ID_TIMER,
@@ -158,6 +164,27 @@ class PomodoroService : Service() {
             )
         }.onSuccess {
             foregroundStarted = true
+            isForegroundActive = true
+        }.onFailure { t ->
+            android.util.Log.e(TAG, "startForeground failed", t)
+            stopSelfSafely()
+        }.isSuccess
+    }
+
+    private fun notifyTimerSafely(notification: android.app.Notification) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(this)
+                .notify(PomodoroNotifications.NOTIF_ID_TIMER, notification)
+        } catch (se: SecurityException) {
+            android.util.Log.w(TAG, "notify timer denied", se)
+        } catch (t: Throwable) {
+            android.util.Log.w(TAG, "notify timer failed", t)
         }
     }
 
@@ -167,10 +194,12 @@ class PomodoroService : Service() {
         pendingNextJob = null
         runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
         foregroundStarted = false
+        isForegroundActive = false
         stopSelf()
     }
 
     override fun onDestroy() {
+        isForegroundActive = false
         pendingNextJob?.cancel()
         pendingNextJob = null
         observing?.cancel()
@@ -180,7 +209,14 @@ class PomodoroService : Service() {
     }
 
     companion object {
+        private const val TAG = "PomodoroService"
         private const val NEXT_START_GRACE_MS = 3_000L
+
+        /** 标记当前前台服务是否处于活跃前台态，避免回前台时重复拉起 */
+        @Volatile
+        var isForegroundActive: Boolean = false
+            private set
+
         const val ACTION_SYNC = "com.huelpocket.app.focus.SYNC"
         const val ACTION_PAUSE = "com.huelpocket.app.focus.PAUSE"
         const val ACTION_RESUME = "com.huelpocket.app.focus.RESUME"

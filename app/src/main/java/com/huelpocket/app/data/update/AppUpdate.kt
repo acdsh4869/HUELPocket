@@ -1,13 +1,16 @@
 package com.huelpocket.app.data.update
 
 import android.content.Context
+import android.util.Log
 import com.huelpocket.app.core.AppGraph
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -374,7 +377,13 @@ object AppReleaseClient {
  */
 object UpdateCenter {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val TAG = "UpdateCenter"
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.w(TAG, "UpdateCenter coroutine uncaught exception", throwable)
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
     private val _release = MutableStateFlow<AppRelease?>(null)
     /** 最近一次成功拉到的远端 release；null = 还没查到过（不等于没有新版） */
@@ -401,6 +410,10 @@ object UpdateCenter {
     val mutedVersion: StateFlow<String?> =
         AppGraph.uiPrefsStore.flow
             .map { it.updateMutedVersion }
+            .catch { err ->
+                Log.w(TAG, "读取忽略更新版本号失败", err)
+                emit(null)
+            }
             .stateIn(scope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 静默检查：只改 [release]，失败保持原值（红点自然不误报） */

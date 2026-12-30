@@ -1,13 +1,17 @@
 package com.huelpocket.app.focus
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.huelpocket.app.MainActivity
 import com.huelpocket.app.R
 import com.huelpocket.app.domain.Phase
@@ -234,7 +238,19 @@ class PomodoroNotifications(private val context: Context) {
      * 而番茄钟本身不该因为通知发不出去就崩 —— 所以吞掉。
      */
     private fun notifySafely(id: Int, notification: Notification) {
-        runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        try {
+            NotificationManagerCompat.from(context).notify(id, notification)
+        } catch (_: SecurityException) {
+            // Android 13+ 拒绝通知权限时静默跳过，避免影响番茄钟核心计时
+        } catch (_: Throwable) {
+            // 兼容个别 ROM 通知服务异常
+        }
     }
 
     private fun openAppIntent(route: String, requestCode: Int): PendingIntent {

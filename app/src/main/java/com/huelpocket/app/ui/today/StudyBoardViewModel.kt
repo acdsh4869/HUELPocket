@@ -1,13 +1,33 @@
 package com.huelpocket.app.ui.today
 
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.huelpocket.app.core.AppGraph
-import com.huelpocket.app.data.db.FocusTagEntity
-import com.huelpocket.app.domain.FocusRecord
+import com.huelpocket.app.domain.FocusStats
+import com.huelpocket.app.domain.FocusSummary
+import com.huelpocket.app.domain.StudyBoard
+import com.huelpocket.app.domain.SubjectSlice
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
+
+/** 首页「专注足迹」卡片的已汇总状态：全量历史遍历在 [Dispatchers.Default] 完成，UI 层只做展示。 */
+@Immutable
+data class StudyBoardUiState(
+    val summary: FocusSummary = FocusSummary(),
+    val secondsByDay: Map<LocalDate, Int> = emptyMap(),
+    val slices: List<SubjectSlice> = emptyList(),
+    val allTime: StudyBoard.DurationParts = StudyBoard.DurationParts("0", "分钟"),
+    val week: StudyBoard.DurationParts = StudyBoard.DurationParts("0", "分钟"),
+    val quip: String = "",
+)
 
 /**
  * 首页学情卡的数据源。
@@ -17,18 +37,39 @@ import kotlinx.coroutines.flow.stateIn
  */
 class StudyBoardViewModel : ViewModel() {
 
-    /**
-     * 读**全量历史**（从 0 开始），不截断到最近 400 天。
-     *
-     * 首页学情卡上的累计数字是真·累计，一年前的记录不能在满 400 天时凭空减少；
-     * 热力图只画 13 周（[com.huelpocket.app.domain.StudyBoard.HOME_WEEKS]），
-     * 按日期键切片，数据多不会多画格子。
-     */
-    val records: StateFlow<List<FocusRecord>> = AppGraph.focusRepository
-        .observeRecords(0L)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /** 跨日/凌晨 4 点换日锚点：今日变化时触发重算 today/week 统计。 */
+    private val dayAnchor = MutableStateFlow(FocusStats.dayKey(System.currentTimeMillis()))
 
-    val tags: StateFlow<List<FocusTagEntity>> = AppGraph.focusRepository
-        .observeTags()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    fun refreshDay() {
+        dayAnchor.value = FocusStats.dayKey(System.currentTimeMillis())
+    }
+
+    /**
+     * 读**全量历史**（从 0 开始），并在 [Dispatchers.Default] 完成汇总、按日聚合与科目分布计算，
+     * 不再把全量历史遍历放在主线程 Compose `remember` 里。
+     */
+    val state: StateFlow<StudyBoardUiState> = combine(
+        AppGraph.focusRepository.observeRecords(0L),
+        AppGraph.focusRepository.observeTags(),
+        dayAnchor,
+    ) { records, tags, _ ->
+        val summary = FocusStats.summarize(records, System.currentTimeMillis())
+        val secondsByDay = FocusStats.secondsByDay(records)
+        val tagColors = tags.associate { it.id to it.colorArgb }
+        val slices = StudyBoard.subjects(
+            records = records,
+            colorOf = { tagId -> tagId?.let { tagColors[it] } ?: 0 },
+        )
+        StudyBoardUiState(
+            summary = summary,
+            secondsByDay = secondsByDay,
+            slices = slices,
+            allTime = StudyBoard.bigDurationParts(summary.allTime.seconds),
+            week = StudyBoard.bigDurationParts(summary.week.seconds),
+            quip = StudyBoard.movieQuip(summary.allTime.seconds),
+        )
+    }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.Default)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), StudyBoardUiState())
 }

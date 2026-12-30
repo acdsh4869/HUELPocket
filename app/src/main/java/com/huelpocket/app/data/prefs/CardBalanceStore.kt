@@ -2,15 +2,22 @@ package com.huelpocket.app.data.prefs
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 
-private val Context.cardBalanceStore: DataStore<Preferences> by preferencesDataStore(name = "card_balance")
+private val Context.cardBalanceStore: DataStore<Preferences> by preferencesDataStore(
+    name = "card_balance",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** 上一次成功查到的校园卡余额 */
 data class CachedCardBalance(
@@ -37,7 +44,11 @@ class CardBalanceStore(context: Context) {
     private val store = context.applicationContext.cardBalanceStore
 
     suspend fun latest(): CachedCardBalance? {
-        val prefs = store.data.first()
+        val prefs = store.data
+            .catch { err ->
+                if (err is IOException) emit(emptyPreferences()) else throw err
+            }
+            .first()
         val yuan = prefs[KEY_YUAN] ?: return null
         val at = prefs[KEY_AT] ?: return null
         return CachedCardBalance(yuan, at, prefs[KEY_INFO])

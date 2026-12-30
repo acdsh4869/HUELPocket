@@ -18,12 +18,16 @@ fun GlassCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
     contentPadding: PaddingValues = PaddingValues(0.dp),
+    shadow: Boolean = true,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     UiGlassCard(
         modifier = modifier,
         onClick = onClick,
+        shadow = shadow,
         contentPadding = contentPadding,
+        onLongClick = onLongClick,
     ) {
         Box(content = { content() })
     }

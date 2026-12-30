@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * 每种洗衣模式的默认时长（分钟）+ 用户自定义值。
@@ -77,6 +78,9 @@ internal object WashTimerStore {
     private const val NOTIFIED_KEY = "list"
     private const val NOTIFIED_TTL = 48 * 60 * 60_000L
 
+    /** 串行化本机计时器列表与已通知去重表的读-改-写（RMW），避免前台 tick 与后台闹钟并发覆盖 */
+    private val lock = Any()
+
     /**
      * 变更版本号：每次 [write] 自增。
      *
@@ -87,7 +91,11 @@ internal object WashTimerStore {
     val changes: StateFlow<Long> = _changeVersion.asStateFlow()
 
     // 行格式：id|machine|mode|minutes|startAt|orderNo|abnormal
-    fun read(context: Context): List<LocalWash> {
+    fun read(context: Context): List<LocalWash> = synchronized(lock) {
+        readLocked(context)
+    }
+
+    private fun readLocked(context: Context): List<LocalWash> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .getString(KEY, null) ?: return emptyList()
         val list = raw.split("\n").mapNotNull { line ->
@@ -122,7 +130,11 @@ internal object WashTimerStore {
         return byKey.values.toList()
     }
 
-    fun write(context: Context, list: List<LocalWash>) {
+    fun write(context: Context, list: List<LocalWash>) = synchronized(lock) {
+        writeLocked(context, list)
+    }
+
+    private fun writeLocked(context: Context, list: List<LocalWash>) {
         val raw = dedupeByOrder(list).joinToString("\n") { w ->
             listOf(
                 w.id, w.machineName, w.mode, w.minutes, w.startAt, w.orderNo,
@@ -130,7 +142,7 @@ internal object WashTimerStore {
             ).joinToString("|")
         }
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, raw).apply()
-        _changeVersion.value++
+        _changeVersion.update { it + 1L }
     }
 
     /** 这个订单是否处理过（查订单台账，唯一判据；台账不随计时器删除） */
@@ -145,9 +157,9 @@ internal object WashTimerStore {
         minutes: Int,
         startAt: Long = System.currentTimeMillis(),
         orderNo: String = "",
-    ): LocalWash {
+    ): LocalWash = synchronized(lock) {
         val now = System.currentTimeMillis()
-        val existing = read(context)
+        val existing = readLocked(context)
         val keep = existing.filter {
             it.orderNo != orderNo && it.machineName != machineName && it.endAt() > now ||
                 it.abnormal   // 异常态保留，等机器恢复空闲再清
@@ -163,8 +175,8 @@ internal object WashTimerStore {
             startAt = if (startAt > 0) startAt else now,
             orderNo = orderNo,
         )
-        write(context, keep + item)
-        return item
+        writeLocked(context, keep + item)
+        item
     }
 
     /**
@@ -178,10 +190,10 @@ internal object WashTimerStore {
         orderNo: String,
         remainSeconds: Int,
         now: Long = System.currentTimeMillis(),
-    ): Pair<Long, Long>? {
-        if (orderNo.isBlank() || remainSeconds <= 0) return null
+    ): Pair<Long, Long>? = synchronized(lock) {
+        if (orderNo.isBlank() || remainSeconds <= 0) return@synchronized null
         var changed: Pair<Long, Long>? = null
-        val list = read(context).map { w ->
+        val list = readLocked(context).map { w ->
             if (w.orderNo == orderNo && !w.abnormal) {
                 val oldEndAt = w.endAt()
                 val next = w.copy(startAt = now - (w.minutes * 60_000L - remainSeconds * 1000L))
@@ -192,8 +204,8 @@ internal object WashTimerStore {
                 w
             }
         }
-        if (changed != null) write(context, list)
-        return changed
+        if (changed != null) writeLocked(context, list)
+        changed
     }
 
     /**
@@ -208,10 +220,10 @@ internal object WashTimerStore {
         id: Long,
         extraMinutes: Int = 5,
         now: Long = System.currentTimeMillis(),
-    ): LocalWash? {
+    ): LocalWash? = synchronized(lock) {
         val extra = extraMinutes.coerceAtLeast(1)
         var updated: LocalWash? = null
-        val list = read(context).map { w ->
+        val list = readLocked(context).map { w ->
             if (w.id == id && !w.abnormal) {
                 val newEndAt = maxOf(w.endAt(), now) + extra * 60_000L
                 val next = w.copy(startAt = newEndAt - w.minutes * 60_000L)
@@ -221,13 +233,13 @@ internal object WashTimerStore {
                 w
             }
         }
-        if (updated != null) write(context, list)
-        return updated
+        if (updated != null) writeLocked(context, list)
+        updated
     }
 
-    fun markAbnormal(context: Context, orderNo: String, abnormal: Boolean = true) {
-        val list = read(context).map { if (it.orderNo == orderNo) it.copy(abnormal = abnormal) else it }
-        write(context, list)
+    fun markAbnormal(context: Context, orderNo: String, abnormal: Boolean = true) = synchronized(lock) {
+        val list = readLocked(context).map { if (it.orderNo == orderNo) it.copy(abnormal = abnormal) else it }
+        writeLocked(context, list)
     }
 
     /** 启动迁移：把现存计时器的 orderNo 补写进订单台账（不重置计时器本身） */
@@ -239,8 +251,8 @@ internal object WashTimerStore {
         }
     }
 
-    fun remove(context: Context, id: Long) {
-        write(context, read(context).filterNot { it.id == id })
+    fun remove(context: Context, id: Long) = synchronized(lock) {
+        writeLocked(context, readLocked(context).filterNot { it.id == id })
     }
 
     // ── 已通知去重 ────────────────────────────────────────────────────
@@ -251,10 +263,11 @@ internal object WashTimerStore {
      * 键里带 `endAt()`：顺延 +5 分钟会得到新的结束时刻，因此顺延后仍会正常再提醒一次；
      * 而同一个结束时刻绝不会重复弹通知（闹钟与前台归零可能同时命中）。
      */
-    fun isNotified(context: Context, wash: LocalWash): Boolean =
+    fun isNotified(context: Context, wash: LocalWash): Boolean = synchronized(lock) {
         readNotified(context).containsKey(notifiedKey(wash))
+    }
 
-    fun markNotified(context: Context, wash: LocalWash) {
+    fun markNotified(context: Context, wash: LocalWash) = synchronized(lock) {
         val map = readNotified(context)
         map[notifiedKey(wash)] = System.currentTimeMillis()
         writeNotified(context, map)
@@ -292,9 +305,10 @@ internal object WashTimerStore {
      * 异常行活不过标记它的同一个刷新周期，「设备状态异常·待官方处理」永远显示不出来。
      * 异常行的移除交给 `reconcileTimers()` 第三分支（机器恢复空闲时）。
      */
-    fun prune(context: Context, now: Long = System.currentTimeMillis()) {
-        val alive = read(context).filter { it.endAt() > now || it.abnormal }
-        if (alive.size != read(context).size) write(context, alive)
+    fun prune(context: Context, now: Long = System.currentTimeMillis()) = synchronized(lock) {
+        val current = readLocked(context)
+        val alive = current.filter { it.endAt() > now || it.abnormal }
+        if (alive.size != current.size) writeLocked(context, alive)
     }
 }
 
@@ -313,6 +327,8 @@ internal object OrderLedger {
     private const val PREFS = "handled_orders"
     private const val KEY = "list"
     private const val TTL = 24 * 60 * 60_000L
+
+    private val lock = Any()
 
     private fun readAll(context: Context): MutableMap<String, Pair<String, Long>> {
         val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)
@@ -334,19 +350,20 @@ internal object OrderLedger {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, raw).apply()
     }
 
-    fun stateOf(context: Context, orderNo: String): String? {
-        if (orderNo.isBlank()) return null
-        return readAll(context)[orderNo]?.first
+    fun stateOf(context: Context, orderNo: String): String? = synchronized(lock) {
+        if (orderNo.isBlank()) return@synchronized null
+        readAll(context)[orderNo]?.first
     }
 
-    fun mark(context: Context, orderNo: String, state: String) {
-        if (orderNo.isBlank()) return
+    fun mark(context: Context, orderNo: String, state: String) = synchronized(lock) {
+        if (orderNo.isBlank()) return@synchronized
         val map = readAll(context)
         map[orderNo] = state to System.currentTimeMillis()
         writeAll(context, map)
     }
 
     /** dump 用：返回 orderNo=state(时间) 的可读列表 */
-    fun dump(context: Context): List<String> =
+    fun dump(context: Context): List<String> = synchronized(lock) {
         readAll(context).map { (k, v) -> k + "=" + v.first + "(" + v.second + ")" }
+    }
 }

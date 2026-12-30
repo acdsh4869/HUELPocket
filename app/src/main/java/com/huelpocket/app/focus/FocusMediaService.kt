@@ -4,21 +4,21 @@ import android.Manifest
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
+import android.os.Build
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.RawResourceDataSource
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.mp3.Mp3Extractor
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.media3.session.MediaSession
@@ -26,7 +26,6 @@ import androidx.media3.session.MediaSessionService
 import com.huelpocket.app.MainActivity
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.nav.AppRoutes
-import java.io.File
 
 /**
  * 随机提示的**主链路**：前台媒体播放「静音 + 原始素材」交替的序列。
@@ -104,10 +103,11 @@ class FocusMediaService : MediaSessionService() {
                 .setPrioritizeTimeOverSizeThresholds(false)
                 .build()
             // 不启用 setHandleAudioBecomingNoisy(true)：摘下/切换蓝牙耳机不应静默杀死后台学习提示计时器
-            val exo = ExoPlayer.Builder(this, audioOnlyRenderers)
+            // 直接传入仅音频 RenderersFactory 与仅 MP3/RawResource 的 MediaSource.Factory（3 参构造），
+            // 避免引用 DefaultMediaSourceFactory / DefaultExtractorsFactory，让 R8 裁掉数百个无用视频/容器解封装器。
+            val exo = ExoPlayer.Builder(this, audioOnlyRenderers, mp3MediaSourceFactory())
                 .setWakeMode(wakeMode)
                 .setLoadControl(loadControl)
-                .setMediaSourceFactory(defaultMediaSourceFactory())
                 .build()
             createdPlayer = exo
             // handleAudioFocus = false：99% 时间播放静音、仅偶尔轻响 0.8s，
@@ -247,15 +247,21 @@ class FocusMediaService : MediaSessionService() {
      */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!foregroundPromoted) {
-            runCatching {
+            val promoted = runCatching {
                 ServiceCompat.startForeground(
                     this,
                     PROMPT_NOTIF_ID,
                     buildSteadyNotification(),
                     android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
                 )
-            }.onSuccess {
+            }.onFailure { t ->
+                android.util.Log.e(TAG, "startForeground failed in onStartCommand", t)
+            }.isSuccess
+            if (promoted) {
                 foregroundPromoted = true
+            } else {
+                failAndStop("前台媒体服务启动受限")
+                return START_NOT_STICKY
             }
         }
         if (PromptRestoreGuard.shouldDelegateToSuperOnStartCommand(intent?.action)) {
@@ -410,6 +416,9 @@ class FocusMediaService : MediaSessionService() {
                 )
             }.onSuccess {
                 foregroundPromoted = true
+            }.onFailure { t ->
+                android.util.Log.e(TAG, "startForeground failed in onUpdateNotification", t)
+                failAndStop("前台媒体服务启动受限")
             }
         }
     }
@@ -506,19 +515,24 @@ class FocusMediaService : MediaSessionService() {
 
     // ── 内部 ────────────────────────────────────────────────────────────
 
-    private fun defaultMediaSourceFactory(): DefaultMediaSourceFactory {
-        val dataSourceFactory = DefaultDataSource.Factory(this)
-        return DefaultMediaSourceFactory(dataSourceFactory)
+    private val rawDataSourceFactory: DataSource.Factory by lazy {
+        DataSource.Factory { RawResourceDataSource(this) }
     }
 
-    /** 用 raw 资源构建 ProgressiveMediaSource 工厂；原始文件不经任何转码 */
+    private val mp3ExtractorsFactory: ExtractorsFactory =
+        ExtractorsFactory { arrayOf(Mp3Extractor()) }
+
+    /** 仅支持本地 res/raw MP3 的 ProgressiveMediaSource 工厂（配合 SilenceMediaSource，零外部解封装依赖） */
+    private fun mp3MediaSourceFactory(): ProgressiveMediaSource.Factory =
+        ProgressiveMediaSource.Factory(rawDataSourceFactory, mp3ExtractorsFactory)
+
+    /** 用 raw 资源构建 ProgressiveMediaSource 工厂；原始 MP3 不经任何转码 */
     private fun clipMediaSourceFactory(resId: Int): () -> ProgressiveMediaSource {
-        val dataSourceFactory = DefaultDataSource.Factory(this)
+        val factory = mp3MediaSourceFactory()
         val uri = RawResourceDataSource.buildRawResourceUri(resId)
         android.util.Log.i(TAG, "clipMediaSource resId=$resId uri=$uri")
         return {
-            ProgressiveMediaSource.Factory(dataSourceFactory)
-                .createMediaSource(MediaItem.fromUri(uri))
+            factory.createMediaSource(MediaItem.fromUri(uri))
         }
     }
 
@@ -670,17 +684,28 @@ class FocusMediaService : MediaSessionService() {
      * 只有「微休息倒计时」需要每秒一次 —— 等待阶段是系统自己在走表，不需要刷。
      * 微休息结束（第二声响起）后播放器会发 transition 回调，那时再刷一次回到走表状态。
      */
+    private fun hasPostNotificationsPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
     private fun refreshPromptNotification() {
         if (!foregroundPromoted) return
         val now = System.currentTimeMillis()
         val elapsed = elapsedForNotif(now)
         val breakLeft = timeline?.microBreakRemainingMs(elapsed)
-        runCatching {
-            // 没有通知权限时 notify() 会抛 SecurityException（Android 13+ 需运行时授权）。
-            // 这里每秒都会被调到（微休息倒计时），不先判权限会让一次拒绝变成连环崩溃。
-            if (androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()) {
+        if (hasPostNotificationsPermission() &&
+            androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
+        ) {
+            try {
+                // 没有通知权限时 notify() 会抛 SecurityException（Android 13+ 需运行时授权）。
+                // 这里每秒都会被调到（微休息倒计时），不先判权限会让一次拒绝变成连环崩溃。
                 androidx.core.app.NotificationManagerCompat.from(this)
                     .notify(PROMPT_NOTIF_ID, buildSteadyNotification())
+            } catch (se: SecurityException) {
+                android.util.Log.w(TAG, "refreshPromptNotification denied", se)
+            } catch (t: Throwable) {
+                android.util.Log.w(TAG, "refreshPromptNotification failed", t)
             }
         }
         cancelNotifTick()

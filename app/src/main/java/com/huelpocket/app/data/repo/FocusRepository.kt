@@ -1,5 +1,6 @@
 package com.huelpocket.app.data.repo
 
+import androidx.room.withTransaction
 import com.huelpocket.app.data.db.AppDatabase
 import com.huelpocket.app.data.db.FocusSessionEntity
 import com.huelpocket.app.data.db.FocusTagEntity
@@ -306,65 +307,76 @@ class FocusRepository(
     suspend fun importBackupJson(rawJson: String): FocusBackupImportResult {
         val payload = FocusBackup.decode(rawJson)
 
-        var importedTags = 0
-        payload.tags.forEach { tag ->
-            val clean = tag.name.trim()
-            if (clean.isEmpty()) return@forEach
-            if (tagDao.byName(clean) != null) return@forEach
-            tagDao.insert(
-                FocusTagEntity(
-                    name = clean,
-                    colorArgb = tag.colorArgb,
-                    archived = tag.archived,
-                    sortOrder = tag.sortOrder,
-                    createdAt = tag.createdAt,
-                ),
-            )
-            importedTags++
-        }
-
-        val tagIdByName: Map<String, Long> =
-            tagDao.observeAll().first().associate { it.name to it.id }
-
-        val existingKeys = HashSet<String>()
-        sessionDao.all().forEach {
-            existingKeys.add(FocusBackup.dedupeKey(it.startedAt, it.actualSeconds, it.phase))
-        }
-
-        var importedSessions = 0
-        var skippedDuplicates = 0
-        payload.sessions.forEach { s ->
-            if (!FocusBackup.isValidSession(s)) return@forEach
-            val key = FocusBackup.dedupeKey(s.startedAt, s.actualSeconds, s.phase)
-            if (!existingKeys.add(key)) {
-                skippedDuplicates++
-                return@forEach
+        return db.withTransaction {
+            val tagIdByName = HashMap<String, Long>()
+            var importedTags = 0
+            payload.tags.forEach { tag ->
+                val clean = tag.name.trim()
+                if (clean.isEmpty()) return@forEach
+                val existing = tagDao.byName(clean)
+                if (existing != null) {
+                    tagIdByName[clean] = existing.id
+                    return@forEach
+                }
+                val insertedId = tagDao.insert(
+                    FocusTagEntity(
+                        name = clean,
+                        colorArgb = tag.colorArgb,
+                        archived = tag.archived,
+                        sortOrder = tag.sortOrder,
+                        createdAt = tag.createdAt,
+                    ),
+                )
+                tagIdByName[clean] = insertedId
+                importedTags++
             }
-            val cleanTag = s.tagName.trim()
-            sessionDao.insert(
-                FocusSessionEntity(
-                    id = 0,
-                    tagId = tagIdByName[cleanTag],
-                    tagName = cleanTag,
-                    phase = Phase.fromDb(s.phase).dbValue,
-                    startedAt = s.startedAt,
-                    endedAt = s.endedAt,
-                    plannedSeconds = s.plannedSeconds,
-                    actualSeconds = s.actualSeconds,
-                    completed = s.completed,
-                    sequenceInDay = s.sequenceInDay,
-                    note = s.note,
-                    contextRef = s.contextRef,
-                ),
-            )
-            importedSessions++
-        }
 
-        return FocusBackupImportResult(
-            importedSessions = importedSessions,
-            skippedDuplicates = skippedDuplicates,
-            importedTags = importedTags,
-        )
+            val existingKeys = HashSet<String>()
+            sessionDao.all().forEach {
+                existingKeys.add(FocusBackup.dedupeKey(it.startedAt, it.actualSeconds, it.phase))
+            }
+
+            var importedSessions = 0
+            var skippedDuplicates = 0
+            payload.sessions.forEach { s ->
+                if (!FocusBackup.isValidSession(s)) return@forEach
+                val key = FocusBackup.dedupeKey(s.startedAt, s.actualSeconds, s.phase)
+                if (!existingKeys.add(key)) {
+                    skippedDuplicates++
+                    return@forEach
+                }
+                val cleanTag = s.tagName.trim()
+                val resolvedTagId = if (cleanTag.isEmpty()) {
+                    null
+                } else {
+                    tagIdByName[cleanTag]
+                        ?: tagDao.byName(cleanTag)?.id?.also { tagIdByName[cleanTag] = it }
+                }
+                sessionDao.insert(
+                    FocusSessionEntity(
+                        id = 0,
+                        tagId = resolvedTagId,
+                        tagName = cleanTag,
+                        phase = Phase.fromDb(s.phase).dbValue,
+                        startedAt = s.startedAt,
+                        endedAt = s.endedAt,
+                        plannedSeconds = s.plannedSeconds,
+                        actualSeconds = s.actualSeconds,
+                        completed = s.completed,
+                        sequenceInDay = s.sequenceInDay,
+                        note = s.note,
+                        contextRef = s.contextRef,
+                    ),
+                )
+                importedSessions++
+            }
+
+            FocusBackupImportResult(
+                importedSessions = importedSessions,
+                skippedDuplicates = skippedDuplicates,
+                importedTags = importedTags,
+            )
+        }
     }
 
     companion object {

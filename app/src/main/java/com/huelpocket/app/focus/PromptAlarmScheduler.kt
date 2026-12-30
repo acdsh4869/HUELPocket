@@ -43,18 +43,17 @@ class PromptAlarmScheduler(private val context: Context) {
 
     fun cancelNext() {
         val manager = am ?: return
-        runCatching { manager.cancel(request(-1L, -1, -1, KIND_PROMPT)) }
-        runCatching { manager.cancel(request(-1L, -1, -1, KIND_PHASE_END)) }
-        // 上面那条只撤得掉"参数完全相同"的 PendingIntent，太脆；
-        // 真正撤干净要靠同 requestCode 的显式 cancel。
         listOf(KIND_PROMPT, KIND_PHASE_END).forEach { kind ->
-            val pi = PendingIntent.getBroadcast(
-                context,
-                kind,
-                Intent(context, PromptAlarmReceiver::class.java).setAction(ACTION),
-                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
-            )
-            if (pi != null) runCatching { manager.cancel(pi) }
+            val pi = runCatching {
+                PendingIntent.getBroadcast(
+                    context,
+                    kind,
+                    Intent(context, PromptAlarmReceiver::class.java).setAction(ACTION),
+                    PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+                )
+            }.getOrNull() ?: return@forEach
+            runCatching { manager.cancel(pi) }
+            runCatching { pi.cancel() }
         }
     }
 

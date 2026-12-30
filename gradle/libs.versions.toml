@@ -20,7 +20,7 @@ work = "2.10.0"
 # 1.11.x 会把 kotlin-stdlib 拉到 2.2.10，与本项目的 Kotlin 2.0.21 编译器不兼容（元数据 2.2 vs 2.0）
 media3 = "1.5.1"
 camera = "1.4.1"
-mlkitBarcode = "17.3.0"
+zxingCore = "3.5.3"
 vico = "2.0.0-beta.2"
 # Material You 配色生成：Google material-color-utilities 的 Kotlin 移植（MIT）
 materialColorUtilities = "2.0.0"
@@ -65,7 +65,7 @@ androidx-camera-core = { module = "androidx.camera:camera-core", version.ref = "
 androidx-camera-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "camera" }
 androidx-camera-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camera" }
 androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "camera" }
-mlkit-barcode = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcode" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxingCore" }
 vico-compose-m3 = { module = "com.patrykandpatrick.vico:compose-m3", version.ref = "vico" }
 material-color-utilities = { module = "com.materialkolor:material-color-utilities", version.ref = "materialColorUtilities" }
 

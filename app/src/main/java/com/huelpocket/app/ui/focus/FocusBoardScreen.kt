@@ -47,6 +47,7 @@ import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.FocusSummary
 import com.huelpocket.app.domain.RecordKind
 import com.huelpocket.app.domain.StudyBoard
+import com.huelpocket.app.domain.TagTotal
 import com.huelpocket.app.focus.PromptEngine
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.nav.LocalDockClearance
@@ -72,37 +73,16 @@ fun FocusBoardScreen(
     onBack: () -> Unit,
     vm: FocusStatsViewModel = viewModel(),
 ) {
-    val records by vm.records.collectAsStateWithLifecycle()
-    // 统一口径：用 FocusStats.dayKey（凌晨 4 点分界），不要用 LocalDate.now()。
-    // 旧页面用的 LocalDate.now()，和统计口径不一致，凌晨 0–4 点两页的"今天"会是不同的一天。
-    val today = remember { FocusStats.dayKey(System.currentTimeMillis()) }
-    val now = remember(records) { System.currentTimeMillis() }
-
-    val summary = remember(records, now) { FocusStats.summarize(records, now) }
-    val secondsByDay = remember(records) { FocusStats.secondsByDay(records) }
-    // 全限定名：同包里有个同名 composable [com.huelpocket.app.ui.focus.FocusHeatmap]，
-    // 直接写 FocusHeatmap 会解析到那个函数上去
-    val streak = remember(secondsByDay, today) {
-        com.huelpocket.app.domain.FocusHeatmap.streak(secondsByDay, today)
-    }
-    val activeDays = remember(secondsByDay) { FocusStats.activeDays(secondsByDay) }
-    val dailyAverage = remember(summary, activeDays) {
-        FocusStats.activeDailyAverage(summary.allTime.seconds, activeDays)
-    }
+    val ui by vm.state.collectAsStateWithLifecycle()
+    val filterIndex by vm.filterIndex.collectAsStateWithLifecycle()
 
     var rangeIndex by rememberSaveable { mutableIntStateOf(0) }
     val weeks = if (rangeIndex == 0) StudyBoard.DETAIL_WEEKS_RECENT else StudyBoard.DETAIL_WEEKS_YEAR
 
-    var filterIndex by rememberSaveable { mutableIntStateOf(0) }
     var visibleCount by rememberSaveable { mutableIntStateOf(PAGE_SIZE) }
     var sheetDay by remember { mutableStateOf<LocalDate?>(null) }
 
-    // ⚠️ 这两个必须在 LazyColumn 外面算：
-    // LazyColumn 的 content 参数是 `LazyListScope.() -> Unit`，不是 @Composable 作用域，
-    // 里面调 remember 会编译不过。
-    val rows = remember(records, filterIndex, today, now) {
-        filteredRecords(records, filterIndex, today, now)
-    }
+    val rows = ui.filteredRecords
     val visible = remember(rows, visibleCount) { rows.take(visibleCount) }
 
     Scaffold(
@@ -132,34 +112,48 @@ fun FocusBoardScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
         ) {
-            item {
+            item(key = "kpi", contentType = "kpi") {
                 KpiCard(
-                    summary = summary,
-                    streak = streak,
-                    dailyAverage = dailyAverage,
-                    activeDays = activeDays,
+                    summary = ui.summary,
+                    streak = ui.streak,
+                    dailyAverage = ui.dailyAverage,
+                    activeDays = ui.activeDays,
                 )
             }
-            item {
+            item(key = "heatmap", contentType = "heatmap") {
                 HeatmapCard(
-                    secondsByDay = secondsByDay,
-                    today = today,
+                    secondsByDay = ui.secondsByDay,
+                    today = ui.today,
                     weeks = weeks,
                     rangeIndex = rangeIndex,
                     onRangeChange = { rangeIndex = it },
                     onDayClick = { sheetDay = it },
                 )
             }
-            item { SlotCard(records) }
-            item { SubjectRankCard(records) }
-            item {
-                FilterRow(filterIndex = filterIndex, onFilterChange = { filterIndex = it })
+            item(key = "slots", contentType = "slots") {
+                SlotCard(
+                    slots = ui.slots,
+                    busiest = ui.busiestSlot,
+                    totalSeconds = ui.slotTotalSeconds,
+                )
             }
-            items(visible, key = { it.id }) { record ->
+            if (ui.tagTotals.isNotEmpty()) {
+                item(key = "subject_rank", contentType = "subject_rank") {
+                    SubjectRankCard(totals = ui.tagTotals)
+                }
+            }
+            item(key = "filter_row", contentType = "filter_row") {
+                FilterRow(filterIndex = filterIndex, onFilterChange = vm::selectFilter)
+            }
+            items(
+                items = visible,
+                key = { it.id },
+                contentType = { "record" },
+            ) { record ->
                 RecordRow(record, promptRef = PromptEngine.CONTEXT_REF_PROMPT)
             }
             if (rows.size > visibleCount) {
-                item {
+                item(key = "load_more", contentType = "load_more") {
                     TextButton(onClick = { visibleCount += PAGE_SIZE }, modifier = Modifier.fillMaxWidth()) {
                         Text("显示更多（还有 ${rows.size - visibleCount} 条）")
                     }
@@ -171,7 +165,7 @@ fun FocusBoardScreen(
     sheetDay?.let { day ->
         DayDetailSheet(
             day = day,
-            records = FocusStats.recordsOnDay(records, day),
+            records = ui.recordsByDay[day].orEmpty(),
             onDismiss = { sheetDay = null },
         )
     }
@@ -187,31 +181,6 @@ private fun FilterRow(filterIndex: Int, onFilterChange: (Int) -> Unit) {
         onSelectedChange = onFilterChange,
         modifier = Modifier.fillMaxWidth(),
     )
-}
-
-/**
- * 按筛选器切记录。
- *
- * `from` 取 `dayStart(...)` 的毫秒而不是 LocalDate 直接比较，是因为
- * [FocusStats.weekStart] / [FocusStats.monthStart] 返回的是 LocalDate。
- */
-private fun filteredRecords(
-    records: List<FocusRecord>,
-    filterIndex: Int,
-    today: LocalDate,
-    now: Long,
-): List<FocusRecord> {
-    val zone = FocusStats.zone()
-    val focus = FocusStats.focusRecords(records)
-    val from = when (filterIndex) {
-        1 -> FocusStats.dayStart(today, zone)
-        2 -> FocusStats.dayStart(FocusStats.weekStart(today), zone)
-        3 -> FocusStats.dayStart(FocusStats.monthStart(today), zone)
-        else -> Long.MIN_VALUE
-    }
-    return focus
-        .filter { it.startedAt >= from && it.startedAt <= now }
-        .sortedByDescending { it.startedAt }
 }
 
 // ── KPI ──────────────────────────────────────────────────────────────────
@@ -338,12 +307,12 @@ private fun HeatmapCard(
 // ── 时段分布 ─────────────────────────────────────────────────────────────
 
 @Composable
-private fun SlotCard(records: List<FocusRecord>) {
-    val slots = remember(records) { StudyBoard.bySlot(records) }
-    val max = slots.values.maxOrNull() ?: 0
-    val busiest = remember(records) { StudyBoard.busiestSlot(records) }
-    // 总专注秒数：所有时段之和（与 busiest 同为 0 时表示这条记录集里没有专注时长）
-    val totalSeconds = remember(slots) { slots.values.sum() }
+private fun SlotCard(
+    slots: Map<DaySlot, Int>,
+    busiest: DaySlot?,
+    totalSeconds: Int,
+) {
+    val max = remember(slots) { slots.values.maxOrNull() ?: 0 }
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm)) {
@@ -393,13 +362,12 @@ private fun SlotCard(records: List<FocusRecord>) {
 // ── 科目排行 ─────────────────────────────────────────────────────────────
 
 @Composable
-private fun SubjectRankCard(records: List<FocusRecord>) {
-    val totals = remember(records) { FocusStats.byTag(records) }
+private fun SubjectRankCard(totals: List<TagTotal>) {
     if (totals.isEmpty()) return
 
-    val shown = totals.take(12)
+    val shown = remember(totals) { totals.take(12) }
     val restCount = totals.size - shown.size
-    val totalSeconds = totals.sumOf { it.totals.seconds }
+    val totalSeconds = remember(totals) { totals.sumOf { it.totals.seconds } }
 
     GlassCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(UiTokens.Spacing.Lg), verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md)) {
@@ -448,7 +416,7 @@ private fun RecordRow(record: FocusRecord, promptRef: String) {
     // 这条规则和 TodayTimelineCard 一致
     val interrupted = !record.completed && kind == RecordKind.POMODORO
 
-    GlassCard(Modifier.fillMaxWidth()) {
+    GlassCard(Modifier.fillMaxWidth(), shadow = false) {
         Row(
             Modifier.padding(horizontal = UiTokens.Spacing.Lg, vertical = UiTokens.Spacing.Md),
             verticalAlignment = Alignment.CenterVertically,

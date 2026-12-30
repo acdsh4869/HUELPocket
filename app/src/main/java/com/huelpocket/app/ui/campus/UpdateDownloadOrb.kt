@@ -16,6 +16,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -23,12 +24,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -38,6 +40,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
@@ -80,6 +83,10 @@ private val ORBIT_DROPLETS: List<OrbitDropletSpec> = List(12) { i ->
     )
 }
 
+private val OrbZeroFloat: State<Float> = object : State<Float> {
+    override val value: Float = 0f
+}
+
 /**
  * 融合版应用内更新下载动效 ——「书页流光星环」（方案 2 + 3 + 4 融合）：
  *  - 中心主体（方案 2）：3D 书页收拢，下载期间数据页自右上方弧线掠入叠合，100% 轻合盖下校验印章；
@@ -112,72 +119,98 @@ internal fun UpdateDownloadOrb(
         UpdateOrbPhase.Downloading -> (progress ?: 0f).coerceIn(0f, 1f)
         UpdateOrbPhase.Verifying, UpdateOrbPhase.Ready -> 1f
     }
-    val smoothProgress by animateFloatAsState(
+    val smoothProgressState = animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = tween(durationMillis = 160, easing = LinearEasing),
         label = "updateOrbProgress",
     )
 
-    // 连续驱动时钟（下载中 / 校验中 / 就绪均保持柔和呼吸与流光）
-    val infinite = rememberInfiniteTransition(label = "updateOrbLoop")
-    val haloAngle by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 11_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "haloAngle",
-    )
-    val haloBreathe by infinite.animateFloat(
-        initialValue = 0.42f,
-        targetValue = 0.90f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_300, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "haloBreathe",
-    )
-    val shimmerPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_650, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "shimmerPhase",
-    )
-    val dropletClock by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2_600, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "dropletClock",
-    )
-    val sheetClock by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_450, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "sheetClock",
-    )
-    val indeterminateOrbit by infinite.animateFloat(
-        initialValue = -90f,
-        targetValue = 270f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1_300, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "indeterminateOrbit",
-    )
+    // Ready 态不运行任何无限动画，避免弹窗静置时持续占用 60–120fps 帧回调；
+    // 下载/校验中仅按需启动当前阶段真正用到的无限通道，且全部在绘制/图层阶段读取。
+    val isIndeterminate = phase == UpdateOrbPhase.Downloading && progress == null
+    val haloAngleState: State<Float>
+    val haloBreatheState: State<Float>
+    val shimmerPhaseState: State<Float>
+    val dropletClockState: State<Float>
+    val sheetClockState: State<Float>
+    val indeterminateOrbitState: State<Float>
+    if (phase != UpdateOrbPhase.Ready) {
+        val infinite = rememberInfiniteTransition(label = "updateOrbLoop")
+        haloAngleState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 11_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "haloAngle",
+        )
+        haloBreatheState = infinite.animateFloat(
+            initialValue = 0.42f,
+            targetValue = 0.90f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_300, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "haloBreathe",
+        )
+        shimmerPhaseState = infinite.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_650, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "shimmerPhase",
+        )
+        if (phase == UpdateOrbPhase.Downloading) {
+            dropletClockState = infinite.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 2_600, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "dropletClock",
+            )
+            sheetClockState = infinite.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1_450, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "sheetClock",
+            )
+        } else {
+            dropletClockState = OrbZeroFloat
+            sheetClockState = OrbZeroFloat
+        }
+        indeterminateOrbitState = if (isIndeterminate) {
+            infinite.animateFloat(
+                initialValue = -90f,
+                targetValue = 270f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = 1_300, easing = LinearEasing),
+                    repeatMode = RepeatMode.Restart,
+                ),
+                label = "indeterminateOrbit",
+            )
+        } else {
+            OrbZeroFloat
+        }
+    } else {
+        haloAngleState = OrbZeroFloat
+        haloBreatheState = OrbZeroFloat
+        shimmerPhaseState = OrbZeroFloat
+        dropletClockState = OrbZeroFloat
+        sheetClockState = OrbZeroFloat
+        indeterminateOrbitState = OrbZeroFloat
+    }
 
     // 满环完成瞬间的单次克制脉冲 + 校验印章弹入 + 勾号描边
     val finishRipple = remember { Animatable(0f) }
-    val sealScale by animateFloatAsState(
+    val sealScaleState = animateFloatAsState(
         targetValue = if (phase == UpdateOrbPhase.Ready) 1f else 0f,
         animationSpec = spring(dampingRatio = 0.56f, stiffness = Spring.StiffnessMedium),
         label = "sealScale",
@@ -216,156 +249,175 @@ internal fun UpdateDownloadOrb(
         contentAlignment = Alignment.Center,
     ) {
         // ── Layer 1 & 2: 外圈虚环 + 进度弧 + 弧内游走流光 + 彗星光头 + 向心星滴 + 满环光波 ──
-        Canvas(modifier = Modifier.size(size)) {
-            val cx = this.size.width / 2f
-            val cy = this.size.height / 2f
-            val outerR = this.size.minDimension * 0.485f
-            val ringR = this.size.minDimension * 0.385f
-            val strokePx = 6.5.dp.toPx()
-            val arcTopLeft = Offset(cx - ringR, cy - ringR)
-            val arcSize = Size(ringR * 2f, ringR * 2f)
+        Spacer(
+            modifier = Modifier
+                .size(size)
+                .drawWithCache {
+                    val cx = this.size.width / 2f
+                    val cy = this.size.height / 2f
+                    val centerPt = Offset(cx, cy)
+                    val outerR = this.size.minDimension * 0.485f
+                    val ringR = this.size.minDimension * 0.385f
+                    val strokePx = 6.5.dp.toPx()
+                    val arcTopLeft = Offset(cx - ringR, cy - ringR)
+                    val arcSize = Size(ringR * 2f, ringR * 2f)
 
-            // 1. 外圈呼吸虚环（完成态平滑合拢为微放大实环）
-            if (phase == UpdateOrbPhase.Ready) {
-                drawCircle(
-                    color = accent.copy(alpha = 0.42f),
-                    radius = outerR * 1.02f,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 1.6.dp.toPx()),
-                )
-            } else {
-                rotate(degrees = haloAngle, pivot = Offset(cx, cy)) {
-                    drawCircle(
-                        color = accent.copy(alpha = haloBreathe * 0.50f),
-                        radius = outerR,
-                        center = Offset(cx, cy),
-                        style = Stroke(width = 1.8.dp.toPx(), pathEffect = dashEffect),
-                    )
-                }
-            }
+                    val readyHaloStroke = Stroke(width = 1.6.dp.toPx())
+                    val dashedHaloStroke = Stroke(width = 1.8.dp.toPx(), pathEffect = dashEffect)
+                    val trackStroke = Stroke(width = strokePx)
+                    val progressStroke = Stroke(width = strokePx, cap = StrokeCap.Round)
+                    val shimmerStroke = Stroke(width = strokePx * 0.72f, cap = StrokeCap.Butt)
 
-            // 2. 轨道底环
-            drawCircle(
-                color = accent.copy(alpha = 0.14f),
-                radius = ringR,
-                center = Offset(cx, cy),
-                style = Stroke(width = strokePx),
-            )
-
-            // 3. 主进度弧（确定态按比例推进；不定态走 72° 呼吸弧）
-            val isIndeterminate = phase == UpdateOrbPhase.Downloading && progress == null
-            val startDeg = if (isIndeterminate) indeterminateOrbit else -90f
-            val sweepDeg = if (isIndeterminate) 72f else smoothProgress * 360f
-
-            if (sweepDeg > 0.6f) {
-                drawArc(
-                    color = accent,
-                    startAngle = startDeg,
-                    sweepAngle = sweepDeg,
-                    useCenter = false,
-                    topLeft = arcTopLeft,
-                    size = arcSize,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round),
-                )
-
-                // 4. 方案 3 液态流光：严格在已填充弧段内自起点滑向彗星头
-                val halfBandDeg = minOf(26f, sweepDeg * 0.40f)
-                val travelStart = startDeg - halfBandDeg * 0.35f
-                val travelEnd = startDeg + sweepDeg + halfBandDeg * 0.35f
-                val centerDeg = travelStart + shimmerPhase * (travelEnd - travelStart)
-                val segStart = maxOf(startDeg, centerDeg - halfBandDeg)
-                val segEnd = minOf(startDeg + sweepDeg, centerDeg + halfBandDeg)
-                val segSpan = segEnd - segStart
-                if (segSpan > 1.2f) {
-                    val steps = 12
-                    val maxAlpha = if (phase == UpdateOrbPhase.Ready) 0.46f else 0.76f
-                    val stepSpan = segSpan / steps
-                    for (i in 0 until steps) {
-                        val midNorm = (i + 0.5f) / steps
-                        val intensity = sin(midNorm * PI).toFloat()
-                        drawArc(
-                            color = shimmerHighlight.copy(alpha = intensity * maxAlpha),
-                            startAngle = segStart + i * stepSpan,
-                            sweepAngle = stepSpan + 0.5f,
-                            useCenter = false,
-                            topLeft = arcTopLeft,
-                            size = arcSize,
-                            style = Stroke(width = strokePx * 0.72f, cap = StrokeCap.Butt),
-                        )
-                    }
-                }
-
-                // 5. 方案 4 彗星光头（下载中 / 校验中在弧首发光）
-                if (phase != UpdateOrbPhase.Ready) {
-                    val tipRad = Math.toRadians((startDeg + sweepDeg).toDouble())
-                    val tipX = cx + cos(tipRad).toFloat() * ringR
-                    val tipY = cy + sin(tipRad).toFloat() * ringR
                     val glowR = 13.dp.toPx()
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                shimmerHighlight.copy(alpha = 0.92f),
-                                softAccent.copy(alpha = 0.42f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(tipX, tipY),
-                            radius = glowR,
+                    val tipGlowBrush = Brush.radialGradient(
+                        colors = listOf(
+                            shimmerHighlight.copy(alpha = 0.92f),
+                            softAccent.copy(alpha = 0.42f),
+                            Color.Transparent,
                         ),
+                        center = Offset.Zero,
                         radius = glowR,
-                        center = Offset(tipX, tipY),
                     )
-                    drawCircle(
-                        color = rimLight.copy(alpha = 0.96f),
-                        radius = 2.3.dp.toPx(),
-                        center = Offset(tipX, tipY),
-                    )
-                }
-            }
+                    val tipCoreR = 2.3.dp.toPx()
+                    val dropletRadiiPx = FloatArray(ORBIT_DROPLETS.size) { ORBIT_DROPLETS[it].radiusDp.dp.toPx() }
+                    val rippleExtendPx = 18.dp.toPx()
+                    val trackColor = accent.copy(alpha = 0.14f)
+                    val readyHaloColor = accent.copy(alpha = 0.42f)
+                    val tipCoreColor = rimLight.copy(alpha = 0.96f)
 
-            // 6. 方案 4 向心引力星滴（下载期间自外虚环旋入主进度弧）
-            if (phase == UpdateOrbPhase.Downloading) {
-                for (drop in ORBIT_DROPLETS) {
-                    val cycle = (dropletClock * drop.speedMul + drop.phaseOffset) % 1f
-                    // 半径从 1.24 * ringR 柔和旋入 0.84 * ringR
-                    val distFactor = 1.24f - cycle * 0.40f
-                    val angle = drop.baseAngleRad + cycle * 1.15f
-                    val px = cx + cos(angle) * (ringR * distFactor)
-                    val py = cy + sin(angle) * (ringR * distFactor)
-                    val fadeIn = (cycle * 3.5f).coerceIn(0f, 1f)
-                    val fadeOut = ((1f - cycle) * 3.5f).coerceIn(0f, 1f)
-                    val alpha = fadeIn * fadeOut * 0.85f
-                    if (alpha > 0.02f) {
+                    onDrawBehind {
+                        // 1. 外圈呼吸虚环（完成态平滑合拢为微放大实环）
+                        if (phase == UpdateOrbPhase.Ready) {
+                            drawCircle(
+                                color = readyHaloColor,
+                                radius = outerR * 1.02f,
+                                center = centerPt,
+                                style = readyHaloStroke,
+                            )
+                        } else {
+                            rotate(degrees = haloAngleState.value, pivot = centerPt) {
+                                drawCircle(
+                                    color = accent.copy(alpha = haloBreatheState.value * 0.50f),
+                                    radius = outerR,
+                                    center = centerPt,
+                                    style = dashedHaloStroke,
+                                )
+                            }
+                        }
+
+                        // 2. 轨道底环
                         drawCircle(
-                            color = softAccent.copy(alpha = alpha),
-                            radius = drop.radiusDp.dp.toPx(),
-                            center = Offset(px, py),
+                            color = trackColor,
+                            radius = ringR,
+                            center = centerPt,
+                            style = trackStroke,
                         )
-                    }
-                }
-            }
 
-            // 7. 方案 4 满环克制扩散脉冲（进入 Ready 时单次扩散消散）
-            val rippleP = finishRipple.value
-            if (phase == UpdateOrbPhase.Ready && rippleP in 0.001f..0.999f) {
-                val remain = 1f - rippleP
-                drawCircle(
-                    color = softAccent.copy(alpha = remain * 0.58f),
-                    radius = ringR + rippleP * 18.dp.toPx(),
-                    center = Offset(cx, cy),
-                    style = Stroke(width = (2.4f * remain + 0.6f).dp.toPx()),
-                )
-            }
-        }
+                        // 3. 主进度弧（确定态按比例推进；不定态走 72° 呼吸弧）
+                        val startDeg = if (isIndeterminate) indeterminateOrbitState.value else -90f
+                        val sweepDeg = if (isIndeterminate) 72f else smoothProgressState.value * 360f
+
+                        if (sweepDeg > 0.6f) {
+                            drawArc(
+                                color = accent,
+                                startAngle = startDeg,
+                                sweepAngle = sweepDeg,
+                                useCenter = false,
+                                topLeft = arcTopLeft,
+                                size = arcSize,
+                                style = progressStroke,
+                            )
+
+                            // 4. 方案 3 液态流光：下载/校验中沿已填充弧段游走；Ready 态静止免耗电
+                            if (phase != UpdateOrbPhase.Ready) {
+                                val halfBandDeg = minOf(26f, sweepDeg * 0.40f)
+                                val travelStart = startDeg - halfBandDeg * 0.35f
+                                val travelEnd = startDeg + sweepDeg + halfBandDeg * 0.35f
+                                val centerDeg = travelStart + shimmerPhaseState.value * (travelEnd - travelStart)
+                                val segStart = maxOf(startDeg, centerDeg - halfBandDeg)
+                                val segEnd = minOf(startDeg + sweepDeg, centerDeg + halfBandDeg)
+                                val segSpan = segEnd - segStart
+                                if (segSpan > 1.2f) {
+                                    val steps = 12
+                                    val maxAlpha = 0.76f
+                                    val stepSpan = segSpan / steps
+                                    for (i in 0 until steps) {
+                                        val midNorm = (i + 0.5f) / steps
+                                        val intensity = sin(midNorm * PI).toFloat()
+                                        drawArc(
+                                            color = shimmerHighlight.copy(alpha = intensity * maxAlpha),
+                                            startAngle = segStart + i * stepSpan,
+                                            sweepAngle = stepSpan + 0.5f,
+                                            useCenter = false,
+                                            topLeft = arcTopLeft,
+                                            size = arcSize,
+                                            style = shimmerStroke,
+                                        )
+                                    }
+                                }
+
+                                // 5. 方案 4 彗星光头（复用零点中心径向渐变的平移贴图，零每帧 Brush 分配）
+                                val tipRad = Math.toRadians((startDeg + sweepDeg).toDouble())
+                                val tipX = cx + cos(tipRad).toFloat() * ringR
+                                val tipY = cy + sin(tipRad).toFloat() * ringR
+                                translate(left = tipX, top = tipY) {
+                                    drawCircle(
+                                        brush = tipGlowBrush,
+                                        radius = glowR,
+                                        center = Offset.Zero,
+                                    )
+                                }
+                                drawCircle(
+                                    color = tipCoreColor,
+                                    radius = tipCoreR,
+                                    center = Offset(tipX, tipY),
+                                )
+                            }
+                        }
+
+                        // 6. 方案 4 向心引力星滴（下载期间自外虚环旋入主进度弧）
+                        if (phase == UpdateOrbPhase.Downloading) {
+                            val dropletClock = dropletClockState.value
+                            for (idx in ORBIT_DROPLETS.indices) {
+                                val drop = ORBIT_DROPLETS[idx]
+                                val cycle = (dropletClock * drop.speedMul + drop.phaseOffset) % 1f
+                                val distFactor = 1.24f - cycle * 0.40f
+                                val angle = drop.baseAngleRad + cycle * 1.15f
+                                val px = cx + cos(angle) * (ringR * distFactor)
+                                val py = cy + sin(angle) * (ringR * distFactor)
+                                val fadeIn = (cycle * 3.5f).coerceIn(0f, 1f)
+                                val fadeOut = ((1f - cycle) * 3.5f).coerceIn(0f, 1f)
+                                val alpha = fadeIn * fadeOut * 0.85f
+                                if (alpha > 0.02f) {
+                                    drawCircle(
+                                        color = softAccent.copy(alpha = alpha),
+                                        radius = dropletRadiiPx[idx],
+                                        center = Offset(px, py),
+                                    )
+                                }
+                            }
+                        }
+
+                        // 7. 方案 4 满环克制扩散脉冲（进入 Ready 时单次扩散消散）
+                        val rippleP = finishRipple.value
+                        if (phase == UpdateOrbPhase.Ready && rippleP in 0.001f..0.999f) {
+                            val remain = 1f - rippleP
+                            drawCircle(
+                                color = softAccent.copy(alpha = remain * 0.58f),
+                                radius = ringR + rippleP * rippleExtendPx,
+                                center = centerPt,
+                                style = Stroke(width = (2.4f * remain + 0.6f).dp.toPx()),
+                            )
+                        }
+                    }
+                },
+        )
 
         // ── Layer 3: 中心 3D 书页收拢 + 掠入数据页 + 校验完成印章（方案 2）──
-        val openFactor = if (phase == UpdateOrbPhase.Ready) {
-            0f
-        } else {
-            sin(smoothProgress * PI).toFloat()
+        val isReady = phase == UpdateOrbPhase.Ready
+        val openFactorProvider: () -> Float = {
+            if (isReady) 0f else sin(smoothProgressState.value * PI).toFloat()
         }
-        val baseRotZ = if (phase == UpdateOrbPhase.Ready) -10f else -34f - openFactor * 10f
-        val baseRotY = -openFactor * 36f
-        val spreadPx = if (phase == UpdateOrbPhase.Ready) 3.dp else (7f + openFactor * 3.5f).dp
         val leafW = size * 0.245f
         val leafH = size * 0.30f
 
@@ -375,14 +427,14 @@ internal fun UpdateDownloadOrb(
         ) {
             if (phase == UpdateOrbPhase.Downloading) {
                 GlidingDataSheet(
-                    phase = sheetClock,
+                    phaseProvider = { sheetClockState.value },
                     width = leafW * 0.74f,
                     height = leafH * 0.74f,
                     accent = accent,
                     surfaceColor = surfaceColor,
                 )
                 GlidingDataSheet(
-                    phase = (sheetClock + 0.5f) % 1f,
+                    phaseProvider = { (sheetClockState.value + 0.5f) % 1f },
                     width = leafW * 0.74f,
                     height = leafH * 0.74f,
                     accent = accent,
@@ -393,10 +445,12 @@ internal fun UpdateDownloadOrb(
             StackBookLeaf(
                 width = leafW,
                 height = leafH,
-                offsetX = (5f + openFactor * 2f).dp,
-                offsetY = spreadPx,
-                rotZ = baseRotZ,
-                rotY = baseRotY * 0.45f,
+                isReady = isReady,
+                openFactorProvider = openFactorProvider,
+                offsetXMul = 2f,
+                spreadSign = 1f,
+                rotZOffsetMul = 0f,
+                rotYMul = 0.45f,
                 inkAlpha = 0.14f,
                 accent = accent,
                 surfaceColor = surfaceColor,
@@ -405,10 +459,12 @@ internal fun UpdateDownloadOrb(
             StackBookLeaf(
                 width = leafW,
                 height = leafH,
-                offsetX = (5f + openFactor * 2.6f).dp,
-                offsetY = 0.dp,
-                rotZ = baseRotZ - openFactor * 3f,
-                rotY = baseRotY * 0.72f,
+                isReady = isReady,
+                openFactorProvider = openFactorProvider,
+                offsetXMul = 2.6f,
+                spreadSign = 0f,
+                rotZOffsetMul = -3f,
+                rotYMul = 0.72f,
                 inkAlpha = 0.28f,
                 accent = accent,
                 surfaceColor = surfaceColor,
@@ -417,27 +473,30 @@ internal fun UpdateDownloadOrb(
             StackBookLeaf(
                 width = leafW,
                 height = leafH,
-                offsetX = (5f + openFactor * 3.2f).dp,
-                offsetY = -spreadPx,
-                rotZ = baseRotZ - openFactor * 6f,
-                rotY = baseRotY,
+                isReady = isReady,
+                openFactorProvider = openFactorProvider,
+                offsetXMul = 3.2f,
+                spreadSign = -1f,
+                rotZOffsetMul = -6f,
+                rotYMul = 1f,
                 inkAlpha = 0.48f,
                 accent = accent,
                 surfaceColor = surfaceColor,
                 drawLines = true,
             )
 
-            // 100% 校验通过印章 + 描边打勾
-            if (sealScale > 0.01f) {
+            // 100% 校验通过印章 + 描边打勾（图层阶段读取 sealScaleState，零重组）
+            if (isReady) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .offset(x = (-2).dp, y = (-2).dp)
                         .size(28.dp)
                         .graphicsLayer {
-                            scaleX = sealScale
-                            scaleY = sealScale
-                            alpha = sealScale.coerceIn(0f, 1f)
+                            val s = sealScaleState.value
+                            scaleX = s
+                            scaleY = s
+                            alpha = s.coerceIn(0f, 1f)
                         }
                         .clip(CircleShape)
                         .background(accent),
@@ -486,26 +545,32 @@ internal fun UpdateDownloadOrb(
 private fun StackBookLeaf(
     width: Dp,
     height: Dp,
-    offsetX: Dp,
-    offsetY: Dp,
-    rotZ: Float,
-    rotY: Float,
+    isReady: Boolean,
+    openFactorProvider: () -> Float,
+    offsetXMul: Float,
+    spreadSign: Float,
+    rotZOffsetMul: Float,
+    rotYMul: Float,
     inkAlpha: Float,
     accent: Color,
     surfaceColor: Color,
     drawLines: Boolean,
 ) {
-    val fill = lerp(surfaceColor, accent, inkAlpha)
+    val fill = remember(surfaceColor, accent, inkAlpha) { lerp(surfaceColor, accent, inkAlpha) }
     Box(
         modifier = Modifier
             .size(width = width, height = height)
             .graphicsLayer {
+                val openFactor = openFactorProvider()
+                val baseRotZ = if (isReady) -10f else -34f - openFactor * 10f
+                val baseRotY = -openFactor * 36f
+                val spreadDp = if (isReady) 3f else 7f + openFactor * 3.5f
                 transformOrigin = TransformOrigin(0.10f, 0.88f)
                 cameraDistance = 10f * density
-                translationX = offsetX.toPx()
-                translationY = offsetY.toPx()
-                rotationZ = rotZ
-                rotationY = rotY
+                translationX = (5f + openFactor * offsetXMul).dp.toPx()
+                translationY = (spreadDp * spreadSign).dp.toPx()
+                rotationZ = baseRotZ + openFactor * rotZOffsetMul
+                rotationY = baseRotY * rotYMul
             }
             .background(color = fill, shape = OrbLeafShape)
             .border(width = 1.25.dp, color = accent, shape = OrbLeafShape)
@@ -528,23 +593,24 @@ private fun StackBookLeaf(
 
 @Composable
 private fun GlidingDataSheet(
-    phase: Float,
+    phaseProvider: () -> Float,
     width: Dp,
     height: Dp,
     accent: Color,
     surfaceColor: Color,
 ) {
-    val t = SheetGlideEasing.transform(phase.coerceIn(0f, 1f))
-    val sheetAlpha = when {
-        phase < 0.22f -> (phase / 0.22f) * 0.90f
-        phase < 0.74f -> 0.90f
-        else -> ((1f - phase) / 0.26f).coerceIn(0f, 1f) * 0.90f
-    }
-    val fill = lerp(surfaceColor, accent, 0.26f)
+    val fill = remember(surfaceColor, accent) { lerp(surfaceColor, accent, 0.26f) }
     Box(
         modifier = Modifier
             .size(width = width, height = height)
             .graphicsLayer {
+                val phase = phaseProvider()
+                val t = SheetGlideEasing.transform(phase.coerceIn(0f, 1f))
+                val sheetAlpha = when {
+                    phase < 0.22f -> (phase / 0.22f) * 0.90f
+                    phase < 0.74f -> 0.90f
+                    else -> ((1f - phase) / 0.26f).coerceIn(0f, 1f) * 0.90f
+                }
                 cameraDistance = 10f * density
                 val startX = 24.dp.toPx()
                 val startY = (-38).dp.toPx()

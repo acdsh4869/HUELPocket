@@ -130,7 +130,7 @@ internal fun resolveScenePermissionCopy(
     } else {
         ScenePermissionCopy(
             title = "需要相机权限",
-            description = "用于扫码入馆与快速扫码洗衣",
+            description = "用于图书馆扫码占座/签到与快速扫码洗衣",
             cancelLabel = "暂不",
             confirmLabel = "去开启",
         )

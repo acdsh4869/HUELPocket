@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -572,9 +573,24 @@ private fun FullTimelineSheet(
                 bottom = UiTokens.Spacing.Xl,
             ),
         ) {
-            items(items.size) { index ->
+            itemsIndexed(
+                items = items,
+                key = { index, item ->
+                    when (item) {
+                        is TimelineRenderItem.NowIndicatorItem -> "now"
+                        is TimelineRenderItem.EntryItem ->
+                            "${item.entry.kind.name}_${item.entry.startMin}_${item.entry.endMin}_${item.entry.title}_$index"
+                    }
+                },
+                contentType = { _, item ->
+                    when (item) {
+                        is TimelineRenderItem.NowIndicatorItem -> "now"
+                        is TimelineRenderItem.EntryItem -> item.entry.kind.name
+                    }
+                },
+            ) { _, item ->
                 TimelineItemNode(
-                    item = items[index],
+                    item = item,
                     nowMin = state.nowMin,
                     nextCourseEntry = nextCourseEntry,
                     notes = notes,

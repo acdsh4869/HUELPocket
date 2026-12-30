@@ -6,6 +6,7 @@ import com.huelpocket.app.core.crypto.EncryptedPrefs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.net.URI
 
 data class WebDavConfig(
@@ -38,7 +39,7 @@ data class NormalizedWebDavEndpoints(
 
 /**
  * 规范化并校验 WebDAV 端点：
- * - 公网强制 `https://`；仅局域网私有网段（NAS：192.168.x.x / 10.x.x.x / 172.16-31.x.x / localhost）允许 `http://`；
+ * - 出于安全及 Android `network_security_config.xml` 明文限制，强制仅允许 `https://`；
  * - 严格拒绝 `..` 路径穿越与非法目录字符。
  */
 fun normalizeWebDavEndpoints(config: WebDavConfig): NormalizedWebDavEndpoints {
@@ -50,14 +51,8 @@ fun normalizeWebDavEndpoints(config: WebDavConfig): NormalizedWebDavEndpoints {
     val host = uri.host?.lowercase().orEmpty()
     if (host.isBlank()) throw IllegalArgumentException("服务器地址缺少主机名")
 
-    when (scheme) {
-        "https" -> Unit
-        "http" -> {
-            if (!isPrivateLanHost(host)) {
-                throw IllegalArgumentException("公网 WebDAV 仅支持 HTTPS，局域网 NAS 才允许 HTTP")
-            }
-        }
-        else -> throw IllegalArgumentException("服务器地址必须以 https:// 开头")
+    if (scheme != "https") {
+        throw IllegalArgumentException("仅支持 HTTPS 安全连接，请使用 https:// 开头的 WebDAV 服务器地址")
     }
 
     val rootUrl = rawServer.trimEnd('/') + "/"
@@ -76,16 +71,6 @@ fun normalizeWebDavEndpoints(config: WebDavConfig): NormalizedWebDavEndpoints {
         fileUrl = fileUrl,
         cleanFolder = cleanFolder,
     )
-}
-
-private fun isPrivateLanHost(host: String): Boolean {
-    if (host == "localhost" || host == "127.0.0.1") return true
-    if (host.startsWith("192.168.") || host.startsWith("10.")) return true
-    if (host.startsWith("172.")) {
-        val second = host.removePrefix("172.").substringBefore('.').toIntOrNull() ?: return false
-        return second in 16..31
-    }
-    return false
 }
 
 /**
@@ -135,7 +120,7 @@ class WebDavSyncVault(context: Context) {
 
     fun setAutoSyncEnabled(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_AUTO_SYNC, enabled).apply()
-        _state.value = _state.value.copy(autoSyncEnabled = enabled)
+        _state.update { it.copy(autoSyncEnabled = enabled) }
     }
 
     fun markSynced(timestampMs: Long) {
@@ -143,21 +128,23 @@ class WebDavSyncVault(context: Context) {
             .putLong(KEY_LAST_SYNC_AT, timestampMs)
             .putBoolean(KEY_PENDING_UPLOAD, false)
             .apply()
-        _state.value = _state.value.copy(
-            lastSyncAt = timestampMs,
-            pendingUpload = false,
-        )
+        _state.update {
+            it.copy(
+                lastSyncAt = timestampMs,
+                pendingUpload = false,
+            )
+        }
     }
 
     fun markPulled(timestampMs: Long) {
         prefs.edit().putLong(KEY_LAST_PULL_AT, timestampMs).apply()
-        _state.value = _state.value.copy(lastPullAt = timestampMs)
+        _state.update { it.copy(lastPullAt = timestampMs) }
     }
 
     fun markPendingUpload(pending: Boolean) {
         if (_state.value.pendingUpload == pending) return
         prefs.edit().putBoolean(KEY_PENDING_UPLOAD, pending).apply()
-        _state.value = _state.value.copy(pendingUpload = pending)
+        _state.update { it.copy(pendingUpload = pending) }
     }
 
     fun clear() {

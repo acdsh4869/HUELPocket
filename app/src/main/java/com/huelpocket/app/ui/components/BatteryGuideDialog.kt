@@ -13,7 +13,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +23,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.huelpocket.app.data.prefs.UiPrefs
 import com.huelpocket.app.reminder.BatteryGuideState
 import com.huelpocket.app.reminder.ReminderNotifications
@@ -67,7 +67,7 @@ internal object BatteryGuideSuppression {
 @Composable
 fun BatteryGuideHost(uiPrefs: UiPrefs) {
     val context = LocalContext.current
-    val suppressDepth by BatteryGuideSuppression.depth.collectAsState()
+    val suppressDepth by BatteryGuideSuppression.depth.collectAsStateWithLifecycle()
     val suppressed = suppressDepth > 0
 
     // 用户很可能点「去电池优化设置」跳到系统、授权完再切回来，或进程后台保活跨天再切回前台：
