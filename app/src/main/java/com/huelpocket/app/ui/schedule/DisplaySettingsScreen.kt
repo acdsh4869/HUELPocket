@@ -57,7 +57,9 @@ import com.huelpocket.app.core.WeekSettings
 import com.huelpocket.app.core.WeekSource
 import com.huelpocket.app.data.repo.TodayTimetable
 import com.huelpocket.app.domain.Period
+import com.huelpocket.app.domain.SemesterCatalog
 import com.huelpocket.app.reminder.ClassReminderScheduler
+import com.huelpocket.app.reminder.ExamReminderScheduler
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.ui.theme.UiTokens
 import com.huelpocket.app.ui.widget.Widgets
@@ -108,16 +110,19 @@ class DisplaySettingsViewModel : ViewModel() {
             _state.update { it.copy(semesterId = null, weekStart = null, status = null) }
             return
         }
+        val termKey = SemesterCatalog.parseTermKey(semester.code, semester.schoolYear, semester.nameZh)
         val settings = TodayTimetable.ensureWeekSettings(
             prefs = prefs,
             semesterId = semester.id,
             calendarStart = semester.startDate,
+            termKey = termKey,
         )
-        val status = HuelSemester.status(
-            weekOneStart = settings.weekOneStart,
-            totalWeeks = settings.totalWeeks,
-            today = LocalDate.now(),
-            needsConfirmation = !settings.confirmed,
+        val status = TodayTimetable.weekStatus(
+            repo = repo,
+            prefs = prefs,
+            date = LocalDate.now(),
+            semesterOverride = semester,
+            examStore = AppGraph.examScheduleStore,
         )
         _state.update {
             it.copy(
@@ -219,6 +224,7 @@ class DisplaySettingsViewModel : ViewModel() {
             // 上课提醒的时刻完全由「节次时间 + 开学日期」决定：
             // 改其中任何一个都必须重排闹钟，否则提醒会按旧作息响（学生最容易觉得“提醒坏了”）
             runCatching { ClassReminderScheduler.reschedule(context) }
+            runCatching { ExamReminderScheduler.reschedule(context) }
         }
     }
 }

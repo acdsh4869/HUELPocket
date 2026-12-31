@@ -20,13 +20,19 @@ const val CLASS_REMINDER_MIN_LEAD = 5
 /** 提前分钟数的合法上限（分钟） */
 const val CLASS_REMINDER_MAX_LEAD = 60
 
-/** 一次提醒里的单节课 */
+/** 一次提醒里的单节课或日程 */
 data class ClassReminderItem(
     val courseName: String,
     val room: String,
     val startEpochMillis: Long,
     val triggerEpochMillis: Long,
     val leadMinutes: Int,
+    /** 开课时刻 `HH:mm`（一眼看清几点上课，延迟看通知也不迷糊） */
+    val startClock: String = "",
+    val startUnit: Int = 0,
+    val endUnit: Int = 0,
+    /** true = 用户自定义日程（提醒标题写「日程」而非「上课」） */
+    val isCustom: Boolean = false,
 )
 
 /** 同一触发时刻的一批课（并列多节时合并成一条通知，不要连弹好几条） */
@@ -109,19 +115,26 @@ object ClassReminderPlanner {
             val items = sessions.mapNotNull { session ->
                 val period = periodsByIndex[session.startUnit] ?: return@mapNotNull null
                 if (period.startTime !in 0 until MINUTES_PER_DAY) return@mapNotNull null
+                val startHour = period.startTime / 60
+                val startMin = period.startTime % 60
                 val startEpochMillis = date
-                    .atTime(period.startTime / 60, period.startTime % 60)
+                    .atTime(startHour, startMin)
                     .atZone(zoneId)
                     .toInstant()
                     .toEpochMilli()
                 val triggerEpochMillis = startEpochMillis - lead * 60_000L
                 if (triggerEpochMillis <= nowMillis) return@mapNotNull null
+                val startClock = "${startHour.toString().padStart(2, '0')}:${startMin.toString().padStart(2, '0')}"
                 ClassReminderItem(
                     courseName = session.courseName,
                     room = session.roomText.orEmpty(),
                     startEpochMillis = startEpochMillis,
                     triggerEpochMillis = triggerEpochMillis,
                     leadMinutes = lead,
+                    startClock = startClock,
+                    startUnit = session.startUnit,
+                    endUnit = session.endUnit,
+                    isCustom = session.source == com.huelpocket.app.data.repo.ScheduleRepository.SOURCE_CUSTOM,
                 )
             }.distinctBy { Triple(it.courseName, it.room, it.startEpochMillis) }
             candidates += items
@@ -145,25 +158,58 @@ object ClassReminderPlanner {
     }
 
     /**
-     * 通知的 (title, body)。
+     * 通知的 (title, body) —— 标题与正文直接亮出关键信息（精确时刻、课名/日程名、教室、节次），
+     * 锁屏一行就能看全，哪怕延迟几分钟看到通知也知道具体几点、去哪儿。
      *
-     * 单节：title 只写「X 分钟后上课」，body 写「课名 · 地点」——锁屏预览一行就能看全
-     * 课名和教室，不用展开通知。
-     * 多节并列：title 写节数，body 用「；」把各节串起来（每节仍是「课名 · 地点」）。
+     * 单节示例：`08:00 上课 · 高等数学` / `15 分钟后 · 博学楼 302 · 第 1-2 节`
+     * 日程示例：`19:00 日程 · 社团例会` / `15 分钟后 · 活动中心`
      */
     fun formatClassReminderNotification(batch: ClassReminderBatch): Pair<String, String> {
         val lead = batch.leadMinutes
         if (batch.items.size <= 1) {
             val item = batch.items.firstOrNull()
                 ?: return "${lead} 分钟后上课" to ""
-            val body = if (item.room.isNotBlank()) "${item.courseName} · ${item.room}" else item.courseName
-            return "${lead} 分钟后上课" to body
+            val kind = if (item.isCustom) "日程" else "上课"
+            val title = if (item.startClock.isNotBlank()) {
+                "${item.startClock} $kind · ${item.courseName}"
+            } else {
+                "${lead} 分钟后$kind · ${item.courseName}"
+            }
+            val unitLabel = when {
+                !item.isCustom && item.startUnit > 0 && item.endUnit > item.startUnit ->
+                    "第 ${item.startUnit}-${item.endUnit} 节"
+                !item.isCustom && item.startUnit > 0 ->
+                    "第 ${item.startUnit} 节"
+                else -> ""
+            }
+            val body = listOf(
+                "${lead} 分钟后",
+                item.room.trim(),
+                unitLabel,
+            ).filter { it.isNotEmpty() }.joinToString(" · ")
+            return title to body
         }
-        val title = "${lead} 分钟后有 ${batch.items.size} 节课程"
-        val body = batch.items.joinToString("；") { item ->
-            if (item.room.isNotBlank()) "${item.courseName} · ${item.room}" else item.courseName
+        val clock = batch.items.firstOrNull()?.startClock.orEmpty()
+        val title = if (clock.isNotBlank()) {
+            "$clock 有 ${batch.items.size} 项安排"
+        } else {
+            "${lead} 分钟后有 ${batch.items.size} 项安排"
         }
-        return title to body
+        val itemsText = batch.items.joinToString("；") { item ->
+            if (item.room.isNotBlank()) "${item.courseName}（${item.room}）" else item.courseName
+        }
+        return title to "${lead} 分钟后 · $itemsText"
+    }
+
+    /** Android 16 实况胶囊精简短文本（如 `08:00 博学302`） */
+    fun formatLiveChipText(batch: ClassReminderBatch): String {
+        val item = batch.items.firstOrNull() ?: return "即将上课"
+        val place = item.room.trim().ifBlank { item.courseName }
+        return LiveActivityNotifications.formatShortChipText(
+            prefix = if (item.isCustom) "日程" else "",
+            clockOrTimer = item.startClock.ifBlank { "${batch.leadMinutes}分" },
+            place = place,
+        )
     }
 
     private const val MINUTES_PER_DAY = 1440

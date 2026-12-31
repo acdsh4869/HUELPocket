@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.EventNote
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -66,8 +67,8 @@ private fun HomeModule.meta(): HomeModuleMeta = when (this) {
     )
     HomeModule.TODAY_TIMELINE -> HomeModuleMeta(
         Icons.Filled.CalendarMonth,
-        "今天的时间轴",
-        "推荐核心模块 · 今日课程与专注记录",
+        "今日安排",
+        "推荐核心模块 · 今日课程、考试与专注记录",
     )
     HomeModule.CUSTOM_SCHEDULE -> HomeModuleMeta(
         Icons.Filled.EditCalendar,
@@ -78,6 +79,11 @@ private fun HomeModule.meta(): HomeModuleMeta = when (this) {
         Icons.Filled.LocalLaundryService,
         "洗衣倒计时",
         "洗衣服时自动浮出，到点通知取衣",
+    )
+    HomeModule.UPCOMING_EXAMS -> HomeModuleMeta(
+        Icons.AutoMirrored.Filled.EventNote,
+        "近期考试",
+        "有即将到来的考试时自动显示倒计时",
     )
 }
 

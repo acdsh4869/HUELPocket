@@ -32,6 +32,8 @@ data class TimelineEntry(
     val timeDetail: String? = null,
     /** COURSE：任课教师 */
     val teacherName: String? = null,
+    /** COURSE：是否为考试安排（在日视图时间轴与顶卡高亮展示） */
+    val isExam: Boolean = false,
 ) {
     val minutes: Int get() = (endMin - startMin).coerceAtLeast(0)
 

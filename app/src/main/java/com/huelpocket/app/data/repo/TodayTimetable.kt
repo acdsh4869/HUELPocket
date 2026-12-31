@@ -5,9 +5,12 @@ import com.huelpocket.app.core.WeekMath
 import com.huelpocket.app.core.WeekSettings
 import com.huelpocket.app.core.WeekSource
 import com.huelpocket.app.core.WeekStartDay
+import com.huelpocket.app.data.prefs.ExamScheduleStore
 import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.domain.Semester
+import com.huelpocket.app.domain.SemesterCatalog
 import com.huelpocket.app.domain.Session
+import com.huelpocket.app.domain.TermKey
 import kotlinx.coroutines.CancellationException
 import java.time.LocalDate
 
@@ -15,7 +18,7 @@ import java.time.LocalDate
  * 「某一天有哪些课」的**唯一口径**。
  *
  * HUEL 版本：只有本科课表（正方教务系统）。
- * 周次基准按学期保存在 [UiPrefsStore]；没有用户设置时使用 [HuelSemester] 默认值。
+ * 周次基准按学期保存在 [UiPrefsStore]；内置 HUEL 官方校历自动生效，用户也可手动校准。
  */
 object TodayTimetable {
 
@@ -50,17 +53,15 @@ object TodayTimetable {
     /**
      * 当前教学周状态。
      *
-     * 这是课表页、今天页和小组件共用的口径；用户设置开学日期后三处同步生效。
-     * 没有用户设置时自动填入 HUEL 默认开学日期，但保留「待确认」标记。
-     *
-     * [semesterOverride]（体检 #2）：传入时按该学期算周次，不查数据库当前学期——
-     * 课表页切换学期后要用选中学期自己的开学日期，否则周次/日期还是上一学期的。
+     * 这是课表页、今天页和小组件共用的口径；严格以学校统一校历起止（用户可手动校准）为准，
+     * 不因个人课程或个人考试提前结束学期。
      */
     suspend fun weekStatus(
         repo: ScheduleRepository,
         prefs: UiPrefsStore,
         date: LocalDate,
         semesterOverride: Semester? = null,
+        @Suppress("UNUSED_PARAMETER") examStore: ExamScheduleStore? = null,
     ): HuelSemester.Status {
         val semester = semesterOverride
             ?: catchCancellableNull { repo.currentSemester() }
@@ -71,16 +72,16 @@ object TodayTimetable {
                 needsConfirmation = true,
             )
 
-        val settings = ensureWeekSettings(prefs, semester.id, semester.startDate)
+        val termKey = SemesterCatalog.parseTermKey(semester.code, semester.schoolYear, semester.nameZh)
+        val settings = ensureWeekSettings(prefs, semester.id, semester.startDate, termKey)
+
         val status = HuelSemester.status(
             weekOneStart = settings.weekOneStart,
             totalWeeks = settings.totalWeeks,
             today = date,
             needsConfirmation = !settings.confirmed,
         )
-        // 体检 #8：默认开学日期是写死的（本学期口径），跨学期后会过期。
-        // 默认值（未经确认）算出「假期中」时继续挂「待确认」，设置页会提示用户填新学期日期，
-        // 而不是让 displayWeek=null 静默空转。
+        // 默认推算开学日期未确认且算出假期时继续挂「待确认」
         if (settings.source == WeekSource.INFERRED && status.phase == HuelSemester.Phase.VACATION) {
             return status.copy(needsConfirmation = true)
         }
@@ -88,23 +89,66 @@ object TodayTimetable {
     }
 
     /**
-     * 读取某学期周次设置；为空时填入默认值。
+     * 读取某学期周次设置；优先采用用户手动校准，其次采用 HUEL 内置官方校历，最后按学期号推算。
      *
-     * 优先级（体检 #8）：用户已存设置 > 教务校历 startDate（[calendarStart]，source=CALENDAR，
-     * 视为已确认）> [HuelSemester] 写死的默认值（source=INFERRED，待确认）。
-     * 原实现 calendarStart 参数空转、永用默认值。
+     * 命中 [HuelSemester.KNOWN_CALENDARS] 的已知学期：只要用户未手动改过（[WeekSource.USER]），
+     * 自动同步为精准官方校历的开学周一与总周数并标记已确认，同时彻底修复旧版本落盘的错误日期。
      */
     suspend fun ensureWeekSettings(
         prefs: UiPrefsStore,
         semesterId: Int,
         calendarStart: LocalDate? = null,
+        termKey: TermKey? = null,
     ): WeekSettings {
         val saved = catchCancellableNull { prefs.weekSettings(semesterId) }
             ?: WeekSettings()
-        // 落库/返回的基准必须是「第 1 周周一」：教务校历或用户设置可能给的是周中日期
-        // （周日/周二开学），不对齐的话周日会被算进下一周（周日课显示到下周/本周空着）。
         val savedMonday = saved.weekOneStart?.let { WeekMath.startOfWeek(it, WeekStartDay.MONDAY) }
+
+        // 1. 用户亲手校准过：始终尊重用户设置
+        if (saved.source == WeekSource.USER && savedMonday != null) {
+            return if (savedMonday != saved.weekOneStart) {
+                val normalized = saved.copy(weekOneStart = savedMonday)
+                catchCancellableNull { prefs.saveWeekSettings(semesterId, normalized) }
+                normalized
+            } else {
+                saved
+            }
+        }
+
+        // 2. 命中内置 HUEL 官方校历：自动填充精准开学日与总周数（含复习/期末考试周），无需再弹窗催确认
+        if (HuelSemester.isKnownCalendar(termKey)) {
+            val official = HuelSemester.calendarFor(termKey)
+            val officialMonday = WeekMath.startOfWeek(official.weekOneStart, WeekStartDay.MONDAY)
+            val target = WeekSettings(
+                weekOneStart = officialMonday,
+                startDay = saved.startDay,
+                totalWeeks = official.totalWeeks,
+                confirmed = true,
+                source = WeekSource.CALENDAR,
+            )
+            if (saved != target) {
+                catchCancellableNull { prefs.saveWeekSettings(semesterId, target) }
+            }
+            return target
+        }
+
+        val fallbackCal = HuelSemester.calendarFor(termKey)
+        val expectedDefaultMonday = WeekMath.startOfWeek(fallbackCal.weekOneStart, WeekStartDay.MONDAY)
+
         if (savedMonday != null) {
+            // 历史缺陷自愈：之前把 2026-09-07 当作未确认默认值写入了其他学期，这里自动按学期纠正
+            if (!saved.confirmed &&
+                saved.source == WeekSource.INFERRED &&
+                termKey != null &&
+                savedMonday != expectedDefaultMonday
+            ) {
+                val repaired = saved.copy(
+                    weekOneStart = expectedDefaultMonday,
+                    totalWeeks = fallbackCal.totalWeeks,
+                )
+                catchCancellableNull { prefs.saveWeekSettings(semesterId, repaired) }
+                return repaired
+            }
             return if (savedMonday != saved.weekOneStart) {
                 val normalized = saved.copy(weekOneStart = savedMonday)
                 catchCancellableNull { prefs.saveWeekSettings(semesterId, normalized) }
@@ -119,7 +163,7 @@ object TodayTimetable {
             val calendarMonday = WeekMath.startOfWeek(calendarStart, WeekStartDay.MONDAY)
             val fromCalendar = saved.copy(
                 weekOneStart = calendarMonday,
-                totalWeeks = saved.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
+                totalWeeks = saved.totalWeeks ?: fallbackCal.totalWeeks,
                 confirmed = true,
                 source = WeekSource.CALENDAR,
             )
@@ -128,8 +172,8 @@ object TodayTimetable {
         }
 
         val filled = saved.copy(
-            weekOneStart = WeekMath.startOfWeek(HuelSemester.DEFAULT_WEEK_ONE_START, WeekStartDay.MONDAY),
-            totalWeeks = saved.totalWeeks ?: HuelSemester.DEFAULT_TOTAL_WEEKS,
+            weekOneStart = expectedDefaultMonday,
+            totalWeeks = saved.totalWeeks ?: fallbackCal.totalWeeks,
             confirmed = false,
             source = WeekSource.INFERRED,
         )

@@ -16,6 +16,7 @@ import com.huelpocket.app.MainActivity
 import com.huelpocket.app.R
 import com.huelpocket.app.domain.Phase
 import com.huelpocket.app.domain.PomodoroClock
+import com.huelpocket.app.reminder.LiveActivityNotifications
 import com.huelpocket.app.ui.nav.AppRoutes
 
 /**
@@ -83,26 +84,38 @@ class PomodoroNotifications(private val context: Context) {
         }
         val text = PomodoroClock.format(remainingSeconds) +
             " / ${plannedSeconds / 60} 分钟$pizza"
-
-        return NotificationCompat.Builder(context, CHANNEL_TIMER)
-            .setSmallIcon(R.drawable.ic_stat_focus)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setContentIntent(openAppIntent(AppRoutes.FOCUS, REQ_OPEN_FOCUS))
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-            .addAction(
-                0,
-                if (running) "暂停" else "继续",
-                serviceIntent(if (running) PomodoroService.ACTION_PAUSE else PomodoroService.ACTION_RESUME, 1),
-            )
-            .addAction(0, "跳过", serviceIntent(PomodoroService.ACTION_SKIP, 2))
-            .addAction(0, "结束", serviceIntent(PomodoroService.ACTION_STOP, 3))
-            .build()
+        val chip = LiveActivityNotifications.formatShortChipText(
+            prefix = if (running) phase.label else "已暂停",
+            clockOrTimer = PomodoroClock.format(remainingSeconds),
+        )
+        val endEpochMillis = if (running && remainingSeconds > 0) {
+            System.currentTimeMillis() + remainingSeconds * 1_000L
+        } else {
+            null
+        }
+        return LiveActivityNotifications.buildCountdownNotification(
+            context = context,
+            channelId = CHANNEL_TIMER,
+            title = title,
+            body = text,
+            shortChipText = chip,
+            contentIntent = openAppIntent(AppRoutes.FOCUS, REQ_OPEN_FOCUS),
+            targetEpochMillis = endEpochMillis,
+            timeoutAfterMs = 0L,
+            ongoing = true,
+            useCountdownChronometer = running && remainingSeconds > 0,
+            silentUpdate = true,
+            category = NotificationCompat.CATEGORY_STOPWATCH,
+            actions = listOf(
+                LiveActivityNotifications.ActionSpec(
+                    if (running) "暂停" else "继续",
+                    serviceIntent(if (running) PomodoroService.ACTION_PAUSE else PomodoroService.ACTION_RESUME, 1),
+                ),
+                LiveActivityNotifications.ActionSpec("跳过", serviceIntent(PomodoroService.ACTION_SKIP, 2)),
+                LiveActivityNotifications.ActionSpec("结束", serviceIntent(PomodoroService.ACTION_STOP, 3)),
+            ),
+            foregroundImmediate = true,
+        )
     }
 
     /** 前台服务拉起但引擎尚未离开 idle 时的轻量占位通知，满足 Android 12+ 立即 startForeground 契约 */
@@ -127,16 +140,16 @@ class PomodoroNotifications(private val context: Context) {
         showNextAction: Boolean = next != null,
     ) {
         val title = when {
-            finishedPhase == Phase.FOCUS && next == Phase.LONG_BREAK -> "长休息时间到 🍅"
-            finishedPhase == Phase.FOCUS -> "本轮专注完成 🍅"
-            else -> "休息结束，继续加油"
+            finishedPhase == Phase.FOCUS && next == Phase.LONG_BREAK -> "本轮专注完成 · 进入长休息"
+            finishedPhase == Phase.FOCUS -> "本轮专注完成"
+            else -> "休息结束 · 准备下一轮"
         }
         val body = buildString {
             if (tagName.isNotBlank()) append("$tagName · ")
             append(
                 when {
-                    finishedPhase == Phase.FOCUS -> "完成了 1 个番茄"
-                    else -> "休息结束"
+                    finishedPhase == Phase.FOCUS -> "已完成 1 个番茄"
+                    else -> "休息已结束"
                 },
             )
             next?.let { append("，接下来${it.label}") }
@@ -185,8 +198,8 @@ class PomodoroNotifications(private val context: Context) {
         if (count <= 0) return
         silentNote(
             NOTIF_ID_NOTE_SKIP,
-            "随机提示已跳过 $count 条",
-            "迟得过久再补响没有意义，后面的照常",
+            "已略过 $count 条超时提示",
+            "后续随机提示将按计划继续",
             route = AppRoutes.PROMPT_RUN,
             requestCode = REQ_OPEN_PROMPT_RUN,
         )
@@ -196,8 +209,8 @@ class PomodoroNotifications(private val context: Context) {
     fun noteNoRoomForPrompts() {
         silentNote(
             NOTIF_ID_NOTE_ROOM,
-            "这段不会有随机提示",
-            "专注时长比最短间隔还短，把间隔调小或把时长调长",
+            "本轮暂不触发随机提示",
+            "当前专注时长短于最短间隔，可适当调小间隔或延长专注时长",
             route = AppRoutes.PROMPT,
             requestCode = REQ_OPEN_PROMPT,
         )
@@ -207,8 +220,8 @@ class PomodoroNotifications(private val context: Context) {
     fun promptTrackFailed() {
         val n = NotificationCompat.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_focus)
-            .setContentTitle("随机提示降级了")
-            .setContentText("本机音轨没生成成功，现在只有系统闹钟兜底，点回去处理")
+            .setContentTitle("随机提示已切换为闹钟模式")
+            .setContentText("音频通道暂不可用，当前由系统闹钟继续提醒")
             .setAutoCancel(true)
             .setContentIntent(openAppIntent(AppRoutes.PROMPT, REQ_OPEN_PROMPT))
             .build()

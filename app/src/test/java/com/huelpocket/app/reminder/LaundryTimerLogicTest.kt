@@ -273,7 +273,7 @@ class LaundryTimerLogicTest {
         val (title, body) = LaundryTimerLogic.formatAutoWashNotification(
             listOf(autoWash(1, now + 60_000L, machine = "3号机", mode = "快洗")),
         )
-        assertEquals("单台标题", "洗衣完成，记得及时取衣", title)
+        assertEquals("单台标题", "洗衣完成 · 请及时取衣", title)
         assertEquals("单台正文为「机器 · 模式」", "3号机 · 快洗", body)
     }
 
@@ -284,7 +284,7 @@ class LaundryTimerLogicTest {
             autoWash(2, now + 60_000L, machine = "5号机", mode = "标准洗"),
         )
         val (title, body) = LaundryTimerLogic.formatAutoWashNotification(items)
-        assertEquals("多台标题带数量", "2 台洗衣机已完成，记得取衣", title)
+        assertEquals("多台标题带数量", "2 台洗衣完成 · 请及时取衣", title)
         assertTrue("正文包含第一台机器名", body.contains("3号机"))
         assertTrue("正文包含第一台模式", body.contains("快洗"))
         assertTrue("正文包含第二台机器名", body.contains("5号机"))
@@ -293,14 +293,14 @@ class LaundryTimerLogicTest {
         val (threeTitle, threeBody) = LaundryTimerLogic.formatAutoWashNotification(
             items + autoWash(3, now + 60_000L, machine = "7号机", mode = "强力洗"),
         )
-        assertEquals("三台标题带数量", "3 台洗衣机已完成，记得取衣", threeTitle)
+        assertEquals("三台标题带数量", "3 台洗衣完成 · 请及时取衣", threeTitle)
         assertTrue("正文包含第三台", threeBody.contains("7号机"))
     }
 
     @Test
     fun `auto wash notification with empty list falls back to a safe title`() {
         val (title, body) = LaundryTimerLogic.formatAutoWashNotification(emptyList())
-        assertEquals("空列表也给出可用标题", "洗衣完成，记得及时取衣", title)
+        assertEquals("空列表也给出可用标题", "洗衣完成 · 请及时取衣", title)
         assertEquals("空列表正文为空串", "", body)
     }
 }

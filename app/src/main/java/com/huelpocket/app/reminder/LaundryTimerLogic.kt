@@ -101,12 +101,12 @@ object LaundryTimerLogic {
      * 多台：「N 台洗衣机已完成，记得取衣」+ 各机器名与模式依次拼接。
      */
     fun formatAutoWashNotification(items: List<AutoWashItem>): Pair<String, String> {
-        if (items.isEmpty()) return "洗衣完成，记得及时取衣" to ""
+        if (items.isEmpty()) return "洗衣完成 · 请及时取衣" to ""
         if (items.size == 1) {
             val item = items.first()
-            return "洗衣完成，记得及时取衣" to (item.machineName + " · " + item.mode)
+            return "洗衣完成 · 请及时取衣" to (item.machineName + " · " + item.mode)
         }
-        val title = "${items.size} 台洗衣机已完成，记得取衣"
+        val title = "${items.size} 台洗衣完成 · 请及时取衣"
         val body = items.joinToString("；") { it.machineName + " · " + it.mode }
         return title to body
     }

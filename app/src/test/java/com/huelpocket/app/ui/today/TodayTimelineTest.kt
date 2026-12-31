@@ -511,10 +511,10 @@ class TodayTimelineTest {
             tomorrowFirstCourse = course(480, 525, "高数"),
             tomorrowCourseCount = 2,
         )
-        assertEquals("今日课程", copy.tag)
-        assertEquals("明日 2 节", copy.pill)
-        assertEquals("今日课程已结束", copy.title)
-        assertEquals("明天第一节 08:00 · 高数", copy.meta)
+        assertEquals("今日安排", copy.tag)
+        assertEquals("明日 2 项", copy.pill)
+        assertEquals("今日安排已结束", copy.title)
+        assertEquals("明天首项 08:00 · 高数", copy.meta)
     }
 
     @Test
@@ -524,10 +524,10 @@ class TodayTimelineTest {
             tomorrowFirstCourse = course(600, 645, "线代"),
             tomorrowCourseCount = 1,
         )
-        assertEquals("今日课程", copy.tag)
-        assertEquals("明日 1 节", copy.pill)
-        assertEquals("今日无课", copy.title)
-        assertEquals("明天第一节 10:00 · 线代", copy.meta)
+        assertEquals("今日安排", copy.tag)
+        assertEquals("明日 1 项", copy.pill)
+        assertEquals("今日无安排", copy.title)
+        assertEquals("明天首项 10:00 · 线代", copy.meta)
     }
 
     @Test
@@ -537,9 +537,9 @@ class TodayTimelineTest {
             tomorrowFirstCourse = course(480, 525, "高数"),
             tomorrowCourseCount = 0,
         )
-        assertEquals("明日有课", copy.pill)
-        assertEquals("今日课程已结束", copy.title)
-        assertEquals("明天第一节 08:00 · 高数", copy.meta)
+        assertEquals("明日有安排", copy.pill)
+        assertEquals("今日安排已结束", copy.title)
+        assertEquals("明天首项 08:00 · 高数", copy.meta)
     }
 
     @Test
@@ -549,10 +549,10 @@ class TodayTimelineTest {
             tomorrowFirstCourse = null,
             tomorrowCourseCount = 0,
         )
-        assertEquals("今日课程", copy.tag)
-        assertEquals("明日无课", copy.pill)
-        assertEquals("今日课程已结束", copy.title)
-        assertEquals("明天无课，好好休息", copy.meta)
+        assertEquals("今日安排", copy.tag)
+        assertEquals("明日无安排", copy.pill)
+        assertEquals("今日安排已结束", copy.title)
+        assertEquals("明天无安排，好好休息", copy.meta)
     }
 
     @Test
@@ -562,9 +562,9 @@ class TodayTimelineTest {
             tomorrowFirstCourse = null,
             tomorrowCourseCount = 0,
         )
-        assertEquals("今日课程", copy.tag)
-        assertEquals("今日无课", copy.pill)
-        assertEquals("今日无课", copy.title)
-        assertEquals("明天无课，好好休息", copy.meta)
+        assertEquals("今日安排", copy.tag)
+        assertEquals("今日无安排", copy.pill)
+        assertEquals("今日无安排", copy.title)
+        assertEquals("明天无安排，好好休息", copy.meta)
     }
 }

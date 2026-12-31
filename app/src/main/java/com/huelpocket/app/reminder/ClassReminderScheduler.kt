@@ -50,6 +50,8 @@ object ClassReminderScheduler {
 
     const val EXTRA_TITLE = "class_reminder_title"
     const val EXTRA_BODY = "class_reminder_body"
+    const val EXTRA_SHORT_CHIP = "class_reminder_short_chip"
+    const val EXTRA_START_AT = "class_reminder_start_at"
     const val EXTRA_TRIGGER_AT = "class_reminder_trigger_at"
 
     /** 往后看多少天找下一节课（含今天共 8 天，足够跨过周末） */
@@ -174,7 +176,16 @@ object ClassReminderScheduler {
                 batches.forEachIndexed { idx, batch ->
                     val code = ALARM_REQUEST_CODES[idx]
                     val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-                    val pi = request(appContext, code, batch.triggerEpochMillis, title, body)
+                    val chip = ClassReminderPlanner.formatLiveChipText(batch)
+                    val pi = request(
+                        context = appContext,
+                        requestCode = code,
+                        triggerAtMillis = batch.triggerEpochMillis,
+                        startAtMillis = batch.startEpochMillis,
+                        title = title,
+                        body = body,
+                        shortChip = chip,
+                    )
                     ReminderNotifications.scheduleAlarmSafely(
                         context = appContext,
                         triggerAtMillis = batch.triggerEpochMillis,
@@ -210,18 +221,22 @@ object ClassReminderScheduler {
         }
     }
 
-    /** 带最新文案的 PendingIntent（extras 会被下次排程覆盖，这正是我们要的） */
+    /** 带最新文案与实况胶囊短文本的 PendingIntent（extras 会被下次排程覆盖） */
     private fun request(
         context: Context,
         requestCode: Int,
         triggerAtMillis: Long,
+        startAtMillis: Long,
         title: String,
         body: String,
+        shortChip: String,
     ): PendingIntent {
         val intent = Intent(context, ClassReminderReceiver::class.java)
             .setAction(ACTION_CLASS_REMINDER)
             .putExtra(EXTRA_TITLE, title)
             .putExtra(EXTRA_BODY, body)
+            .putExtra(EXTRA_SHORT_CHIP, shortChip)
+            .putExtra(EXTRA_START_AT, startAtMillis)
             .putExtra(EXTRA_TRIGGER_AT, triggerAtMillis)
         return PendingIntent.getBroadcast(
             context,

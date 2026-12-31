@@ -74,6 +74,9 @@ enum class HomeModule {
 
     /** 洗衣倒计时：胖乖自动识别到运行中洗衣机时自动浮出，到点通知取衣 */
     LAUNDRY_TIMER,
+
+    /** 近期考试：有即将到来的考试时自动浮出倒计时卡片，无考试自动隐藏 */
+    UPCOMING_EXAMS,
 }
 
 /**
@@ -329,6 +332,12 @@ data class UiPrefs(
     val ambientWallpaper: Boolean = true,
     /** 氛围壁纸浓淡（0.25..1.0，默认 [DEFAULT_AMBIENT_WALLPAPER_INTENSITY]） */
     val ambientWallpaperIntensity: Float = DEFAULT_AMBIENT_WALLPAPER_INTENSITY,
+    /** 全局持久化的当前启用学期 ID（日视图 / 周视图 / 小组件 / 提醒统一单一数据源；null = 首次智能推断） */
+    val activeSemesterId: Int? = null,
+    /** 教务 `<option selected>` 最近一次推荐的学期 ID（仅作「有新学期」温和提示，绝不劫持当前学期） */
+    val easRecommendedSemesterId: Int? = null,
+    /** 周课表是否淡灰显示非本周课程（默认关闭，保持界面清爽） */
+    val showNonCurrentWeekCourses: Boolean = false,
 ) {
     /** 当前可见的首页模块：按自定义顺序过滤掉隐藏项 */
     val visibleHomeModules: List<HomeModule>
@@ -504,6 +513,9 @@ class UiPrefsStore(context: Context) {
             ambientWallpaperIntensity = (p[KEY_AMBIENT_WALLPAPER_INTENSITY]
                 ?: DEFAULT_AMBIENT_WALLPAPER_INTENSITY)
                 .coerceIn(AMBIENT_WALLPAPER_INTENSITY_MIN, AMBIENT_WALLPAPER_INTENSITY_MAX),
+            activeSemesterId = p[KEY_ACTIVE_SEMESTER_ID],
+            easRecommendedSemesterId = p[KEY_EAS_RECOMMENDED_SEMESTER_ID],
+            showNonCurrentWeekCourses = p[KEY_SHOW_NON_CURRENT_WEEK] ?: false,
         )
     }
         // 老用户升级：第一次跑 flow 就把 DataStore 里的真实主题镜像进同步缓存，
@@ -559,6 +571,39 @@ class UiPrefsStore(context: Context) {
         store.edit { p -> p[KEY_UPDATE_MUTED] = v.orEmpty() }
 
     suspend fun setShowWeekend(v: Boolean) = store.edit { it[KEY_SHOW_WEEKEND] = v }
+    suspend fun setShowNonCurrentWeekCourses(v: Boolean) = store.edit { it[KEY_SHOW_NON_CURRENT_WEEK] = v }
+
+    suspend fun activeSemesterId(): Int? = safeData.first()[KEY_ACTIVE_SEMESTER_ID]
+
+    suspend fun calendarRepairVersion(): Int = safeData.first()[KEY_CALENDAR_REPAIR_VERSION] ?: 0
+
+    suspend fun setActiveSemesterId(
+        semesterId: Int?,
+        markCalendarRepaired: Boolean = true,
+    ) = store.edit { p ->
+        if (semesterId != null) {
+            p[KEY_ACTIVE_SEMESTER_ID] = semesterId
+        } else {
+            p.remove(KEY_ACTIVE_SEMESTER_ID)
+        }
+        if (markCalendarRepaired) {
+            p[KEY_CALENDAR_REPAIR_VERSION] = CURRENT_CALENDAR_REPAIR_VERSION
+        }
+    }
+
+    suspend fun markCalendarRepairDone() = store.edit { p ->
+        p[KEY_CALENDAR_REPAIR_VERSION] = CURRENT_CALENDAR_REPAIR_VERSION
+    }
+
+    suspend fun easRecommendedSemesterId(): Int? = safeData.first()[KEY_EAS_RECOMMENDED_SEMESTER_ID]
+
+    suspend fun setEasRecommendedSemesterId(semesterId: Int?) = store.edit { p ->
+        if (semesterId != null) {
+            p[KEY_EAS_RECOMMENDED_SEMESTER_ID] = semesterId
+        } else {
+            p.remove(KEY_EAS_RECOMMENDED_SEMESTER_ID)
+        }
+    }
     suspend fun setBlockBorder(v: BlockBorder) = store.edit { it[KEY_BLOCK_BORDER] = v.name }
     suspend fun setCourseTextMode(v: CourseTextMode) = store.edit { it[KEY_TEXT_MODE] = v.name }
     suspend fun setDensity(v: GridDensity) = store.edit { it[KEY_DENSITY] = v.name }
@@ -708,7 +753,10 @@ class UiPrefsStore(context: Context) {
         p.remove(weekSourceKey(semesterId))
     }
 
-    private companion object {
+    companion object {
+        /** 一次性校历对齐迁移版本：升级时自动把旧版被教务误切的未来学期拉回当前校历在读学期 */
+        const val CURRENT_CALENDAR_REPAIR_VERSION = 1
+
         val KEY_SHOW_WEEKEND = booleanPreferencesKey("show_weekend")
         val KEY_BLOCK_BORDER = stringPreferencesKey("block_border")
         val KEY_TEXT_MODE = stringPreferencesKey("course_text_mode")
@@ -741,6 +789,12 @@ class UiPrefsStore(context: Context) {
         /** 上课前提醒：开关 + 提前分钟数 */
         val KEY_CLASS_REMINDER_ENABLED = booleanPreferencesKey("class_reminder_enabled")
         val KEY_CLASS_REMINDER_LEAD_MINUTES = intPreferencesKey("class_reminder_lead_minutes")
+
+        /** 课表全局启用学期（防教务切空学期劫持）与非本周灰显开关 */
+        val KEY_ACTIVE_SEMESTER_ID = intPreferencesKey("active_semester_id")
+        val KEY_CALENDAR_REPAIR_VERSION = intPreferencesKey("calendar_repair_version")
+        val KEY_EAS_RECOMMENDED_SEMESTER_ID = intPreferencesKey("eas_recommended_semester_id")
+        val KEY_SHOW_NON_CURRENT_WEEK = booleanPreferencesKey("show_non_current_week_courses")
 
         /** 旧版（0.31.6 及以前）研究生周次锚点：只保留键名用于一次性清理 */
         val KEY_GMS_WEEK_ONE = androidx.datastore.preferences.core.longPreferencesKey("gms_week_one_epoch_day")

@@ -31,30 +31,50 @@ object ReminderNotifications {
     /** 上课提醒渠道 */
     const val CHANNEL_CLASS_REMINDER = "class_reminder"
 
+    /** 考试提醒渠道 */
+    const val CHANNEL_EXAM_REMINDER = "exam_reminder"
+
     /** 洗衣倒计时提醒渠道 */
     const val CHANNEL_LAUNDRY_REMINDER = "laundry_reminder"
 
-    /** 上课提醒通知 id */
+    /** 实时活动胶囊（洗衣运行中倒计时，静音不打扰） */
+    const val CHANNEL_LIVE_COUNTDOWN = "live_countdown"
+
+    /** 上课提醒通知 id（含课前实况胶囊） */
     private const val NOTIF_ID_CLASS = 4101
 
     /** 洗衣完成通知 id */
     private const val NOTIF_ID_LAUNDRY = 4102
 
+    /** 考试提醒通知 id（含考前实况胶囊） */
+    private const val NOTIF_ID_EXAM = 4103
+
+    /** 洗衣运行中实况胶囊 id */
+    private const val NOTIF_ID_LAUNDRY_LIVE = 4104
+
     /**
-     * 幂等创建两个高优先级渠道。
-     *
-     * `createNotificationChannel` 本身对已存在的渠道是空操作（不会重置用户改过的设置），
-     * 所以在 `Application.onCreate` 和每次发通知前都调一次是安全的。
+     * 幂等创建高优先级提醒渠道与静音实况胶囊渠道。
      */
     fun ensureChannels(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_CLASS_REMINDER,
-                "上课提醒",
+                "上课与日程提醒",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "上课前按设定的提前量提醒，点开直达课表"
+                description = "开课或日程开始前提前提醒（Android 16 支持实况胶囊倒计时）"
+                enableVibration(true)
+                enableLights(true)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_EXAM_REMINDER,
+                "考试提醒",
+                NotificationManager.IMPORTANCE_HIGH,
+            ).apply {
+                description = "开考前提前提醒考场与座位号（Android 16 支持实况胶囊倒计时）"
                 enableVibration(true)
                 enableLights(true)
             },
@@ -62,12 +82,24 @@ object ReminderNotifications {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_LAUNDRY_REMINDER,
-                "洗衣倒计时提醒",
+                "洗衣完成提醒",
                 NotificationManager.IMPORTANCE_HIGH,
             ).apply {
-                description = "手动洗衣倒计时结束时提醒取衣"
+                description = "洗衣机运行结束时及时提醒取衣"
                 enableVibration(true)
                 enableLights(true)
+            },
+        )
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_LIVE_COUNTDOWN,
+                "实时倒计时胶囊",
+                NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
+                description = "洗衣运行中在状态栏/实况胶囊展示剩余时间（静音）"
+                setShowBadge(false)
+                enableVibration(false)
+                setSound(null, null)
             },
         )
     }
@@ -191,25 +223,135 @@ object ReminderNotifications {
         return false
     }
 
-    /** 上课提醒：点通知直达课表页 */
-    fun postClassReminder(context: Context, title: String, content: String) {
+    /**
+     * 上课/日程提醒：点通知直达课表页。
+     *
+     * 当距离开课仍在未来且系统为 Android 16+ 时，自动升格为 Live Updates 实况胶囊倒计时，
+     * 开课后自动收起不残留；低版本或已过开课时刻时保持标准高优先级横幅通知。
+     */
+    fun postClassReminder(
+        context: Context,
+        title: String,
+        content: String,
+        shortChipText: String = "",
+        startEpochMillis: Long = 0L,
+    ) {
         ensureChannels(context)
-        val notification = NotificationCompat.Builder(context, CHANNEL_CLASS_REMINDER)
-            .setSmallIcon(R.drawable.ic_stat_focus)
-            .setContentTitle(title)
-            .setContentText(content)
-            // 多节并列时正文可能较长，展开后能一次看全
-            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .setCategory(NotificationCompat.CATEGORY_REMINDER)
-            .setContentIntent(Widgets.openApp(context, AppRoutes.SCHEDULE))
-            .setAutoCancel(true)
-            .build()
+        val remainingMs = startEpochMillis - System.currentTimeMillis()
+        val useLiveCapsule = LiveActivityNotifications.isSupported() && remainingMs in 60_000L..90 * 60_000L
+        val notification = if (useLiveCapsule) {
+            LiveActivityNotifications.buildCountdownNotification(
+                context = context,
+                channelId = CHANNEL_CLASS_REMINDER,
+                title = title,
+                body = content,
+                shortChipText = shortChipText.ifBlank { title.take(14) },
+                contentIntent = Widgets.openApp(context, AppRoutes.SCHEDULE),
+                targetEpochMillis = startEpochMillis,
+                timeoutAfterMs = remainingMs + 60_000L,
+                ongoing = true,
+                useCountdownChronometer = true,
+                silentUpdate = false,
+                category = NotificationCompat.CATEGORY_REMINDER,
+            )
+        } else {
+            NotificationCompat.Builder(context, CHANNEL_CLASS_REMINDER)
+                .setSmallIcon(R.drawable.ic_stat_focus)
+                .setContentTitle(title)
+                .setContentText(content)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setContentIntent(Widgets.openApp(context, AppRoutes.SCHEDULE))
+                .setAutoCancel(true)
+                .build()
+        }
         notifySafely(context, NOTIF_ID_CLASS, notification)
     }
 
-    /** 洗衣完成：点通知直达生活页（倒计时卡片就在那一页） */
+    /** 考前提醒：点通知直达课表页，Android 16+ 自动上实况胶囊倒计时至开考 */
+    fun postExamReminder(
+        context: Context,
+        title: String,
+        content: String,
+        shortChipText: String,
+        startEpochMillis: Long = 0L,
+    ) {
+        ensureChannels(context)
+        val remainingMs = startEpochMillis - System.currentTimeMillis()
+        val useLiveCapsule = LiveActivityNotifications.isSupported() && remainingMs in 60_000L..180 * 60_000L
+        val notification = if (useLiveCapsule) {
+            LiveActivityNotifications.buildCountdownNotification(
+                context = context,
+                channelId = CHANNEL_EXAM_REMINDER,
+                title = title,
+                body = content,
+                shortChipText = shortChipText.ifBlank { "即将开考" },
+                contentIntent = Widgets.openApp(context, AppRoutes.SCHEDULE),
+                targetEpochMillis = startEpochMillis,
+                timeoutAfterMs = remainingMs + 60_000L,
+                ongoing = true,
+                useCountdownChronometer = true,
+                silentUpdate = false,
+                category = NotificationCompat.CATEGORY_EVENT,
+            )
+        } else {
+            NotificationCompat.Builder(context, CHANNEL_EXAM_REMINDER)
+                .setSmallIcon(R.drawable.ic_stat_focus)
+                .setContentTitle(title)
+                .setContentText(content)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setContentIntent(Widgets.openApp(context, AppRoutes.SCHEDULE))
+                .setAutoCancel(true)
+                .build()
+        }
+        notifySafely(context, NOTIF_ID_EXAM, notification)
+    }
+
+    /** 洗衣运行中实况胶囊（仅在 Android 16+ 且存在运行中机器时更新，洗完自动收起） */
+    fun postLaundryLiveCountdown(
+        context: Context,
+        machineName: String,
+        mode: String,
+        endAtEpochMillis: Long,
+    ) {
+        if (!LiveActivityNotifications.isSupported()) return
+        val remainingMs = endAtEpochMillis - System.currentTimeMillis()
+        if (remainingMs < 30_000L) {
+            cancelLaundryLiveCountdown(context)
+            return
+        }
+        ensureChannels(context)
+        val endClock = LaundryTimerLogic.formatEndClock(endAtEpochMillis)
+        val title = "洗衣中 · 预计 $endClock 完成"
+        val body = listOf(machineName.trim(), mode.trim()).filter { it.isNotEmpty() }.joinToString(" · ")
+        val chip = LiveActivityNotifications.formatShortChipText("洗衣", endClock)
+        val notification = LiveActivityNotifications.buildCountdownNotification(
+            context = context,
+            channelId = CHANNEL_LIVE_COUNTDOWN,
+            title = title,
+            body = body,
+            shortChipText = chip,
+            contentIntent = Widgets.openApp(context, AppRoutes.LIFE),
+            targetEpochMillis = endAtEpochMillis,
+            timeoutAfterMs = remainingMs + 15_000L,
+            ongoing = true,
+            useCountdownChronometer = true,
+            silentUpdate = true,
+            category = NotificationCompat.CATEGORY_PROGRESS,
+        )
+        notifySafely(context, NOTIF_ID_LAUNDRY_LIVE, notification)
+    }
+
+    fun cancelLaundryLiveCountdown(context: Context) {
+        runCatching { NotificationManagerCompat.from(context).cancel(NOTIF_ID_LAUNDRY_LIVE) }
+    }
+
+    /** 洗衣完成：先撤运行中胶囊，再弹高优先级取衣通知 */
     fun postLaundryDone(context: Context, title: String, content: String) {
+        cancelLaundryLiveCountdown(context)
         ensureChannels(context)
         val notification = NotificationCompat.Builder(context, CHANNEL_LAUNDRY_REMINDER)
             .setSmallIcon(R.drawable.ic_stat_focus)

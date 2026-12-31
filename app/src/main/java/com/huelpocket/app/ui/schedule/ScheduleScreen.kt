@@ -1,8 +1,14 @@
 package com.huelpocket.app.ui.schedule
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -13,72 +19,80 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Share
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
-import com.huelpocket.app.ui.components.rememberToday
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.core.content.FileProvider
 import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.core.HuelSemester
 import com.huelpocket.app.data.prefs.CourseNoteStore
+import com.huelpocket.app.data.prefs.ExamItem
 import com.huelpocket.app.data.prefs.ScheduleOverride
 import com.huelpocket.app.data.prefs.ScheduleOverrideScope
+import com.huelpocket.app.data.prefs.examWeekIndex
+import com.huelpocket.app.data.prefs.examWeekday
+import com.huelpocket.app.data.prefs.mapExamToUnitRange
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.domain.Plan
 import com.huelpocket.app.domain.PlanKind
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.WeekMode
+import com.huelpocket.app.ui.components.PaperFoldLoadingIndicator
+import com.huelpocket.app.ui.components.rememberToday
 import com.huelpocket.app.ui.nav.LocalDockClearance
 import com.huelpocket.glassui.GlassLevel
 import com.huelpocket.glassui.GlassSurface
 import com.huelpocket.glassui.GlassTheme
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private val WEEKDAY_NAMES = listOf("周一", "周二", "周三", "周四", "周五", "周六", "周日")
@@ -128,8 +142,14 @@ private data class AdjustRequest(
 @Composable
 fun ScheduleScreen(
     onOpenLogin: () -> Unit,
-    onOpenDisplaySettings: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onOpenDisplaySettings: () -> Unit,
     vm: ScheduleViewModel = viewModel(),
+    weekDrawerExpanded: Boolean = false,
+    onWeekDrawerExpandedChange: (Boolean) -> Unit = {},
+    onOpenSemesterSheet: () -> Unit = {},
+    onOpenExamSheet: () -> Unit = {},
+    overridesTrigger: Int = 0,
+    exportTrigger: Int = 0,
 ) {
     val state by vm.state.collectAsStateWithLifecycle()
 
@@ -144,6 +164,7 @@ fun ScheduleScreen(
     val semester = state.currentSemester
     val sessions = state.sessions
     val periods = state.periods
+    val exams = state.exams
 
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
@@ -158,9 +179,20 @@ fun ScheduleScreen(
     var pendingDeletePlan by remember { mutableStateOf<Plan?>(null) }
     // 自定义课程 / 日程的完整记录（编辑要带原周次，Session 只有单独一周）
     var customPlans by remember { mutableStateOf<List<Plan>>(emptyList()) }
-    val canExport = semester != null && sessions.isNotEmpty() && !state.loading
     val maxUnit = periods.maxOfOrNull { it.indexNo } ?: 13
-    val availableWeeks = semester?.weekIndices?.takeIf { it.isNotEmpty() } ?: (1..20).toList()
+    val totalWeeks = state.totalWeeks.coerceAtLeast(1)
+    val availableWeeks = remember(semester?.weekIndices, totalWeeks) {
+        val base = semester?.weekIndices?.takeIf { it.isNotEmpty() } ?: (1..totalWeeks).toList()
+        if (base.size < totalWeeks) (1..totalWeeks).toList() else base
+    }
+    val weekOneMonday = remember(state.weekStatus?.weekOneStart) {
+        state.weekStatus?.weekOneStart?.let {
+            com.huelpocket.app.core.WeekMath.startOfWeek(it, com.huelpocket.app.core.WeekStartDay.MONDAY)
+        }
+    }
+    val examWeeksSet = remember(exams, weekOneMonday) {
+        exams.mapNotNull { examWeekIndex(it, weekOneMonday) }.toSet()
+    }
 
     // 学期切换 / 保存后重读自定义课程：编辑弹窗要拿到完整周次
     LaunchedEffect(semester?.id, sessions) {
@@ -182,15 +214,12 @@ fun ScheduleScreen(
 
     fun exportCourseTable() {
         val targetSemester = semester
-        if (targetSemester == null || sessions.isEmpty()) {
-            exportHint = "当前学期暂无课表可导出"
+        if (targetSemester == null || (sessions.isEmpty() && exams.isEmpty())) {
+            exportHint = "当前学期暂无课表或考试可导出"
             return
         }
         exportHint = null
         exportScope.launch {
-            // 体检 #4：URI 构造与 startActivity 也可能炸（IllegalArgumentException/
-            // ActivityNotFoundException），必须和 write() 在同一个 runCatching 里，
-            // 否则 onFailure 的文案永远不会出现、异常直接冒到父 Job 闪退。
             runCatching {
                 val result = CourseIcsExporter.write(
                     context = context,
@@ -198,6 +227,7 @@ fun ScheduleScreen(
                     sessions = sessions,
                     periods = periods,
                     weekOneStart = state.weekStatus?.weekOneStart,
+                    exams = exams,
                 )
                 val uri = FileProvider.getUriForFile(
                     context,
@@ -212,10 +242,11 @@ fun ScheduleScreen(
                 context.startActivity(Intent.createChooser(send, "导出课程表"))
                 result
             }.onSuccess { result ->
+                val examSuffix = if (exams.isNotEmpty()) "（含 ${exams.size} 场考试）" else ""
                 exportHint = if (result.skipped > 0) {
-                    "已生成课程表文件，跳过 ${result.skipped} 条缺日期或时间"
+                    "已生成日历文件$examSuffix，跳过 ${result.skipped} 条缺日期项"
                 } else {
-                    "已生成课程表文件"
+                    "已生成日历文件$examSuffix"
                 }
             }.onFailure {
                 exportHint = "导出失败：" + (it.message ?: "未知错误")
@@ -223,7 +254,13 @@ fun ScheduleScreen(
         }
     }
 
-    // 体检 #4 次级：exportHint 之前只设不清，提示条会一直挂着；4 秒后自动消失
+    LaunchedEffect(overridesTrigger) {
+        if (overridesTrigger > 0) showOverridesSheet = true
+    }
+    LaunchedEffect(exportTrigger) {
+        if (exportTrigger > 0) exportCourseTable()
+    }
+
     LaunchedEffect(exportHint) {
         if (exportHint != null) {
             delay(4_000L)
@@ -231,94 +268,40 @@ fun ScheduleScreen(
         }
     }
 
-    val content: @Composable (androidx.compose.foundation.layout.PaddingValues) -> Unit = { padding ->
+    val content: @Composable (PaddingValues) -> Unit = { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // 紧凑顶栏：学期选择 + 导出 + 刷新（周视图固定嵌在课表 Tab 里，不自带 Scaffold）
-            var semesterMenu by remember { mutableStateOf(false) }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            // 按需展开的快捷选周抽屉（默认收起 0dp，点顶栏「第 X 周 ▾」才展开，选完自动收回）
+            AnimatedVisibility(
+                visible = weekDrawerExpanded && semester != null,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically(),
             ) {
-                Box(Modifier.weight(1f)) {
-                    TextButton(
-                        onClick = { semesterMenu = true },
-                        // 横向内边距收到 4dp：左侧学期名要能完整显示「2026-2027 第1学期」
-                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
-                    ) {
-                        Text(
-                            semester?.nameZh ?: "选择学期",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    androidx.compose.material3.DropdownMenu(
-                        expanded = semesterMenu,
-                        onDismissRequest = { semesterMenu = false },
-                        // 学期多时菜单不会铺满全屏
-                        modifier = Modifier.heightIn(max = 320.dp),
-                    ) {
-                        state.semesters.forEach { semesterOption ->
-                            val selected = semesterOption.id == semester?.id
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        semesterOption.nameZh,
-                                        color = if (selected) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        },
-                                        fontWeight = if (selected) FontWeight.SemiBold else null,
-                                    )
-                                },
-                                onClick = {
-                                    semesterMenu = false
-                                    vm.selectSemesterById(semesterOption.id)
-                                },
-                            )
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = ::exportCourseTable,
-                    enabled = canExport,
-                ) {
-                    Icon(
-                        Icons.Filled.Share,
-                        contentDescription = "导出课程表",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
-                IconButton(
-                    onClick = { vm.refresh() },
-                    enabled = !state.refreshing,
-                ) {
-                    if (state.refreshing) {
-                        CircularProgressIndicator(modifier = Modifier.size(20.dp))
-                    } else {
-                        Icon(
-                            Icons.Filled.Refresh,
-                            contentDescription = "刷新",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
+                QuickWeekDrawer(
+                    currentWeek = state.currentWeek,
+                    realWeek = state.realWeek,
+                    totalWeeks = totalWeeks,
+                    examWeeks = examWeeksSet,
+                    onSelectWeek = { wk ->
+                        vm.selectWeek(wk)
+                        onWeekDrawerExpandedChange(false)
+                    },
+                    onBackToCurrent = {
+                        vm.backToCurrentWeek()
+                        onWeekDrawerExpandedChange(false)
+                    },
+                )
             }
 
-            // 缓存提示
+            // 缓存/导出/开学待确认提示（仅异常或需要操作时轻量浮现）
             state.cacheNotice?.let { notice ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
@@ -340,30 +323,28 @@ fun ScheduleScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                 )
             }
 
-            // 新学期开学日期待确认
             if (state.weekStatus?.needsConfirmation == true) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                        .padding(horizontal = 16.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "请确认本学期第一周周一，保证周次准确。",
+                        text = "请确认本学期第 1 周周一，保证周次准确",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onOpenDisplaySettings) { Text("去设置") }
+                    TextButton(onClick = onOpenSemesterSheet) { Text("校准") }
                 }
             }
 
-            if (state.loading && sessions.isEmpty()) {
-                // 首次加载
+            if (state.loading && semester == null) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -372,8 +353,7 @@ fun ScheduleScreen(
                 ) {
                     PaperFoldLoadingIndicator(size = 64.dp)
                 }
-            } else if (!state.loggedIn && sessions.isEmpty()) {
-                // 未登录
+            } else if (!state.loggedIn && semester == null && sessions.isEmpty() && exams.isEmpty()) {
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -386,62 +366,61 @@ fun ScheduleScreen(
                         TextButton(onClick = onOpenLogin) { Text("去登录") }
                     }
                 }
-            } else if (sessions.isEmpty() && state.overrides.isEmpty()) {
-                // 没有课表数据（且没有任何调课记录可恢复；有调课记录时保留周视图与「调课记录」入口防锁死）
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .padding(bottom = LocalDockClearance.current),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("还没有课表数据", style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(8.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { vm.refresh() }) { Text("刷新") }
-                            if (semester != null) {
-                                TextButton(onClick = { openPlanEditor(1, 1, 2) }) {
-                                    Text("添加课程")
-                                }
-                            }
-                        }
+            } else {
+                // 左右滑动切周（无课周/空学期直接干净显示空白网格，不堆多余空态横幅）
+                val pagerState = rememberPagerState(
+                    initialPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1),
+                    pageCount = { totalWeeks },
+                )
+                LaunchedEffect(state.currentWeek, totalWeeks) {
+                    val targetPage = (state.currentWeek - 1).coerceIn(0, totalWeeks - 1)
+                    if (pagerState.currentPage != targetPage) {
+                        pagerState.scrollToPage(targetPage)
                     }
                 }
-            } else {
-                // 周次切换器：显示浏览中的周；「本周」标注 + 回到本周 + 边界提示
-                WeekSwitcher(
-                    week = state.currentWeek,
-                    realWeek = state.realWeek,
-                    totalWeeks = state.totalWeeks,
-                    weekPhaseLabel = state.weekStatus?.label,
-                    overridesCount = state.overrides.size,
-                    onOpenOverrides = { showOverridesSheet = true },
-                    onPrev = { vm.selectWeek(state.currentWeek - 1) },
-                    onNext = { vm.selectWeek(state.currentWeek + 1) },
-                    onBackToCurrent = { vm.backToCurrentWeek() },
-                )
+                LaunchedEffect(pagerState) {
+                    snapshotFlow { pagerState.settledPage }
+                        .distinctUntilChanged()
+                        .collect { page ->
+                            val targetWeek = page + 1
+                            if (targetWeek != state.currentWeek) {
+                                vm.selectWeek(targetWeek)
+                            }
+                        }
+                }
 
-                // 课表网格
-                val weekSessions = remember(sessions, state.currentWeek) {
-                    sessions.filter { it.weekIndex == state.currentWeek }
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                    beyondViewportPageCount = 1,
+                ) { page ->
+                    val pageWeek = page + 1
+                    val weekSessions = remember(sessions, pageWeek) {
+                        sessions.filter { it.weekIndex == pageWeek }
+                    }
+                    val weekExams = remember(exams, weekOneMonday, pageWeek) {
+                        exams.filter { examWeekIndex(it, weekOneMonday) == pageWeek }
+                    }
+                    val weekStartDate = remember(weekOneMonday, pageWeek) {
+                        weekOneMonday?.plusWeeks((pageWeek - 1).coerceAtLeast(0).toLong())
+                    }
+                    ScheduleGrid(
+                        sessions = weekSessions,
+                        ghostSessions = emptyList(),
+                        exams = weekExams,
+                        periods = periods,
+                        currentWeek = pageWeek,
+                        realWeek = state.realWeek,
+                        weekPhase = state.weekStatus?.phase,
+                        weekStartDate = weekStartDate,
+                        notes = courseNotes,
+                        onCourseClick = { clicked ->
+                            selectedCourses = clicked.map { CourseDetailTarget.fromSession(it, periods) }
+                        },
+                        onExamClick = { onOpenExamSheet() },
+                        onEmptySlotClick = { weekday, unit -> openPlanEditor(weekday, unit) },
+                    )
                 }
-                val weekStartDate = remember(state.weekStatus?.weekOneStart, state.currentWeek) {
-                    state.weekStatus?.weekOneStart
-                        ?.let { com.huelpocket.app.core.WeekMath.startOfWeek(it, com.huelpocket.app.core.WeekStartDay.MONDAY) }
-                        ?.plusWeeks((state.currentWeek - 1).coerceAtLeast(0).toLong())
-                }
-                ScheduleGrid(
-                    sessions = weekSessions,
-                    periods = periods,
-                    currentWeek = state.currentWeek,
-                    realWeek = state.realWeek,
-                    weekStartDate = weekStartDate,
-                    notes = courseNotes,
-                    onCourseClick = { clicked ->
-                        selectedCourses = clicked.map { CourseDetailTarget.fromSession(it, periods) }
-                    },
-                    onEmptySlotClick = { weekday, unit -> openPlanEditor(weekday, unit) },
-                )
             }
         }
     }
@@ -631,120 +610,127 @@ fun ScheduleScreen(
 }
 
 /**
- * 周次切换：左右箭头 + 浏览周显示。
- *
- * - 显示的是**当前浏览的周**（不再固定显示今天所在周，修复「卡死在第 8 周」）；
- * - 浏览周 == 今天所在周时标注「本周」；
- * - 范围钳制在 1..totalWeeks，越界给一次性提示；
- * - 浏览其他周时出现「回到本周」。
+ * 极简按需展开的快捷选周抽屉（默认收起 0dp；含考试周橙色小圆点与「回到本周」按钮）。
  */
 @Composable
-private fun WeekSwitcher(
-    week: Int,
+private fun QuickWeekDrawer(
+    currentWeek: Int,
     realWeek: Int?,
     totalWeeks: Int,
-    weekPhaseLabel: String?,
-    onPrev: () -> Unit,
-    onNext: () -> Unit,
+    examWeeks: Set<Int>,
+    onSelectWeek: (Int) -> Unit,
     onBackToCurrent: () -> Unit,
-    /** 本学期手动调课记录条数；0 = 不显示入口 */
-    overridesCount: Int = 0,
-    onOpenOverrides: (() -> Unit)? = null,
 ) {
-    var hint by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(hint) {
-        if (hint != null) {
-            kotlinx.coroutines.delay(2000)
-            hint = null
-        }
-    }
-
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(
+    GlassSurface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(16.dp),
+        level = GlassLevel.Regular,
+        shadow = false,
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center,
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            IconButton(onClick = {
-                if (week <= 1) hint = "已经是第一周" else onPrev()
-            }) {
-                Icon(
-                    Icons.Filled.ChevronLeft,
-                    contentDescription = "上一周",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "第 $week 周",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    text = if (examWeeks.isNotEmpty()) "点选周次（红点为考试周）" else "点选跳转周次",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                if (realWeek != null && week == realWeek) {
-                    Spacer(Modifier.width(6.dp))
+                if (realWeek != null && currentWeek != realWeek) {
                     Text(
-                        text = "本周",
+                        text = "回到第 $realWeek 周",
                         style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .background(
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
-                                RoundedCornerShape(6.dp),
-                            )
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable(onClick = onBackToCurrent)
                             .padding(horizontal = 6.dp, vertical = 2.dp),
                     )
                 }
             }
-            IconButton(onClick = {
-                if (week >= totalWeeks) {
-                    hint = "已到本学期最后一周（共 $totalWeeks 周，假期中请到设置页更新开学日期）"
-                } else {
-                    onNext()
+            val rows = remember(totalWeeks) { (1..totalWeeks).chunked(10) }
+            rows.forEach { rowWeeks ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    rowWeeks.forEach { week ->
+                        val selected = week == currentWeek
+                        val isReal = week == realWeek
+                        val hasExam = week in examWeeks
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    when {
+                                        selected -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f)
+                                    },
+                                )
+                                .then(
+                                    if (isReal && !selected) {
+                                        Modifier.border(
+                                            width = 1.dp,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = RoundedCornerShape(8.dp),
+                                        )
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable { onSelectWeek(week) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                            ) {
+                                Text(
+                                    text = week.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 11.sp,
+                                    color = when {
+                                        selected -> MaterialTheme.colorScheme.onPrimary
+                                        isReal -> MaterialTheme.colorScheme.primary
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                )
+                                if (hasExam) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(4.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (selected) {
+                                                    MaterialTheme.colorScheme.onPrimary
+                                                } else {
+                                                    MaterialTheme.colorScheme.error
+                                                },
+                                            ),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    repeat((10 - rowWeeks.size).coerceAtLeast(0)) {
+                        Spacer(Modifier.weight(1f))
+                    }
                 }
-            }) {
-                Icon(
-                    Icons.Filled.ChevronRight,
-                    contentDescription = "下一周",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
             }
-        }
-
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // 非「本周」或假期等状态时，给一行小字说明今天真实处于哪一周
-            if (realWeek != null && week != realWeek) {
-                TextButton(onClick = onBackToCurrent) { Text("回到本周（第 $realWeek 周）") }
-            } else if (weekPhaseLabel != null && weekPhaseLabel != "第 $week 周") {
-                Text(
-                    text = weekPhaseLabel,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            // 调课记录入口：停课后卡片会从网格消失，这里是唯一能找回并恢复原样的地方
-            if (overridesCount > 0 && onOpenOverrides != null) {
-                Spacer(Modifier.width(4.dp))
-                TextButton(onClick = onOpenOverrides) {
-                    Text(
-                        text = "调课记录（$overridesCount）",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-
-        hint?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
         }
     }
 }
@@ -851,12 +837,16 @@ internal fun resolveEmptySlotTap(
 @Composable
 private fun ScheduleGrid(
     sessions: List<Session>,
+    ghostSessions: List<Session>,
+    exams: List<ExamItem>,
     periods: List<com.huelpocket.app.domain.Period>,
     currentWeek: Int,
     realWeek: Int?,
+    weekPhase: HuelSemester.Phase?,
     weekStartDate: LocalDate?,
     notes: Map<String, String>,
     onCourseClick: (List<Session>) -> Unit,
+    onExamClick: (ExamItem) -> Unit,
     /** 点空白格：参数为 (星期 1..7, 节次)。null = 不开启热区（旧调用方） */
     onEmptySlotClick: ((Int, Int) -> Unit)? = null,
 ) {
@@ -864,13 +854,28 @@ private fun ScheduleGrid(
     val verticalScroll = rememberScrollState()
     // 行轴唯一来源：DataStore 节次表（默认 13 行），并按当周课程**动态补齐**：
     // 作息表被删减 / 教务给了 11-12、13-14+ 这类晚课时，绝不被作息上限截断。
-    val axis = remember(periods, sessions) { buildAxis(periods, sessions) }
+    val axis = remember(periods, sessions, ghostSessions) { buildAxis(periods, sessions + ghostSessions) }
     val rowCount = axis.size.coerceAtLeast(1)
     val gridHeight = ROW_HEIGHT * rowCount
-    // 跨零点自动推进的「今天」：原来 `LocalDate.now()` 在每次重组时重新取，
-    // 但组合只在状态变化时发生，熬过零点不会自己刷新，今天高亮会停在昨天。
+    // 跨零点自动推进的「今天」与前台整分刷新「当前分钟」，用于实时暗淡已上完的课程
     val today by rememberToday()
-    val todayIndex = today.dayOfWeek.value - 1
+    val todayWeekday = today.dayOfWeek.value
+    val todayIndex = todayWeekday - 1
+    var nowMin by remember {
+        mutableIntStateOf(LocalTime.now().let { it.hour * 60 + it.minute })
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                val now = LocalTime.now()
+                nowMin = now.hour * 60 + now.minute
+                val waitMs = ((60 - now.second) * 1_000L - now.nano / 1_000_000L)
+                    .coerceIn(500L, 60_000L)
+                delay(waitMs)
+            }
+        }
+    }
     val lineColor = MaterialTheme.colorScheme.outlineVariant
 
     /** 节次 → 行索引。只认节次号；节次被删除/超出时吸附到最近行（保证课程不丢） */
@@ -884,8 +889,7 @@ private fun ScheduleGrid(
         }
     }
 
-    // 课程块位置只在 (sessions, axis) 变化时算一次：滚动 / 拖动 / 主题切换都不再重跑
-    // 7 次 filter + groupBy + sortedBy。
+    // 课程块位置只在 (sessions, axis) 变化时算一次
     val placements = remember(sessions, axis) {
         buildList<GridCoursePlacement> {
             for (day in 1..7) {
@@ -903,6 +907,34 @@ private fun ScheduleGrid(
                         )
                     }
             }
+        }
+    }
+    val ghostPlacements = remember(ghostSessions, axis) {
+        buildList<GridCoursePlacement> {
+            for (day in 1..7) {
+                ghostSessions.filter { it.weekday == day }
+                    .groupBy { rowForUnit(it.startUnit) }
+                    .forEach { (row, group) ->
+                        val endRow = rowForUnit(group.maxOf { it.endUnit })
+                        add(
+                            GridCoursePlacement(
+                                day = day,
+                                row = row,
+                                span = (endRow - row + 1).coerceAtLeast(1),
+                                ordered = group.sortedBy { it.startUnit },
+                            ),
+                        )
+                    }
+            }
+        }
+    }
+    val examPlacements = remember(exams, axis) {
+        exams.mapNotNull { exam ->
+            val day = examWeekday(exam) ?: return@mapNotNull null
+            val (sUnit, eUnit) = mapExamToUnitRange(exam, axis)
+            val row = rowForUnit(sUnit)
+            val endRow = rowForUnit(eUnit)
+            Triple(exam, day, row to (endRow - row + 1).coerceAtLeast(1))
         }
     }
 
@@ -935,7 +967,16 @@ private fun ScheduleGrid(
                         val date = weekStartDate?.plusDays(index.toLong())
                         // 体检 #6：「今天」高亮只在浏览周=今天真实所在周时生效，
                         // 翻到第 3 周的周一不能再高亮
-                        val isToday = index == todayIndex && currentWeek == realWeek
+                        val isToday = index == todayIndex &&
+                            currentWeek == realWeek &&
+                            weekPhase == HuelSemester.Phase.IN_TERM
+                        val isPastDay = isWeekdayPast(
+                            week = currentWeek,
+                            weekday = index + 1,
+                            realWeek = realWeek,
+                            todayWeekday = todayWeekday,
+                            weekPhase = weekPhase,
+                        )
                         Box(
                             modifier = Modifier
                                 .width(dayColWidth)
@@ -959,10 +1000,10 @@ private fun ScheduleGrid(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = if (dayColWidth < 50.dp) 10.sp else 11.sp,
-                                    color = if (isToday) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                    color = when {
+                                        isToday -> MaterialTheme.colorScheme.primary
+                                        isPastDay -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        else -> MaterialTheme.colorScheme.onSurface
                                     },
                                     maxLines = 1,
                                 )
@@ -970,10 +1011,10 @@ private fun ScheduleGrid(
                                     date?.let { DATE_FMT.format(it) } ?: "—",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = if (dayColWidth < 50.dp) 9.sp else 10.sp,
-                                    color = if (isToday) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = when {
+                                        isToday -> MaterialTheme.colorScheme.primary
+                                        isPastDay -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
                                     },
                                     maxLines = 1,
                                 )
@@ -1082,12 +1123,50 @@ private fun ScheduleGrid(
                             }
                         }
 
-                        // 课程块：只认节次，从起始节次行的行边界起占 (Y-X+1) 行
+                        // 非本周课程（可选开启）：极轻无边框淡灰显示，不喧宾夺主
+                        ghostPlacements.forEach { placement ->
+                            val ordered = placement.ordered
+                            CourseBlock(
+                                sessions = ordered,
+                                span = placement.span,
+                                hasNote = false,
+                                onClick = { onCourseClick(ordered) },
+                                modifier = Modifier
+                                    .offset(
+                                        x = dayColWidth * (placement.day - 1),
+                                        y = ROW_HEIGHT * placement.row,
+                                    )
+                                    .size(
+                                        width = dayColWidth,
+                                        height = ROW_HEIGHT * placement.span,
+                                    )
+                                    .padding(1.dp)
+                                    .alpha(0.36f),
+                            )
+                        }
+
+                        // 本周课程块：保持原有无边框现代玻璃卡设计；已上完的课程自动暗淡
                         placements.forEach { placement ->
                             val ordered = placement.ordered
                             val hasNote = ordered.any {
                                 !notes[CourseNoteStore.keyOf(it)].isNullOrBlank()
                             }
+                            val endPeriod = axis.getOrNull(placement.row + placement.span - 1)
+                            val sessionEndMin: Int = ordered.mapNotNull { session ->
+                                session.endTime?.let { com.huelpocket.app.data.prefs.parseExamClock(it) }
+                                    ?.let { t -> t.hour * 60 + t.minute }
+                            }.maxOrNull()
+                                ?: endPeriod?.endTime
+                                ?: (23 * 60 + 59)
+                            val isPast = isCourseSessionPast(
+                                sessionWeek = currentWeek,
+                                sessionWeekday = placement.day,
+                                sessionEndMin = sessionEndMin,
+                                realWeek = realWeek,
+                                todayWeekday = todayWeekday,
+                                nowMin = nowMin,
+                                weekPhase = weekPhase,
+                            )
                             CourseBlock(
                                 sessions = ordered,
                                 span = placement.span,
@@ -1102,7 +1181,29 @@ private fun ScheduleGrid(
                                         width = dayColWidth,
                                         height = ROW_HEIGHT * placement.span,
                                     )
-                                    .padding(1.dp),
+                                    .padding(1.dp)
+                                    .then(if (isPast) Modifier.alpha(0.42f) else Modifier),
+                            )
+                        }
+
+                        // 本周考试块：无边框浅暖底 + 左侧 3dp 细竖条，已考完的考试同样自动暗淡
+                        examPlacements.forEach { (exam, day, rowAndSpan) ->
+                            val (row, span) = rowAndSpan
+                            val isPast = isExamPast(exam, today, nowMin)
+                            ExamGridBlock(
+                                exam = exam,
+                                onClick = { onExamClick(exam) },
+                                modifier = Modifier
+                                    .offset(
+                                        x = dayColWidth * (day - 1),
+                                        y = ROW_HEIGHT * row,
+                                    )
+                                    .size(
+                                        width = dayColWidth,
+                                        height = ROW_HEIGHT * span,
+                                    )
+                                    .padding(1.dp)
+                                    .then(if (isPast) Modifier.alpha(0.45f) else Modifier),
                             )
                         }
                     }
@@ -1240,6 +1341,139 @@ private fun CourseBlock(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * 周课表网格里的考试块：延续无边框现代风格，用克制的左侧 3dp 强调细竖条 + 柔和底色
+ * 在课程块中一眼辨识，点击直达考试日程面板。
+ */
+@Composable
+private fun ExamGridBlock(
+    exam: ExamItem,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val accent = MaterialTheme.colorScheme.error
+    val container = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.72f)
+    val content = MaterialTheme.colorScheme.onErrorContainer
+
+    Box(
+        modifier = modifier
+            .clip(GlassTheme.shapes.compact)
+            .background(container)
+            .clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .fillMaxHeight()
+                .padding(vertical = 5.dp)
+                .width(3.dp)
+                .clip(RoundedCornerShape(3.dp))
+                .background(accent),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 6.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column {
+                Text(
+                    text = "考试",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.sp,
+                    lineHeight = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                    maxLines = 1,
+                )
+                Text(
+                    text = exam.courseName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    lineHeight = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = content,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            val sub = exam.locationSummary().ifBlank { exam.startTime }
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.5.sp,
+                    lineHeight = 10.sp,
+                    color = content.copy(alpha = 0.82f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** 判定周课表某一天列是否已完全过去（纯函数，可单测）。 */
+internal fun isWeekdayPast(
+    week: Int,
+    weekday: Int,
+    realWeek: Int?,
+    todayWeekday: Int,
+    weekPhase: HuelSemester.Phase?,
+): Boolean {
+    if (weekPhase == HuelSemester.Phase.BEFORE_START) return false
+    if (weekPhase == HuelSemester.Phase.VACATION) return true
+    val rw = realWeek ?: return false
+    return when {
+        week < rw -> true
+        week > rw -> false
+        else -> weekday < todayWeekday
+    }
+}
+
+/**
+ * 判定周课表里的一节课是否已经上完（纯函数，可单测）：
+ * - 开学前学期永远为 false；假期中学期已全部结束为 true；
+ * - 过去周次 / 本周已过去星期 / 今天已过下课时间的课均为 true（暗淡展示）。
+ */
+internal fun isCourseSessionPast(
+    sessionWeek: Int,
+    sessionWeekday: Int,
+    sessionEndMin: Int,
+    realWeek: Int?,
+    todayWeekday: Int,
+    nowMin: Int,
+    weekPhase: HuelSemester.Phase?,
+): Boolean {
+    if (weekPhase == HuelSemester.Phase.BEFORE_START) return false
+    if (weekPhase == HuelSemester.Phase.VACATION) return true
+    val rw = realWeek ?: return false
+    return when {
+        sessionWeek < rw -> true
+        sessionWeek > rw -> false
+        sessionWeekday < todayWeekday -> true
+        sessionWeekday > todayWeekday -> false
+        else -> sessionEndMin <= nowMin
+    }
+}
+
+/** 判定一场考试是否已结束（纯函数，可单测）。 */
+internal fun isExamPast(
+    exam: ExamItem,
+    today: LocalDate,
+    nowMin: Int,
+): Boolean {
+    val date = exam.parsedDate() ?: return false
+    return when {
+        date.isBefore(today) -> true
+        date.isAfter(today) -> false
+        else -> {
+            val end = exam.parsedEndTime() ?: exam.parsedStartTime()?.plusHours(2) ?: return false
+            (end.hour * 60 + end.minute) <= nowMin
         }
     }
 }

@@ -5,8 +5,13 @@ import androidx.lifecycle.viewModelScope
 import com.huelpocket.app.core.AppError
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.core.HuelSemester
+import com.huelpocket.app.core.WeekMath
+import com.huelpocket.app.core.WeekSettings
+import com.huelpocket.app.core.WeekSource
+import com.huelpocket.app.core.WeekStartDay
 import com.huelpocket.app.core.toUserMessage
 import com.huelpocket.app.data.auth.AuthRepository
+import com.huelpocket.app.data.prefs.ExamItem
 import com.huelpocket.app.data.prefs.ScheduleOverride
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.data.repo.TodayTimetable
@@ -17,6 +22,7 @@ import com.huelpocket.app.domain.PlanSpec
 import com.huelpocket.app.domain.Semester
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.reminder.ClassReminderScheduler
+import com.huelpocket.app.reminder.ExamReminderScheduler
 import com.huelpocket.app.ui.widget.Widgets
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +71,17 @@ data class ScheduleUiState(
     // 本学期的手动调课 / 停课记录（徽标与「调课记录」弹层用）
     val overrides: List<ScheduleOverride> = emptyList(),
 
+    // 本学期的考试日程（教务同步防清空 + 手动添加）
+    val exams: List<ExamItem> = emptyList(),
+    val syncingExams: Boolean = false,
+
+    // 教务最近推荐的学期 ID（仅作「有新学期」轻量微标，绝不劫持当前学期）
+    val easRecommendedSemesterId: Int? = null,
+    // 各学期本地已缓存课程门数（学期管理面板轻量展示）
+    val semesterCourseCounts: Map<Int, Int> = emptyMap(),
+    // 是否在周课表中以淡灰显示非本周课程（默认关闭）
+    val showNonCurrentWeekCourses: Boolean = false,
+
     // 错误
     val error: String? = null,
 )
@@ -74,6 +91,7 @@ class ScheduleViewModel : ViewModel() {
     private val auth: AuthRepository = AppGraph.authRepository
     private val repo: ScheduleRepository = AppGraph.scheduleRepository
     private val uiPrefs = AppGraph.uiPrefsStore
+    private val examStore = AppGraph.examScheduleStore
     private val periodSettings = AppGraph.periodSettingsStore
 
     private val _state = MutableStateFlow(ScheduleUiState())
@@ -82,17 +100,30 @@ class ScheduleViewModel : ViewModel() {
     /** 用户正在左右切周浏览；浏览期间禁止用「今天所在周」覆盖 currentWeek */
     private var browsingWeek = false
 
-    /** 用户手动选中的学期 ID（null = 跟随数据库当前学期）；避免回前台 ON_RESUME 被冲回默认学期 */
+    /** 当前启用学期 ID（与 UiPrefsStore 全局持久化同步）；切学期即全局生效 */
     private var selectedSemesterId: Int? = null
 
     /** 上次对准的日期与开学日期：仅在跨日或用户修改开学日期时才重置 browsingWeek */
     private var lastAlignedDate: LocalDate? = null
     private var lastKnownWeekOneStart: LocalDate? = null
 
+    /** 按学期隔离的手动刷新防抖（切到另一学期刷新不再被「刚刷新过」误拦） */
+    private val lastManualRefreshBySemester = HashMap<Int, Long>()
+
     init {
         viewModelScope.launch {
             val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
             _state.update { it.copy(loggedIn = loggedIn) }
+        }
+        viewModelScope.launch {
+            uiPrefs.flow.collect { prefs ->
+                _state.update {
+                    it.copy(
+                        easRecommendedSemesterId = prefs.easRecommendedSemesterId,
+                        showNonCurrentWeekCourses = prefs.showNonCurrentWeekCourses,
+                    )
+                }
+            }
         }
     }
 
@@ -123,15 +154,23 @@ class ScheduleViewModel : ViewModel() {
     }
 
     private suspend fun loadCachedData() {
-        // 正在查看的学期即使被过滤规则排到窗口外也要带出来，否则切回去会看不到自己刚看的学期
-        val semesters = repo.semesters(includeSemesterId = selectedSemesterId)
-        val current = selectedSemesterId?.let { id -> semesters.firstOrNull { it.id == id } }
-            ?: selectedSemesterId?.let { id -> repo.semester(id) }
+        val current = selectedSemesterId?.let { id -> repo.semester(id) }
             ?: repo.currentSemester()
+        if (current != null) {
+            selectedSemesterId = current.id
+        }
+        // 正在查看的学期即使被过滤规则排到窗口外也要带出来，否则切回去会看不到自己刚看的学期
+        val semesters = repo.semesters(includeSemesterId = current?.id)
         val periods = periodSettings.periods()
+        val courseCounts = runCatching { repo.semesterCourseCounts() }.getOrDefault(emptyMap())
         val today = LocalDate.now()
-        val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
-            .weekStatus(repo, uiPrefs, today, semesterOverride = current)
+        val weekStatus = TodayTimetable.weekStatus(
+            repo = repo,
+            prefs = uiPrefs,
+            date = today,
+            semesterOverride = current,
+            examStore = examStore,
+        )
 
         val dateChanged = lastAlignedDate != null && lastAlignedDate != today
         val weekStartChanged = lastKnownWeekOneStart != null &&
@@ -142,6 +181,12 @@ class ScheduleViewModel : ViewModel() {
         lastAlignedDate = today
         lastKnownWeekOneStart = weekStatus.weekOneStart
 
+        val courses = current?.let { repo.courses(it.id) }.orEmpty()
+        val sessions = current?.let { repo.sessionsOfSemester(it.id) }.orEmpty()
+        val fetchedAt = current?.let { repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, it.id) }
+        val overrides = current?.let { repo.scheduleOverrides(it.id) }.orEmpty()
+        val exams = current?.let { examStore.bySemester(it.id) }.orEmpty()
+
         _state.update {
             val total = weekStatus.totalWeeks.coerceAtLeast(1)
             it.copy(
@@ -150,51 +195,49 @@ class ScheduleViewModel : ViewModel() {
                 periods = periods,
                 weekStatus = weekStatus,
                 realWeek = weekStatus.displayWeek,
-                totalWeeks = weekStatus.totalWeeks,
+                totalWeeks = total,
                 // 用户正在切周浏览时不要覆盖浏览位置；仅跨日或改开学日期才重置到今天所在周
                 currentWeek = if (browsingWeek) {
                     it.currentWeek.coerceIn(1, total)
                 } else {
                     weekStatus.displayWeek ?: 1
                 },
+                courses = courses,
+                sessions = sessions,
+                dataFetchedAt = fetchedAt,
+                overrides = overrides,
+                exams = exams,
+                semesterCourseCounts = courseCounts,
                 loading = false,
             )
         }
-
-        current?.let { semester ->
-            val courses = repo.courses(semester.id)
-            val sessions = repo.sessionsOfSemester(semester.id)
-            val fetchedAt = repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, semester.id)
-            val overrides = repo.scheduleOverrides(semester.id)
-
-            _state.update {
-                it.copy(
-                    courses = courses,
-                    sessions = sessions,
-                    dataFetchedAt = fetchedAt,
-                    overrides = overrides,
-                )
-            }
-        }
     }
 
-    private suspend fun refreshInBackground(retried: Boolean = false) {
+    private suspend fun refreshInBackground(
+        retried: Boolean = false,
+        targetSemesterIdOverride: Int? = null,
+    ) {
         _state.update { it.copy(refreshing = true) }
         try {
             repo.refreshSemesters()
 
-            // 优先刷新**当前选中/当前学期**：用户切到旧学期或刚重登后，若只刷新数据库
-            // 当前学期，选中学期就永远拿不到新数据（“重新同步了但课表还是没变”）。
-            val target = selectedSemesterId?.let { id -> repo.semester(id) } ?: repo.currentSemester()
+            // 优先使用显式目标或经校历防劫持保护后的全局启用学期；绝不被内存旧值或教务未来空学期覆盖
+            val desiredId = targetSemesterIdOverride ?: uiPrefs.activeSemesterId() ?: selectedSemesterId
+            val target = desiredId?.let { id -> repo.semester(id) } ?: repo.currentSemester()
+            if (target != null) {
+                selectedSemesterId = target.id
+            }
             target?.let { semester ->
                 repo.refreshCourseTable(semester.id)
+                // 同步拉取该学期考试安排（失败静默，且内置防清空保护）
+                runBestEffort { repo.refreshExams(semester.id) }
                 // 重算周次 + UI（学期可能刚变，开学日期/总周数也要跟着更新）
                 loadCachedData()
-                // 课表同步成功后立刻刷新桌面小组件，不等 30 分钟周期；
-                // 上课提醒依赖课表内容，同一处一并重排闹钟（失败静默，不影响课表刷新主链路）
+                // 课表与考试同步成功后立刻刷新桌面小组件与全部提醒
                 AppGraph.appContextOrNull()?.let { ctx ->
                     runBestEffort { Widgets.refreshAll(ctx) }
                     runBestEffort { ClassReminderScheduler.reschedule(ctx) }
+                    runBestEffort { ExamReminderScheduler.reschedule(ctx) }
                 }
             }
 
@@ -205,7 +248,7 @@ class ScheduleViewModel : ViewModel() {
             if (!retried && isSessionExpired(e)) {
                 if (silentRelogin()) {
                     android.util.Log.i(TAG, "教务会话失效，已静默重登；重试课表刷新")
-                    refreshInBackground(retried = true)
+                    refreshInBackground(retried = true, targetSemesterIdOverride = targetSemesterIdOverride)
                     return
                 }
 
@@ -261,11 +304,8 @@ class ScheduleViewModel : ViewModel() {
         }
     }
 
-    /** P2-2：手动刷新频控（30 秒最小间隔，防连续下拉打接口） */
-    private var lastManualRefreshAt = 0L
-
     /**
-     * 手动刷新
+     * 手动刷新（按当前学期独立 30 秒防抖，切换学期后可立即同步，不再被「刚刷新过」误拦）
      */
     fun refresh() {
         viewModelScope.launch {
@@ -274,48 +314,146 @@ class ScheduleViewModel : ViewModel() {
                 _state.update { it.copy(loggedIn = false, error = "请先登录") }
                 return@launch
             }
+            val semId = selectedSemesterId ?: _state.value.currentSemester?.id ?: 0
             val now = System.currentTimeMillis()
-            if (now - lastManualRefreshAt < 30_000L) {
+            val prevAt = lastManualRefreshBySemester[semId] ?: 0L
+            if (now - prevAt < 30_000L) {
                 _state.update { it.copy(cacheNotice = "刚刷新过，稍后再试") }
                 return@launch
             }
-            lastManualRefreshAt = now
-            refreshInBackground()
+            lastManualRefreshBySemester[semId] = now
+            refreshInBackground(targetSemesterIdOverride = semId.takeIf { it != 0 })
         }
     }
 
     /**
-     * 切换学期。
+     * 切换当前启用学期（全局持久化生效：日视图 / 周视图 / 桌面小组件 / 提醒统一切换）。
      *
-     * 体检 #2：不能只换 courses/sessions —— weekStatus/realWeek/currentWeek 也必须
-     * 按新学期重算（原实现周次还是数据库当前学期的，翻旧学期时日期全错）。
+     * 若目标学期本地尚无课表缓存且已登录，自动静默拉取（不消耗/不受其他学期 30 秒防抖限制）。
      */
     fun selectSemester(semester: Semester) {
         selectedSemesterId = semester.id
         viewModelScope.launch {
-            _state.update { it.copy(currentSemester = semester, loading = true) }
-            val courses = repo.courses(semester.id)
-            val sessions = repo.sessionsOfSemester(semester.id)
-            val fetchedAt = repo.lastFetchedAt(ScheduleRepository.SOURCE_EAS, semester.id)
-            val overrides = repo.scheduleOverrides(semester.id)
-            // 与 loadCachedData 同口径，只是目标学期换成用户选中的
-            val today = LocalDate.now()
-            val weekStatus = TodayTimetable.weekStatus(repo, uiPrefs, today, semester)
-            browsingWeek = false // 旧学期的浏览位置没有意义，对准新学期今天所在周
-            lastAlignedDate = today
-            lastKnownWeekOneStart = weekStatus.weekOneStart
-            _state.update {
-                it.copy(
-                    courses = courses,
-                    sessions = sessions,
-                    dataFetchedAt = fetchedAt,
-                    overrides = overrides,
-                    weekStatus = weekStatus,
-                    realWeek = weekStatus.displayWeek,
-                    totalWeeks = weekStatus.totalWeeks,
-                    currentWeek = weekStatus.displayWeek ?: 1,
-                    loading = false,
-                )
+            _state.update { it.copy(currentSemester = semester, loading = true, cacheNotice = null) }
+            repo.setActiveSemester(semester.id)
+            browsingWeek = false
+            loadCachedData()
+            AppGraph.appContextOrNull()?.let { ctx ->
+                runBestEffort { Widgets.refreshAll(ctx) }
+                runBestEffort { ClassReminderScheduler.reschedule(ctx) }
+                runBestEffort { ExamReminderScheduler.reschedule(ctx) }
+            }
+            val hasLocal = repo.hasCourseData(semester.id)
+            val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
+            if (!hasLocal && loggedIn) {
+                refreshInBackground(targetSemesterIdOverride = semester.id)
+            }
+        }
+    }
+
+    /** 快捷校准当前启用学期的第 1 周周一（学期管理面板内一步完成） */
+    fun setCurrentSemesterWeekOneStart(date: LocalDate) {
+        val semester = _state.value.currentSemester ?: return
+        viewModelScope.launch {
+            val monday = WeekMath.startOfWeek(date, WeekStartDay.MONDAY)
+            uiPrefs.saveWeekSettings(
+                semester.id,
+                WeekSettings(
+                    weekOneStart = monday,
+                    startDay = WeekStartDay.MONDAY,
+                    totalWeeks = _state.value.totalWeeks,
+                    confirmed = true,
+                    source = WeekSource.USER,
+                ),
+            )
+            browsingWeek = false
+            syncAfterWrite()
+        }
+    }
+
+    fun setShowNonCurrentWeekCourses(enabled: Boolean) {
+        viewModelScope.launch {
+            uiPrefs.setShowNonCurrentWeekCourses(enabled)
+        }
+    }
+
+    // ── 考试日程（教务同步 + 手动双通道） ───────────────────────────────
+
+    fun syncExams(onResult: ((String) -> Unit)? = null) {
+        val semester = _state.value.currentSemester ?: return
+        viewModelScope.launch {
+            val loggedIn = withContext(Dispatchers.IO) { auth.isLoggedIn() }
+            if (!loggedIn) {
+                onResult?.invoke("请先登录教务后再同步考试")
+                return@launch
+            }
+            _state.update { it.copy(syncingExams = true) }
+            val msg = try {
+                val count = repo.refreshExams(semester.id)
+                loadCachedData()
+                AppGraph.appContextOrNull()?.let { ctx ->
+                    runBestEffort { ExamReminderScheduler.reschedule(ctx) }
+                }
+                if (count > 0) {
+                    "已同步 $count 场教务考试"
+                } else if (_state.value.exams.isNotEmpty()) {
+                    "当前教务系统暂无本学期考试安排（已保留本地记录）"
+                } else {
+                    "当前教务系统暂无本学期考试安排"
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (isSessionExpired(e) && silentRelogin()) {
+                    runCatching {
+                        val count = repo.refreshExams(semester.id)
+                        loadCachedData()
+                        AppGraph.appContextOrNull()?.let { ctx ->
+                            runBestEffort { ExamReminderScheduler.reschedule(ctx) }
+                        }
+                        if (count > 0) {
+                            "已同步 $count 场教务考试"
+                        } else if (_state.value.exams.isNotEmpty()) {
+                            "当前教务系统暂无本学期考试安排（已保留本地记录）"
+                        } else {
+                            "当前教务系统暂无本学期考试安排"
+                        }
+                    }.getOrElse { err -> "同步失败：${err.toUserMessage()}" }
+                } else {
+                    "同步失败：${e.toUserMessage()}"
+                }
+            }
+            _state.update { it.copy(syncingExams = false) }
+            onResult?.invoke(msg)
+        }
+    }
+
+    fun saveExam(item: ExamItem) {
+        viewModelScope.launch {
+            examStore.upsert(item.copy(updatedAt = System.currentTimeMillis()))
+            loadCachedData()
+            AppGraph.appContextOrNull()?.let { ctx ->
+                runBestEffort { ExamReminderScheduler.reschedule(ctx) }
+            }
+        }
+    }
+
+    fun deleteExam(id: String) {
+        viewModelScope.launch {
+            examStore.deleteById(id)
+            loadCachedData()
+            AppGraph.appContextOrNull()?.let { ctx ->
+                runBestEffort { ExamReminderScheduler.reschedule(ctx) }
+            }
+        }
+    }
+
+    fun toggleExamRemind(id: String, enabled: Boolean) {
+        viewModelScope.launch {
+            examStore.setRemindEnabled(id, enabled)
+            loadCachedData()
+            AppGraph.appContextOrNull()?.let { ctx ->
+                runBestEffort { ExamReminderScheduler.reschedule(ctx) }
             }
         }
     }
@@ -440,6 +578,7 @@ class ScheduleViewModel : ViewModel() {
         AppGraph.appContextOrNull()?.let { ctx ->
             runBestEffort { Widgets.refreshAll(ctx) }
             runBestEffort { ClassReminderScheduler.reschedule(ctx) }
+            runBestEffort { ExamReminderScheduler.reschedule(ctx) }
         }
     }
 

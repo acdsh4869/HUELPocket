@@ -11,6 +11,7 @@ import com.huelpocket.app.data.eas.ZhengFangEasClient
 // HUEL 版本：校园卡功能已隐藏
 import com.huelpocket.app.data.prefs.CardBalanceStore
 import com.huelpocket.app.data.prefs.CourseNoteStore
+import com.huelpocket.app.data.prefs.ExamScheduleStore
 import com.huelpocket.app.data.prefs.FocusPrefsStore
 import com.huelpocket.app.data.prefs.PeriodSettingsStore
 import com.huelpocket.app.data.prefs.PromptPlanStore
@@ -99,6 +100,9 @@ object AppGraph {
      * 用户的手动调整全部留在这一层，所以重同步后照样完好。
      */
     val scheduleOverrideStore: ScheduleOverrideStore by lazy { ScheduleOverrideStore(appContext) }
+
+    /** 考试日程双通道本地仓库（教务自动同步防清空 + 手动新增/编辑，零 Room 变更） */
+    val examScheduleStore: ExamScheduleStore by lazy { ExamScheduleStore(appContext, json) }
 
     /**
      * 校园卡余额的本地缓存。
@@ -200,6 +204,8 @@ object AppGraph {
             auth = authRepository,
             periodSettings = periodSettingsStore,
             scheduleOverrideStore = scheduleOverrideStore,
+            uiPrefsStore = uiPrefsStore,
+            examScheduleStore = examScheduleStore,
         )
     }
 

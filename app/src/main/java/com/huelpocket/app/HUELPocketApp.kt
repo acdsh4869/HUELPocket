@@ -5,6 +5,7 @@ import android.app.Application
 import android.os.Bundle
 import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.reminder.ClassReminderScheduler
+import com.huelpocket.app.reminder.ExamReminderScheduler
 import com.huelpocket.app.reminder.LaundryReminderScheduler
 import com.huelpocket.app.reminder.ReminderNotifications
 import java.util.concurrent.atomic.AtomicInteger
@@ -62,6 +63,7 @@ class HUELPocketApp : Application() {
             runCatching { AppGraph.promptEngine.restore(canStartForeground = canStartFgs) }
             // 闹钟可能在上个进程里被系统清掉（更新/重启/被杀）：启动时按 DataStore 里的状态重排
             runCatching { ClassReminderScheduler.reschedule(this@HUELPocketApp) }
+            runCatching { ExamReminderScheduler.reschedule(this@HUELPocketApp) }
             runCatching { LaundryReminderScheduler.restoreOrPrune(this@HUELPocketApp) }
         }
     }

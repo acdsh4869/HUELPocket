@@ -101,10 +101,22 @@ object LaundryReminderScheduler {
         synchronized(autoWashLock) {
             cancelAutoWashAlarm(appContext)
             val batch = LaundryTimerLogic.planNextAutoWashReminder(autoWashItems(appContext), nowMillis)
-                ?: return
+            if (batch == null) {
+                ReminderNotifications.cancelLaundryLiveCountdown(appContext)
+                return
+            }
             val (title, body) = LaundryTimerLogic.formatAutoWashNotification(batch.items)
             val pi = autoWashRequest(appContext, batch.triggerAtMillis, title, body)
             ReminderNotifications.scheduleAlarmSafely(appContext, batch.triggerAtMillis, pi)
+            val first = batch.items.firstOrNull()
+            if (first != null) {
+                ReminderNotifications.postLaundryLiveCountdown(
+                    context = appContext,
+                    machineName = first.machineName,
+                    mode = first.mode,
+                    endAtEpochMillis = batch.triggerAtMillis,
+                )
+            }
         }
     }
 

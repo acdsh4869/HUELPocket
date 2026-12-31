@@ -51,8 +51,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.huelpocket.app.core.AppGraph
+import com.huelpocket.app.data.prefs.ExamItem
 import com.huelpocket.app.data.prefs.HomeModule
 import com.huelpocket.app.data.prefs.UiPrefs
+import com.huelpocket.app.data.prefs.daysUntilExam
 import com.huelpocket.app.focus.PromptOwner
 import com.huelpocket.app.focus.StartResult
 import com.huelpocket.app.ui.components.GlassCard
@@ -81,6 +83,8 @@ fun TodayScreen(
     onOpenStudyBoard: () -> Unit = {},
     /** 打开「首页布局」弹窗；为 null 时不显示相关入口（旧调用方无需改动） */
     onOpenHomeLayout: (() -> Unit)? = null,
+    /** 打开「考试日程」面板；为 null 时隐藏全部入口 */
+    onOpenExams: (() -> Unit)? = null,
     vm: TodayViewModel = viewModel(),
     timelineVm: TodayTimelineViewModel = viewModel(),
     boardVm: StudyBoardViewModel = viewModel(),
@@ -152,12 +156,15 @@ fun TodayScreen(
     }
     val conditionalOnly = remember(renderable) {
         renderable.isNotEmpty() && renderable.all {
-            it == HomeModule.CUSTOM_SCHEDULE || it == HomeModule.LAUNDRY_TIMER
+            it == HomeModule.CUSTOM_SCHEDULE ||
+                it == HomeModule.LAUNDRY_TIMER ||
+                it == HomeModule.UPCOMING_EXAMS
         }
     }
     val showConditionalHint = conditionalOnly && timeline.loaded &&
         !(renderable.contains(HomeModule.CUSTOM_SCHEDULE) && timeline.customEntries.isNotEmpty()) &&
-        !(renderable.contains(HomeModule.LAUNDRY_TIMER) && laundryHasContent)
+        !(renderable.contains(HomeModule.LAUNDRY_TIMER) && laundryHasContent) &&
+        !(renderable.contains(HomeModule.UPCOMING_EXAMS) && timeline.upcomingExams.isNotEmpty())
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -180,12 +187,16 @@ fun TodayScreen(
                 NextCourseHeroCard(
                     entries = timeline.entries,
                     nowMin = timeline.nowMin,
-                    courseCount = timeline.courseCount,
+                    courseCount = timeline.courseCount + timeline.todayExamCount,
                     tomorrowFirstCourse = timeline.tomorrowFirstCourse,
                     tomorrowCourseCount = timeline.tomorrowCourseCount,
                     loggedIn = state.loggedIn,
                     onCourseClick = { entry ->
-                        selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                        if (entry.isExam) {
+                            onOpenExams?.invoke()
+                        } else {
+                            selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                        }
                     },
                 )
             }
@@ -240,13 +251,17 @@ fun TodayScreen(
                         onClick = onOpenStudyBoard,
                     )
 
-                    // 今天的时间轴：上课 / 已完成的专注
+                    // 今日安排时间轴：上课 / 考试 / 已完成的专注
                     HomeModule.TODAY_TIMELINE -> TodayTimelineCard(
                         state = timeline,
                         onOpenSchedule = null,
                         notes = courseNotes,
                         onCourseClick = { entry ->
-                            selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                            if (entry.isExam) {
+                                onOpenExams?.invoke()
+                            } else {
+                                selectedCourse = CourseDetailTarget.fromTimelineEntry(entry)
+                            }
                         },
                     )
 
@@ -258,6 +273,13 @@ fun TodayScreen(
 
                     // 洗衣倒计时：纯全自动，没在洗衣服时完全不占位
                     HomeModule.LAUNDRY_TIMER -> LaundryTimerCard()
+
+                    // 近期考试倒计时：有即将到来的考试时自动浮现，无考试完全不占位
+                    HomeModule.UPCOMING_EXAMS -> UpcomingExamsCard(
+                        exams = timeline.upcomingExams,
+                        today = today,
+                        onOpenAll = onOpenExams,
+                    )
                 }
             }
         }
@@ -316,20 +338,21 @@ internal fun finishedHeroCopy(
     tomorrowCourseCount: Int,
 ): FinishedHeroCopy {
     val hasTodayCourses = todayCourseCount > 0
-    val title = if (hasTodayCourses) "今日课程已结束" else "今日无课"
+    val title = if (hasTodayCourses) "今日安排已结束" else "今日无安排"
     val pill = when {
-        tomorrowFirstCourse != null && tomorrowCourseCount > 0 -> "明日 $tomorrowCourseCount 节"
-        tomorrowFirstCourse != null -> "明日有课"
-        hasTodayCourses -> "明日无课"
-        else -> "今日无课"
+        tomorrowFirstCourse != null && tomorrowCourseCount > 0 -> "明日 $tomorrowCourseCount 项"
+        tomorrowFirstCourse != null -> "明日有安排"
+        hasTodayCourses -> "明日无安排"
+        else -> "今日无安排"
     }
     val meta = if (tomorrowFirstCourse != null) {
-        "明天第一节 ${TodayTimeline.clock(tomorrowFirstCourse.startMin)} · ${tomorrowFirstCourse.title}"
+        val label = if (tomorrowFirstCourse.isExam) "明天考试" else "明天首项"
+        "$label ${TodayTimeline.clock(tomorrowFirstCourse.startMin)} · ${tomorrowFirstCourse.title}"
     } else {
-        "明天无课，好好休息"
+        "明天无安排，好好休息"
     }
     return FinishedHeroCopy(
-        tag = "今日课程",
+        tag = "今日安排",
         pill = pill,
         title = title,
         meta = meta,
@@ -465,17 +488,118 @@ private fun NextCourseHeroCard(
     }
 
     CourseHeroCardLayout(
-        tag = if (isOngoing) "正在上课" else "下一节课",
-        pill = if (isOngoing) {
-            "还有 ${TodayTimeline.duration(remainMin)}下课"
-        } else {
-            "${TodayTimeline.duration(waitMin)}后上课"
+        tag = when {
+            target.isExam && isOngoing -> "正在考试"
+            target.isExam -> "下一场考试"
+            isOngoing -> "正在上课"
+            else -> "下一项安排"
+        },
+        pill = when {
+            target.isExam && isOngoing -> "还有 ${TodayTimeline.duration(remainMin)}结束"
+            target.isExam -> "${TodayTimeline.duration(waitMin)}后开考"
+            isOngoing -> "还有 ${TodayTimeline.duration(remainMin)}下课"
+            else -> "${TodayTimeline.duration(waitMin)}后开始"
         },
         title = target.title,
         meta = metaLine,
         progress = progress,
         onClick = { onCourseClick(target) },
     )
+}
+
+/**
+ * 首页极简「近期考试」倒计时卡片（最多展示最近 2 场，无考试时完全隐藏不占位）。
+ */
+@Composable
+private fun UpcomingExamsCard(
+    exams: List<ExamItem>,
+    today: java.time.LocalDate,
+    onOpenAll: (() -> Unit)?,
+) {
+    if (exams.isEmpty()) return
+    val topExams = remember(exams) { exams.take(2) }
+    GlassCard(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = onOpenAll,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(UiTokens.Spacing.Lg),
+            verticalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Sm),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "近期考试",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (onOpenAll != null) {
+                    Text(
+                        text = if (exams.size > 2) "全部 ${exams.size} 场 ›" else "管理 ›",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            topExams.forEachIndexed { idx, exam ->
+                if (idx > 0) {
+                    androidx.compose.material3.HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    )
+                }
+                val diff = daysUntilExam(exam, today) ?: 0L
+                val countdown = when {
+                    diff <= 0L -> "今天"
+                    diff == 1L -> "明天"
+                    else -> "${diff}天"
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Md),
+                ) {
+                    Text(
+                        text = countdown,
+                        style = MaterialTheme.typography.labelLarge.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 1,
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = exam.courseName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val meta = buildList {
+                            val shortDate = exam.examDate.removePrefix("${today.year}-")
+                            add("$shortDate ${exam.startTime}-${exam.endTime}")
+                            exam.locationSummary().takeIf { it.isNotBlank() }?.let(::add)
+                        }.joinToString(" · ")
+                        Text(
+                            text = meta,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**

@@ -57,6 +57,7 @@ import com.huelpocket.app.core.AppGraph
 import com.huelpocket.app.ui.components.GlassCard
 import com.huelpocket.app.core.ScheduleText
 import com.huelpocket.app.data.prefs.CourseNoteStore
+import com.huelpocket.app.data.prefs.ExamItem
 import com.huelpocket.app.data.repo.ScheduleRepository
 import com.huelpocket.app.domain.FocusStats
 import com.huelpocket.app.domain.Phase
@@ -101,8 +102,11 @@ data class TodayTimelineUi(
     val loaded: Boolean = false,
     /** 当前是学期第几周（拿不到就是 null） */
     val week: Int? = null,
-    /** 当前教学周状态文案：第 X 周 / 距开学还有 X 天 / 假期中 */
+    /** 当前教学周完整描述：第 X 周 / 距开学 X 天 / 假期中（供副标题行展示） */
     val weekLabel: String = "",
+    /** 顶栏右侧胶囊专用短标签：第 X 周 / 未开学 / 假期中（永不挤压左侧日期） */
+    val weekPillLabel: String = "",
+    val weekPhase: com.huelpocket.app.core.HuelSemester.Phase = com.huelpocket.app.core.HuelSemester.Phase.UNKNOWN,
     val dateText: String = "",
     val entries: List<TimelineEntry> = emptyList(),
     /** 现在时刻（当天第几分钟），用来画"现在"那条线、并高亮进行中的一段 */
@@ -120,6 +124,10 @@ data class TodayTimelineUi(
     val tomorrowCourseCount: Int = 0,
     /** 今天**自己加的**日程（课表里的自定义日程），单独列一张卡，不和教务课程混在一起 */
     val customEntries: List<TimelineEntry> = emptyList(),
+    /** 本学期近期即将到来的考试（含今天，供首页「近期考试」倒计时卡展示） */
+    val upcomingExams: List<ExamItem> = emptyList(),
+    /** 今天的考试场数 */
+    val todayExamCount: Int = 0,
 )
 
 class TodayTimelineViewModel : ViewModel() {
@@ -191,9 +199,21 @@ class TodayTimelineViewModel : ViewModel() {
             .groupBy { it.contextRef }
             .mapValues { (_, list) -> list.sumOf { it.actualSeconds } }
 
-        val courseEntries = sessions
-            .mapNotNull { session -> courseEntry(session, periods, session.semesterId, focusByRef) }
-            .sortedBy { it.startMin }
+        val activeSemesterId = runCatchingCancellable(null as Int?) {
+            scheduleRepo.currentSemester()?.id
+        }
+        val upcomingExams = runCatchingCancellable(emptyList<ExamItem>()) {
+            AppGraph.examScheduleStore.upcoming(activeSemesterId, today)
+        }
+        val todayIso = today.toString()
+        val todayExamEntries = upcomingExams
+            .filter { it.examDate == todayIso }
+            .mapNotNull(::examEntry)
+
+        val courseEntries = (
+            sessions.mapNotNull { session -> courseEntry(session, periods, session.semesterId, focusByRef) } +
+                todayExamEntries
+            ).sortedBy { it.startMin }
         cachedCourses = courseEntries
         val customEntries = sessions
             .filter { it.source == ScheduleRepository.SOURCE_CUSTOM }
@@ -205,28 +225,33 @@ class TodayTimelineViewModel : ViewModel() {
             .filter { it.endMin > it.startMin }
             .sortedBy { it.startMin }
 
-        // 明天的课概览：只给"明天第一节"与"明天 N 节"两个结构化字段，
-        // 文案由顶栏 hero 卡片统一生成（时间轴卡里不再重复预览明天）
-        val tomorrowEntries = runCatchingCancellable(emptyList<TimelineEntry>()) {
-            com.huelpocket.app.data.repo.TodayTimetable
-                .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today.plusDays(1))
-                .mapNotNull { courseEntry(it, periods, null, emptyMap()) }
-                .sortedBy { it.startMin }
-        }
+        val tomorrowIso = today.plusDays(1).toString()
+        val tomorrowExamEntries = upcomingExams
+            .filter { it.examDate == tomorrowIso }
+            .mapNotNull(::examEntry)
+        val tomorrowEntries = (
+            runCatchingCancellable(emptyList<TimelineEntry>()) {
+                com.huelpocket.app.data.repo.TodayTimetable
+                    .sessionsOn(scheduleRepo, AppGraph.uiPrefsStore, today.plusDays(1))
+                    .mapNotNull { courseEntry(it, periods, null, emptyMap()) }
+            } + tomorrowExamEntries
+            ).sortedBy { it.startMin }
 
         val weekStatus = com.huelpocket.app.data.repo.TodayTimetable
-            .weekStatus(scheduleRepo, AppGraph.uiPrefsStore, today)
+            .weekStatus(
+                repo = scheduleRepo,
+                prefs = AppGraph.uiPrefsStore,
+                date = today,
+                examStore = AppGraph.examScheduleStore,
+            )
         currentCoroutineContext().ensureActive()
         _state.value = TodayTimelineUi(
             loaded = true,
             week = weekStatus.displayWeek,
             weekLabel = weekStatus.label,
+            weekPillLabel = weekStatus.pillLabel,
+            weekPhase = weekStatus.phase,
             dateText = DATE_FMT.format(today),
-            // 只画**真实发生的事**：课 / 自己加的日程 / 已完成的专注。
-            //
-            // 课与课之间的"空档"不再画（用户明确说「空档 30 分钟 / 可以塞一个专注」这类
-            // 提示是噪音，今天页只该显示课和日程）。空档本身仍在 TodayTimeline.build 里算、
-            // 也仍有单测 —— 以后要做"课间可用时间"直接取用即可，这里只是不渲染。
             entries = TodayTimeline.build(courseEntries, focusEntries)
                 .filter { it.kind != TimelineKind.GAP },
             nowMin = nowMin,
@@ -237,6 +262,26 @@ class TodayTimelineViewModel : ViewModel() {
             tomorrowFirstCourse = tomorrowEntries.firstOrNull(),
             tomorrowCourseCount = tomorrowEntries.size,
             customEntries = customEntries,
+            upcomingExams = upcomingExams,
+            todayExamCount = todayExamEntries.size,
+        )
+    }
+
+    private fun examEntry(exam: ExamItem): TimelineEntry? {
+        val start = exam.parsedStartTime() ?: return null
+        val end = exam.parsedEndTime() ?: start.plusHours(2)
+        val startMin = start.hour * 60 + start.minute
+        val endMin = (end.hour * 60 + end.minute).coerceAtLeast(startMin + 30)
+        val loc = exam.locationSummary()
+        return TimelineEntry(
+            kind = TimelineKind.COURSE,
+            startMin = startMin,
+            endMin = endMin,
+            title = exam.courseName,
+            subtitle = if (loc.isNotBlank()) "考试 · $loc" else "考试",
+            fullRoom = loc.takeIf { it.isNotBlank() },
+            timeDetail = "考试 · ${exam.startTime}-${exam.endTime}",
+            isExam = true,
         )
     }
 
@@ -352,6 +397,7 @@ fun TodayTimelineCard(
             val finishedCourseCount = remember(state.entries, state.nowMin) {
                 state.entries.count { it.kind == TimelineKind.COURSE && it.endMin <= state.nowMin }
             }
+            val totalScheduleCount = state.courseCount + state.todayExamCount
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     Icons.Filled.CalendarMonth,
@@ -361,16 +407,16 @@ fun TodayTimelineCard(
                 )
                 Spacer(Modifier.width(UiTokens.Spacing.Sm))
                 Text(
-                    text = "今天的时间轴",
+                    text = "今日安排",
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     softWrap = false,
                 )
                 Spacer(Modifier.weight(1f))
                 if (onOpenSchedule != null) {
-                    if (state.courseCount > 0) {
+                    if (totalScheduleCount > 0) {
                         Text(
-                            text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                            text = "$finishedCourseCount / $totalScheduleCount 已结束",
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -394,9 +440,9 @@ fun TodayTimelineCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(UiTokens.Spacing.Xs),
                     ) {
-                        if (state.courseCount > 0) {
+                        if (totalScheduleCount > 0) {
                             Text(
-                                text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                                text = "$finishedCourseCount / $totalScheduleCount 已结束",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -531,7 +577,7 @@ private fun FullTimelineSheet(
             )
             Spacer(Modifier.width(UiTokens.Spacing.Sm))
             Text(
-                text = "今天的时间轴",
+                text = "今日安排",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 maxLines = 1,
@@ -548,9 +594,10 @@ private fun FullTimelineSheet(
                         softWrap = false,
                     )
                 }
-                if (state.courseCount > 0) {
+                val totalSheetCount = state.courseCount + state.todayExamCount
+                if (totalSheetCount > 0) {
                     Text(
-                        text = "$finishedCourseCount / ${state.courseCount} 已结束",
+                        text = "$finishedCourseCount / $totalSheetCount 已结束",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,

@@ -2,6 +2,7 @@ package com.huelpocket.app.ui.schedule
 
 import com.huelpocket.app.core.WeekMath
 import com.huelpocket.app.core.WeekStartDay
+import com.huelpocket.app.data.prefs.ExamItem
 import com.huelpocket.app.domain.Period
 import com.huelpocket.app.domain.Session
 import com.huelpocket.app.domain.Semester
@@ -40,15 +41,16 @@ object CourseIcsExporter {
     private val ICS_DATE_TIME = DateTimeFormatter.ofPattern("yyyyMMdd'T'HHmmss")
     private val CN_ZONE = ZoneId.of("Asia/Shanghai")
 
-    /** 生成并在 Dispatchers.IO 写入 cacheDir/exports，返回文件与跳过条数 */
+    /** 生成并在 Dispatchers.IO 写入 cacheDir/exports，返回文件与跳过条数（含本学期考试） */
     suspend fun write(
         context: android.content.Context,
         semester: Semester,
         sessions: List<Session>,
         periods: List<Period>,
         weekOneStart: LocalDate?,
+        exams: List<ExamItem> = emptyList(),
     ): ExportResult = withContext(Dispatchers.IO) {
-        val built = build(semester, sessions, periods, weekOneStart)
+        val built = build(semester, sessions, periods, weekOneStart, exams)
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val fileName = "课程表_${safeFileName(semesterName(semester))}_" +
             LocalDate.now().format(ICS_DATE) + ".ics"
@@ -63,6 +65,7 @@ object CourseIcsExporter {
         sessions: List<Session>,
         periods: List<Period>,
         weekOneStart: LocalDate?,
+        exams: List<ExamItem> = emptyList(),
     ): Built {
         var skipped = 0
         val periodByIndex = periods.associateBy { it.indexNo }
@@ -106,6 +109,36 @@ object CourseIcsExporter {
             lines += "DESCRIPTION:" + escape(descriptionOf(session))
             lines += "END:VEVENT"
         }
+
+        exams.sortedWith(compareBy({ it.examDate }, { it.startTime }, { it.courseName }))
+            .forEach { exam ->
+                val date = exam.parsedDate()
+                val startT = exam.parsedStartTime()
+                val endT = exam.parsedEndTime() ?: startT?.plusHours(2)
+                if (date == null || startT == null || endT == null) {
+                    skipped += 1
+                    return@forEach
+                }
+                val start = LocalDateTime.of(date, startT)
+                val end = LocalDateTime.of(date, endT)
+                val dtStamp = LocalDateTime.now(CN_ZONE).format(ICS_DATE_TIME)
+                lines += "BEGIN:VEVENT"
+                lines += "UID:huelpocket-exam-" + exam.id + "@//huelpocket.app/"
+                lines += "DTSTAMP:" + dtStamp
+                lines += "DTSTART;TZID=Asia/Shanghai:" + start.format(ICS_DATE_TIME)
+                lines += "DTEND;TZID=Asia/Shanghai:" + end.format(ICS_DATE_TIME)
+                lines += "SUMMARY:" + escape("[考试] " + exam.courseName)
+                exam.locationSummary().takeIf { it.isNotBlank() }?.let {
+                    lines += "LOCATION:" + escape(it)
+                }
+                val desc = buildString {
+                    append("考试安排")
+                    if (exam.formattedSeat().isNotBlank()) append("；座位：${exam.formattedSeat()}")
+                    append(if (exam.source == ExamItem.SOURCE_EAS) "；教务同步" else "；手动添加")
+                }
+                lines += "DESCRIPTION:" + escape(desc)
+                lines += "END:VEVENT"
+            }
 
         lines += "END:VCALENDAR"
         // RFC 5545 §3.1：单行不得超过 75 字节（UTF-8 计），超长折行（续行以单个空格开头）。

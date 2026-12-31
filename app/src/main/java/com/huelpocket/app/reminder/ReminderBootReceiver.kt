@@ -38,6 +38,7 @@ class ReminderBootReceiver : BroadcastReceiver() {
                 withTimeout(RECEIVER_TIMEOUT_MS) {
                     // 各自独立容错：其中一个失败不拖垮另一个，超时取消则立刻收敛退出
                     runStep("class_reminder") { ClassReminderScheduler.reschedule(appContext) }
+                    runStep("exam_reminder") { ExamReminderScheduler.reschedule(appContext) }
                     runStep("laundry_reminder") { LaundryReminderScheduler.restoreOrPrune(appContext) }
                     runStep("widgets") { Widgets.refreshAll(appContext) }
                 }

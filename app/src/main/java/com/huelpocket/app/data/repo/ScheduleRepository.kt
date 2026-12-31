@@ -13,9 +13,13 @@ import com.huelpocket.app.data.db.PeriodEntity
 import com.huelpocket.app.data.db.SemesterEntity
 import com.huelpocket.app.data.db.RoomOccupancyEntity
 import com.huelpocket.app.data.db.TimetableSyncEntity
+import com.huelpocket.app.data.prefs.ExamItem
+import com.huelpocket.app.data.prefs.ExamScheduleStore
 import com.huelpocket.app.data.prefs.ScheduleOverride
 import com.huelpocket.app.data.prefs.ScheduleOverrideScope
 import com.huelpocket.app.data.prefs.ScheduleOverrideStore
+import com.huelpocket.app.data.prefs.UiPrefsStore
+import com.huelpocket.app.data.prefs.parseZhengFangExamTime
 import com.huelpocket.app.domain.RoomOccupation
 import com.huelpocket.app.data.eas.ZhengFangEasClient
 import com.huelpocket.app.domain.Course
@@ -46,66 +50,160 @@ class ScheduleRepository(
     private val periodSettings: com.huelpocket.app.data.prefs.PeriodSettingsStore,
     /** 本地调课覆盖层（临时加课 / 调课 / 停课 + 长期调整）；null = 未挂载（旧调用方 / 单测） */
     private val scheduleOverrideStore: ScheduleOverrideStore? = null,
+    /** 全局偏好仓库（持久化当前启用学期与教务新学期推荐提示）；null = 旧单测调用方 */
+    private val uiPrefsStore: UiPrefsStore? = null,
+    /** 考试日程本地仓库（教务同步防清空 + 手动添加）；null = 旧单测调用方 */
+    private val examScheduleStore: ExamScheduleStore? = null,
 ) {
 
     // ── 同步 ─────────────────────────────────────────────────────────────
 
-    /** 拉学期列表；如果服务端给了当前学期就标记它，否则按日期推断 */
+    /**
+     * 拉学期列表，并执行「防教务提前切空学期劫持」保护：
+     * 1. 把教务 `<option selected>` 记为 `easRecommendedSemesterId`（供界面显示轻量「有新学期」标签）；
+     * 2. 若用户已锁定/启用了某有效学期（`activeSemesterId`）或数据库原当前学期在本地已有课，
+     *    **绝不被教务提前切出的空下学期覆盖**；
+     * 3. 首次启动无锁定学期时，按自然日历（8月~次年1月为第1学期、2~7月为第2学期）优先匹配真实在读学期。
+     */
     suspend fun refreshSemesters() {
         if (!auth.isLoggedIn()) throw AppError.ReLoginRequired()
         val list = eas.fetchSemesterList()
 
-        val currentYear = list.years.firstOrNull { it.selected }?.value ?: list.years.firstOrNull()?.value ?: return
-        val currentTerm = list.terms.firstOrNull { it.selected }?.value ?: list.terms.firstOrNull()?.value ?: return
+        val easSelectedYear = list.years.firstOrNull { it.selected }?.value ?: list.years.firstOrNull()?.value ?: return
+        val easSelectedTerm = list.terms.firstOrNull { it.selected }?.value ?: list.terms.firstOrNull()?.value ?: return
 
-        val currentYearLabel = list.years.firstOrNull { it.value == currentYear }?.label.orEmpty()
-        val currentTermLabel = list.terms.firstOrNull { it.value == currentTerm }?.label.orEmpty()
-        // 锚点学期：优先用服务端下发的当前学年/学期解析；解析不出来（编码异常）再按日期推断
-        val anchor = SemesterCatalog.parseTermKey(
-            code = "$currentYear-$currentTerm",
-            schoolYear = currentYearLabel,
-            nameZh = if (currentTermLabel.isNotBlank()) "$currentYearLabel 第${currentTermLabel}学期" else "",
-        ) ?: SemesterCatalog.inferAnchor(LocalDate.now())
+        val easSelectedId = "${easSelectedYear}_${easSelectedTerm}".hashCode()
+        val easSelectedYearLabel = list.years.firstOrNull { it.value == easSelectedYear }?.label.orEmpty()
+        val easSelectedTermLabel = list.terms.firstOrNull { it.value == easSelectedTerm }?.label.orEmpty()
+        val calendarAnchor = com.huelpocket.app.core.HuelSemester.activeTermKeyAt(LocalDate.now())
+        val easAnchor = SemesterCatalog.parseTermKey(
+            code = "$easSelectedYear-$easSelectedTerm",
+            schoolYear = easSelectedYearLabel,
+            nameZh = if (easSelectedTermLabel.isNotBlank()) "$easSelectedYearLabel 第${easSelectedTermLabel}学期" else "",
+        )
+        // 过滤窗口锚点取日历锚点与教务推荐锚点的较大值，确保当前在读学期与刚开放的下学期都在列表里
+        val filterAnchor = if (easAnchor != null && easAnchor > calendarAnchor) easAnchor else calendarAnchor
 
+        val needsCalendarRepair = uiPrefsStore != null &&
+            uiPrefsStore.calendarRepairVersion() < UiPrefsStore.CURRENT_CALENDAR_REPAIR_VERSION
+        val savedActiveId = if (needsCalendarRepair) null else uiPrefsStore?.activeSemesterId()
         val now = System.currentTimeMillis()
+        var resolvedActiveId: Int? = null
+
         db.withTransaction {
-            // 本地已有数据的学期必须保留（旧课表 / 离线缓存），不能被“只留最近几个学年”误删
             val existingDataIds = semesterIdsWithData()
-            // HUEL 学期列表：学年 + 学期编码组合成学期 ID
+            val previousCurrentId = db.semesterDao().current()?.id
             val semesters = mutableListOf<SemesterEntity>()
             list.years.forEach { year ->
                 list.terms.forEach { term ->
                     val id = "${year.value}_${term.value}".hashCode()
                     val code = "${year.value}-${term.value}"
                     val nameZh = "${year.label} 第${term.label}学期"
-                    val isCurrent = (year.value == currentYear && term.value == currentTerm)
-                    // 不写入未来多年、也没有任何数据的第3学期；当前学期与本地有数据的照旧保留
+                    val isPinned = id == easSelectedId || id == savedActiveId || id == previousCurrentId
                     val keep = SemesterCatalog.shouldInclude(
                         key = SemesterCatalog.parseTermKey(code, year.label, nameZh),
-                        isCurrent = isCurrent,
+                        isCurrent = isPinned,
                         hasLocalData = id in existingDataIds,
-                        anchor = anchor,
+                        isPinned = isPinned,
+                        anchor = filterAnchor,
                     )
                     if (keep) {
-                        semesters.add(SemesterEntity(
-                            id = id,
-                            code = code,
-                            nameZh = nameZh,
-                            schoolYear = year.label,
-                            startDate = null,  // HUEL 接口不提供具体日期
-                            endDate = null,
-                            weekStartOnSunday = false,
-                            weekIndicesCsv = (1..20).joinToString(","),  // 默认20周
-                            isCurrent = isCurrent,
-                            updatedAt = now,
-                        ))
+                        semesters.add(
+                            SemesterEntity(
+                                id = id,
+                                code = code,
+                                nameZh = nameZh,
+                                schoolYear = year.label,
+                                startDate = null,
+                                endDate = null,
+                                weekStartOnSunday = false,
+                                weekIndicesCsv = (1..20).joinToString(","),
+                                isCurrent = false,
+                                updatedAt = now,
+                            ),
+                        )
                     }
                 }
             }
             db.semesterDao().upsertAll(semesters)
+            val allInDb = db.semesterDao().all().map { it.toDomain() }
+            resolvedActiveId = resolveProtectedActiveSemesterId(
+                available = allInDb,
+                savedActiveId = savedActiveId,
+                previousCurrentId = previousCurrentId,
+                easRecommendedId = easSelectedId,
+                semesterIdsWithData = existingDataIds,
+                today = LocalDate.now(),
+            )
             db.semesterDao().clearCurrent()
-            val currentId = "${currentYear}_${currentTerm}".hashCode()
-            db.semesterDao().markCurrent(currentId)
+            resolvedActiveId?.let { db.semesterDao().markCurrent(it) }
+        }
+
+        uiPrefsStore?.setEasRecommendedSemesterId(easSelectedId)
+        if ((needsCalendarRepair || savedActiveId == null) && resolvedActiveId != null) {
+            uiPrefsStore?.setActiveSemesterId(resolvedActiveId, markCalendarRepaired = true)
+        } else if (needsCalendarRepair) {
+            uiPrefsStore?.markCalendarRepairDone()
+        }
+    }
+
+    /** 显式切换全局「当前启用学期」（日视图 / 周视图 / 小组件 / 提醒统一生效并持久化）。 */
+    suspend fun setActiveSemester(semesterId: Int) {
+        db.withTransaction {
+            db.semesterDao().clearCurrent()
+            db.semesterDao().markCurrent(semesterId)
+        }
+        uiPrefsStore?.setActiveSemesterId(semesterId, markCalendarRepaired = true)
+    }
+
+    /**
+     * 同步指定学期的教务考试安排并安全合并入本地仓库（含防清空保护）。
+     *
+     * @return 本次从教务成功解析出的考试条数（0 不代表清空本地，仅说明接口暂无/未开放）
+     */
+    suspend fun refreshExams(semesterId: Int): Int {
+        if (!auth.isLoggedIn()) throw AppError.ReLoginRequired()
+        val store = examScheduleStore ?: return 0
+        val entity = db.semesterDao().all().firstOrNull { it.id == semesterId } ?: return 0
+        val parts = entity.code.split("-")
+        if (parts.size != 2) return 0
+
+        val dtos = eas.fetchExamSchedule(parts[0], parts[1])
+        val now = System.currentTimeMillis()
+        val parsed = dtos.mapNotNull { dto ->
+            val name = dto.kcmc.trim().ifBlank { dto.ksmc.trim() }
+            if (name.isEmpty()) return@mapNotNull null
+            val dt = parseZhengFangExamTime(dto.kssj) ?: return@mapNotNull null
+            val loc = listOf(dto.xqmc.trim(), dto.cdmc.trim())
+                .filter { it.isNotEmpty() }
+                .distinct()
+                .joinToString(" ")
+            ExamItem(
+                id = ExamItem.easId(semesterId, name, dt.examDate, dt.startTime),
+                semesterId = semesterId,
+                courseName = name,
+                examDate = dt.examDate,
+                startTime = dt.startTime,
+                endTime = dt.endTime,
+                location = loc,
+                seatNo = dto.zwh.trim(),
+                source = ExamItem.SOURCE_EAS,
+                remindEnabled = true,
+                remindLeadMinutes = ExamItem.DEFAULT_EXAM_LEAD_MINUTES,
+                updatedAt = now,
+            )
+        }
+        store.mergeEasExams(semesterId, parsed)
+        return parsed.size
+    }
+
+    /** 各学期本地已缓存课程门数（供学期管理面板轻量展示） */
+    suspend fun semesterCourseCounts(): Map<Int, Int> {
+        val ids = semesterIdsWithData()
+        if (ids.isEmpty()) return emptyMap()
+        return ids.associateWith { id ->
+            db.courseDao().bySemester(id).size.takeIf { it > 0 }
+                ?: db.courseSessionDao().bySemester(id).map { it.courseKey }.distinct().size
         }
     }
 
@@ -208,8 +306,39 @@ class ScheduleRepository(
     suspend fun semester(id: Int): Semester? =
         db.semesterDao().all().firstOrNull { it.id == id }?.toDomain()
 
-    suspend fun currentSemester(): Semester? =
-        db.semesterDao().current()?.toDomain() ?: semesters().firstOrNull()
+    suspend fun currentSemester(): Semester? {
+        val all = db.semesterDao().all().map { it.toDomain() }
+        val needsCalendarRepair = uiPrefsStore != null &&
+            uiPrefsStore.calendarRepairVersion() < UiPrefsStore.CURRENT_CALENDAR_REPAIR_VERSION
+        if (needsCalendarRepair) {
+            if (all.isNotEmpty()) {
+                val targetKey = com.huelpocket.app.core.HuelSemester.activeTermKeyAt(LocalDate.now())
+                val matched = all.firstOrNull { sem ->
+                    SemesterCatalog.parseTermKey(sem.code, sem.schoolYear, sem.nameZh) == targetKey
+                }
+                if (matched != null) {
+                    db.withTransaction {
+                        db.semesterDao().clearCurrent()
+                        db.semesterDao().markCurrent(matched.id)
+                    }
+                    uiPrefsStore?.setActiveSemesterId(matched.id, markCalendarRepaired = true)
+                    return matched
+                }
+            }
+            uiPrefsStore?.markCalendarRepairDone()
+        }
+        val savedActiveId = uiPrefsStore?.activeSemesterId()
+        if (savedActiveId != null) {
+            all.firstOrNull { it.id == savedActiveId }?.let { return it }
+        }
+        if (all.isNotEmpty()) {
+            val targetKey = com.huelpocket.app.core.HuelSemester.activeTermKeyAt(LocalDate.now())
+            all.firstOrNull { sem ->
+                SemesterCatalog.parseTermKey(sem.code, sem.schoolYear, sem.nameZh) == targetKey
+            }?.let { return it }
+        }
+        return db.semesterDao().current()?.toDomain() ?: semesters().firstOrNull()
+    }
 
     suspend fun courses(semesterId: Int): List<Course> = loadCourses(semesterId)
 
@@ -1121,3 +1250,42 @@ data class CachedRoomSnapshot(
     val fetchedAt: Long,
     val rows: List<RoomCacheRow>,
 )
+
+/**
+ * 决策「防教务提前切空学期劫持」后的当前启用学期 ID（纯函数，可单测）。
+ *
+ * 优先级（严格遵循学校统一校历）：
+ * 1. 用户已显式锁定/完成校历对齐的 [savedActiveId]（只要仍在可选列表中，永不被教务覆盖）；
+ * 2. 尚未锁定或执行一次性校历自愈时：严格按 [com.huelpocket.app.core.HuelSemester.activeTermKeyAt]
+ *    命中当前校历在读学期（即使旧版已被教务误切到未来第 2 学期、或第 2 学期已选课缓存，也自动拉回在读第 1 学期）；
+ * 3. 若可选列表里找不到校历匹配项：保留有本地数据的 [previousCurrentId]；
+ * 4. 最后回落到教务推荐 [easRecommendedId] 或列表首项。
+ */
+internal fun resolveProtectedActiveSemesterId(
+    available: List<Semester>,
+    savedActiveId: Int?,
+    previousCurrentId: Int?,
+    easRecommendedId: Int?,
+    semesterIdsWithData: Set<Int>,
+    today: LocalDate,
+): Int? {
+    if (available.isEmpty()) return null
+    val availableIds = available.map { it.id }.toSet()
+
+    if (savedActiveId != null && savedActiveId in availableIds) {
+        return savedActiveId
+    }
+    val calendarAnchor = com.huelpocket.app.core.HuelSemester.activeTermKeyAt(today)
+    val calendarMatch = available.firstOrNull { sem ->
+        SemesterCatalog.parseTermKey(sem.code, sem.schoolYear, sem.nameZh) == calendarAnchor
+    }
+    if (calendarMatch != null) return calendarMatch.id
+    if (previousCurrentId != null &&
+        previousCurrentId in availableIds &&
+        previousCurrentId in semesterIdsWithData
+    ) {
+        return previousCurrentId
+    }
+    if (easRecommendedId != null && easRecommendedId in availableIds) return easRecommendedId
+    return available.first().id
+}

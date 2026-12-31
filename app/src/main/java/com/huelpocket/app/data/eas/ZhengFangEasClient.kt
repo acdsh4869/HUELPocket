@@ -138,6 +138,23 @@ class ZhengFangEasClient(
         val JSXM: String = "",
     )
 
+    @Serializable
+    data class ExamItemDto(
+        val kcmc: String = "",    // 课程名称
+        val kch: String = "",     // 课程号
+        val kssj: String = "",    // 考试时间（如 "2027-01-02(09:00-11:00)"）
+        val cdmc: String = "",    // 考试地点/教室
+        val zwh: String = "",     // 座位号
+        val xqmc: String = "",    // 校区名称
+        val ksfs: String = "",    // 考试方式
+        val ksmc: String = "",    // 考试名称
+    )
+
+    @Serializable
+    data class ExamResponseDto(
+        val items: List<ExamItemDto> = emptyList(),
+    )
+
     // ── 个人信息 ─────────────────────────────────────────────────────────
 
     /**
@@ -235,6 +252,110 @@ class ZhengFangEasClient(
         } catch (e: Exception) {
             throw AppError.Parse("课表数据解析失败", e)
         }
+    }
+
+    // ── 考试安排 ─────────────────────────────────────────────────────────
+
+    /**
+     * 获取学生考试安排（正方新教务标准接口 + 自动探测本校菜单真实路径兜底）。
+     *
+     * 1. 先请求正方标准考试信息查询接口（`N358105` / `N358100`）；
+     * 2. 若返回非 JSON 或无权限（学校自定义了菜单功能码/路径），自动读取一次
+     *    `xtgl/index_initMenu.html` 定位「考试信息查询」真实路径再请求；
+     * 3. 仍无记录则返回空列表，上层保留本地手工考试并明确提示「当前教务系统暂无本学期考试安排」。
+     */
+    suspend fun fetchExamSchedule(year: String, term: String): List<ExamItemDto> = withContext(Dispatchers.IO) {
+        val formBody = buildString {
+            append("xnm=").append(year)
+            append("&xqm=").append(term)
+            append("&ksmcdmb_id=")
+            append("&kch=")
+            append("&kc=")
+            append("&ksrq=")
+            append("&kkbm_id=")
+            append("&_search=false")
+            append("&queryModel.showCount=100")
+            append("&queryModel.currentPage=1")
+            append("&queryModel.sortName=")
+            append("&queryModel.sortOrder=asc")
+            append("&time=0")
+        }
+
+        val initialCandidates = listOf(
+            "/kwgl/kscx_cxXsksxxIndex.html" to "N358105",
+            "/kwgl/kscx_cxXsksxxIndex.html" to "N358100",
+        )
+        var lastSessionError: AppError? = null
+
+        suspend fun tryQuery(path: String, gnmkdm: String): List<ExamItemDto>? {
+            val cleanPath = if (path.startsWith("/")) path else "/$path"
+            val sep = if (cleanPath.contains("?")) "&" else "?"
+            val queryUrl = "$BASE_URL$cleanPath${sep}doType=query&gnmkdm=$gnmkdm"
+            val refererUrl = "$BASE_URL$cleanPath${sep}gnmkdm=$gnmkdm&layout=default"
+            val request = Request.Builder()
+                .url(queryUrl)
+                .header("User-Agent", UA)
+                .header("Cookie", "JSESSIONID=$sessionId")
+                .header("Referer", refererUrl)
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .header("X-Requested-With", "XMLHttpRequest")
+                .post(formBody.toRequestBody(FORM_MEDIA))
+                .build()
+            val body = try {
+                execute(request)
+            } catch (e: AppError.Server) {
+                if (e.code == 302) {
+                    lastSessionError = e
+                    return null
+                }
+                return null
+            } catch (e: AppError.Network) {
+                throw e
+            } catch (_: Exception) {
+                return null
+            }
+            return runCatching { json.decodeFromString<ExamResponseDto>(body).items }.getOrNull()
+        }
+
+        for ((path, gnmkdm) in initialCandidates) {
+            tryQuery(path, gnmkdm)?.let { return@withContext it }
+            if (lastSessionError != null) throw lastSessionError!!
+        }
+
+        // 标准 gnmkdm 未命中时，自动读一次教务菜单定位本校真实「考试信息查询」入口
+        val discovered = discoverExamMenus()
+        for ((path, gnmkdm) in discovered) {
+            if (initialCandidates.any { it.first == path && it.second == gnmkdm }) continue
+            tryQuery(path, gnmkdm)?.let { return@withContext it }
+            if (lastSessionError != null) throw lastSessionError!!
+        }
+
+        if (lastSessionError != null) throw lastSessionError!!
+        emptyList()
+    }
+
+    /** 从正方教务主菜单 HTML 解析与考试查询相关的 `(path, gnmkdm)` 入口（只读、失败静默返回空）。 */
+    private suspend fun discoverExamMenus(): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        val request = Request.Builder()
+            .url("$BASE_URL/xtgl/index_initMenu.html")
+            .header("User-Agent", UA)
+            .header("Cookie", "JSESSIONID=$sessionId")
+            .get()
+            .build()
+        val html = runCatching { execute(request) }.getOrNull() ?: return@withContext emptyList()
+        val pattern = Regex("""clickMenu\(\s*'([^']*)'\s*,\s*'([^']*)'\s*,\s*'([^']*)'\s*\)""")
+        pattern.findAll(html).mapNotNull { m ->
+            val gnmkdm = m.groupValues[1].trim()
+            val path = m.groupValues[2].trim()
+            val name = m.groupValues[3].trim()
+            val isExamQuery = path.contains("kscx", ignoreCase = true) ||
+                (name.contains("考试") && (name.contains("查询") || name.contains("信息") || name.contains("安排")))
+            if (isExamQuery && gnmkdm.isNotEmpty() && path.isNotEmpty()) {
+                path to gnmkdm
+            } else {
+                null
+            }
+        }.distinct().toList()
     }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {

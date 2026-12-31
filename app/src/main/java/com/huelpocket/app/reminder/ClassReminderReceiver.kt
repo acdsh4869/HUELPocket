@@ -30,6 +30,8 @@ class ClassReminderReceiver : BroadcastReceiver() {
 
         val title = intent.getStringExtra(ClassReminderScheduler.EXTRA_TITLE).orEmpty()
         val body = intent.getStringExtra(ClassReminderScheduler.EXTRA_BODY).orEmpty()
+        val shortChip = intent.getStringExtra(ClassReminderScheduler.EXTRA_SHORT_CHIP).orEmpty()
+        val startAt = intent.getLongExtra(ClassReminderScheduler.EXTRA_START_AT, 0L)
         val triggerAt = intent.getLongExtra(
             ClassReminderScheduler.EXTRA_TRIGGER_AT,
             System.currentTimeMillis(),
@@ -58,9 +60,11 @@ class ClassReminderReceiver : BroadcastReceiver() {
                     }
                     if (enabled) {
                         ReminderNotifications.postClassReminder(
-                            appContext,
-                            title.ifBlank { "该上课了" },
-                            body,
+                            context = appContext,
+                            title = title.ifBlank { "即将上课" },
+                            content = body,
+                            shortChipText = shortChip,
+                            startEpochMillis = startAt,
                         )
                         Log.w(TAG, "posted class reminder: $title | $body")
                     } else {

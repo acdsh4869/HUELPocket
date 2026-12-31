@@ -133,9 +133,9 @@ class ClassReminderPlannerTest {
         assertEquals("合并后仍是一个触发时刻", 1, batch.items.map { it.triggerEpochMillis }.distinct().size)
 
         val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-        assertEquals("多节并列时标题写节数", "15 分钟后有 2 节课程", title)
-        assertTrue("正文应包含第一节的课名与地点", body.contains("高等数学 · A101"))
-        assertTrue("正文应包含第二节的课名与地点", body.contains("大学物理 · B202"))
+        assertEquals("多节并列时标题含开课时刻与项数", "10:00 有 2 项安排", title)
+        assertTrue("正文应包含第一节的课名与地点", body.contains("高等数学（A101）"))
+        assertTrue("正文应包含第二节的课名与地点", body.contains("大学物理（B202）"))
         assertTrue("正文用「；」串联各节", body.contains("；"))
     }
 
@@ -146,8 +146,8 @@ class ClassReminderPlannerTest {
         val batch = plan(millisAt(date, 7 * 60), 15, sessions)!!
 
         val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-        assertEquals("单节标题只写提前量", "15 分钟后上课", title)
-        assertEquals("单节正文是「课名 · 地点」", "高等数学 · A101", body)
+        assertEquals("单节标题含开课时刻与课名", "08:00 上课 · 高等数学", title)
+        assertEquals("单节正文含提前量、地点与节次", "15 分钟后 · A101 · 第 1 节", body)
     }
 
     @Test
@@ -156,8 +156,9 @@ class ClassReminderPlannerTest {
         val sessions = mapOf(date to listOf(session("体育", "", startUnit = 1)))
         val batch = plan(millisAt(date, 7 * 60), 10, sessions)!!
 
-        val (_, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-        assertEquals("没有地点时不该留孤零零的分隔符", "体育", body)
+        val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
+        assertEquals("标题含时刻与课名", "08:00 上课 · 体育", title)
+        assertEquals("没有地点时不该留空分隔符", "10 分钟后 · 第 1 节", body)
     }
 
     @Test
@@ -260,8 +261,8 @@ class ClassReminderPlannerTest {
         assertEquals("周日上课时刻 = 08:00", millisAt(sunday, 8 * 60), item.startEpochMillis)
 
         val (title, body) = ClassReminderPlanner.formatClassReminderNotification(batch)
-        assertEquals("单节通知标题", "15 分钟后上课", title)
-        assertEquals("单节通知正文", "周日补课 · 南3 101", body)
+        assertEquals("单节通知标题", "08:00 上课 · 周日补课", title)
+        assertEquals("单节通知正文", "15 分钟后 · 南3 101 · 第 1 节", body)
     }
 
     @Test

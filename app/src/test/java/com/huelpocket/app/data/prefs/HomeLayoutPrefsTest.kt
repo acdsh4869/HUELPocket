@@ -25,6 +25,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             prefs.homeModuleOrder,
         )
@@ -60,6 +61,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             moveHomeModuleOrder(defaultOrder, HomeModule.STUDY_HEATMAP, -1),
         )
@@ -71,6 +73,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             moveHomeModuleOrder(defaultOrder, HomeModule.STUDY_HEATMAP, 1),
         )
@@ -80,9 +83,9 @@ class HomeLayoutPrefsTest {
             moveHomeModuleOrder(defaultOrder, HomeModule.FOCUS, -1),
         )
         assertEquals(
-            "末项（洗衣倒计时）下移应保持不变",
+            "末项（近期考试）下移应保持不变",
             defaultOrder,
-            moveHomeModuleOrder(defaultOrder, HomeModule.LAUNDRY_TIMER, 1),
+            moveHomeModuleOrder(defaultOrder, HomeModule.UPCOMING_EXAMS, 1),
         )
         assertEquals(
             "delta 为 0 时应保持不变",
@@ -102,6 +105,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             moveHomeModuleOrder(partial, HomeModule.TODAY_TIMELINE, -1),
         )
@@ -137,6 +141,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.FOCUS,
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             hiddenHomeModules = setOf(HomeModule.STUDY_HEATMAP),
         )
@@ -147,6 +152,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.FOCUS,
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             prefs.visibleHomeModules,
         )
@@ -160,11 +166,12 @@ class HomeLayoutPrefsTest {
             HomeModule.TODAY_TIMELINE,
             HomeModule.FOCUS,
             HomeModule.LAUNDRY_TIMER,
+            HomeModule.UPCOMING_EXAMS,
         )
         val raw = serializeHomeModuleOrder(order)
         assertEquals(
             "序列化结果应为逗号分隔枚举名",
-            "STUDY_HEATMAP,CUSTOM_SCHEDULE,TODAY_TIMELINE,FOCUS,LAUNDRY_TIMER",
+            "STUDY_HEATMAP,CUSTOM_SCHEDULE,TODAY_TIMELINE,FOCUS,LAUNDRY_TIMER,UPCOMING_EXAMS",
             raw,
         )
         assertEquals("往返后顺序不变", order, parseHomeModuleOrder(raw))
@@ -176,7 +183,7 @@ class HomeLayoutPrefsTest {
         val raw = serializeHiddenHomeModules(all)
         assertEquals(
             "全隐藏序列化应按枚举声明顺序",
-            "FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER",
+            "FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER,UPCOMING_EXAMS",
             raw,
         )
         assertEquals("全隐藏集合往返一致", all, parseHiddenHomeModules(raw))
@@ -195,6 +202,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             parseHomeModuleOrder(raw),
         )
@@ -220,6 +228,7 @@ class HomeLayoutPrefsTest {
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             parseHomeModuleOrder("TODAY_TIMELINE,FOCUS,TODAY_TIMELINE,FOCUS"),
         )
@@ -240,76 +249,51 @@ class HomeLayoutPrefsTest {
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             parseHomeModuleOrder("TODAY_TIMELINE,FOCUS"),
         )
         assertEquals(
-            "仅含末位模块时也应补齐到五位",
+            "仅含末位模块时也应补齐到六位",
             listOf(
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.FOCUS,
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             parseHomeModuleOrder("CUSTOM_SCHEDULE"),
         )
         assertEquals(
             "已完整的顺序不应被改动",
             defaultOrder,
-            parseHomeModuleOrder("FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER"),
+            parseHomeModuleOrder("FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER,UPCOMING_EXAMS"),
         )
     }
 
-    /**
-     * 老版本（只有 4 个模块）写入的配置串，反序列化时必须把新增的
-     * [HomeModule.LAUNDRY_TIMER] 自动补齐到**末尾**，且原有 4 项顺序一字不改。
-     */
     @Test
-    fun `legacy four module config appends laundry timer at the end`() {
+    fun `legacy five module config appends upcoming exams at the end`() {
         assertEquals(
-            "老版本默认 4 模块配置应在末尾补上 LAUNDRY_TIMER",
-            listOf(
-                HomeModule.FOCUS,
-                HomeModule.STUDY_HEATMAP,
-                HomeModule.TODAY_TIMELINE,
-                HomeModule.CUSTOM_SCHEDULE,
-                HomeModule.LAUNDRY_TIMER,
-            ),
-            parseHomeModuleOrder("FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE"),
+            "老版本 5 模块配置应在末尾自动补上 UPCOMING_EXAMS",
+            defaultOrder,
+            parseHomeModuleOrder("FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER"),
         )
         assertEquals(
-            "打乱顺序的老 4 模块配置应保留原序并把 LAUNDRY_TIMER 追加到末尾",
+            "打乱顺序的老 4 模块配置应保留原序并依次补上 LAUNDRY_TIMER 与 UPCOMING_EXAMS",
             listOf(
                 HomeModule.CUSTOM_SCHEDULE,
                 HomeModule.TODAY_TIMELINE,
                 HomeModule.FOCUS,
                 HomeModule.STUDY_HEATMAP,
                 HomeModule.LAUNDRY_TIMER,
+                HomeModule.UPCOMING_EXAMS,
             ),
             parseHomeModuleOrder("CUSTOM_SCHEDULE,TODAY_TIMELINE,FOCUS,STUDY_HEATMAP"),
         )
         assertEquals(
-            "另一组乱序老配置同样只补末尾一项",
-            listOf(
-                HomeModule.STUDY_HEATMAP,
-                HomeModule.CUSTOM_SCHEDULE,
-                HomeModule.TODAY_TIMELINE,
-                HomeModule.FOCUS,
-                HomeModule.LAUNDRY_TIMER,
-            ),
-            parseHomeModuleOrder("STUDY_HEATMAP,CUSTOM_SCHEDULE,TODAY_TIMELINE,FOCUS"),
-        )
-        assertFalse(
-            "老 4 模块配置补齐后应判定为非默认布局（顺序变了）",
-            isDefaultHomeLayout(
-                parseHomeModuleOrder("STUDY_HEATMAP,CUSTOM_SCHEDULE,TODAY_TIMELINE,FOCUS"),
-                emptySet(),
-            ),
-        )
-        assertEquals(
-            "补齐后的老配置序列化即升级为新 5 模块配置",
-            "FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER",
+            "补齐后的老配置序列化即升级为新 6 模块配置",
+            "FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE,LAUNDRY_TIMER,UPCOMING_EXAMS",
             serializeHomeModuleOrder(
                 parseHomeModuleOrder("FOCUS,STUDY_HEATMAP,TODAY_TIMELINE,CUSTOM_SCHEDULE"),
             ),

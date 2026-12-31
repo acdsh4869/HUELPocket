@@ -41,6 +41,7 @@ import com.huelpocket.app.data.prefs.UiPrefsStore
 import com.huelpocket.app.reminder.BatteryGuideState
 import com.huelpocket.app.reminder.CLASS_REMINDER_LEAD_OPTIONS
 import com.huelpocket.app.reminder.ClassReminderScheduler
+import com.huelpocket.app.reminder.LiveActivityNotifications
 import com.huelpocket.app.reminder.ReminderNotifications
 import com.huelpocket.app.reminder.batteryGuideCopy
 import com.huelpocket.app.reminder.resolveBatteryGuideState
@@ -101,6 +102,9 @@ fun ClassReminderContent(
     var batteryExempted by remember {
         mutableStateOf(ReminderNotifications.isIgnoringBatteryOptimizations(context))
     }
+    var liveUpdatesAllowed by remember {
+        mutableStateOf(LiveActivityNotifications.canPostLiveUpdates(context))
+    }
     var vendorStepsExpanded by remember { mutableStateOf(false) }
 
     // 当前页已完整展示内嵌省电引导：停留期间抑制根部 BatteryGuideDialog，避免重复弹窗或撞车
@@ -118,6 +122,7 @@ fun ClassReminderContent(
         notificationGranted = ReminderNotifications.hasNotificationPermission(context)
         exactAlarmAllowed = ReminderNotifications.canScheduleExactAlarms(context)
         batteryExempted = ReminderNotifications.isIgnoringBatteryOptimizations(context)
+        liveUpdatesAllowed = LiveActivityNotifications.canPostLiveUpdates(context)
         reschedule()
     }
 
@@ -230,6 +235,25 @@ fun ClassReminderContent(
                     ) {
                         runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                     }
+                }
+            }
+
+            if (LiveActivityNotifications.isSupported()) {
+                if (!liveUpdatesAllowed) {
+                    PermissionHint(
+                        text = "开启系统「实时动态通知（实况胶囊）」后，课前、考前、番茄钟与洗衣倒计时可直接显示在状态栏/灵动岛。",
+                        actionLabel = "去开启实况胶囊",
+                    ) {
+                        runCatching {
+                            context.startActivity(LiveActivityNotifications.settingsIntent(context))
+                        }
+                    }
+                } else {
+                    Text(
+                        "实况胶囊（Android 16 Live Updates）已开启：课前、考前、番茄钟与洗衣倒计时将自动上岛展示",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
                 }
             }
 
